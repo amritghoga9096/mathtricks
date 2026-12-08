@@ -40,9 +40,9 @@ void main() {
     await tester.pumpWidget(
       _app(_testRouter(cubit: cubit)),
     );
-    await tester.pumpAndSettle();
-
-    // balances
+    // No pumpAndSettle here: the loading spinner never settles.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
     expect(find.text('250'), findsOneWidget);
     expect(find.text('40'), findsOneWidget);
     expect(find.text('XP'), findsOneWidget);
@@ -69,13 +69,16 @@ void main() {
     await tester.pumpWidget(
       _app(_testRouter(cubit: cubit)),
     );
-    await tester.pumpAndSettle();
+    // Explicit pumps: pumpAndSettle would spin on the loading indicator.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.text('Cannot reach the server.'), findsOneWidget);
 
     repo.failRewards = false;
     await tester.tap(find.text('Try again'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
     expect(find.text('250'), findsOneWidget);
   });
 
@@ -88,7 +91,8 @@ void main() {
     await tester.pumpWidget(
       _app(_testRouter(cubit: cubit)),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.textContaining('be the first on the board'), findsOneWidget);
     expect(find.text('Asha'), findsNothing);
@@ -97,6 +101,6 @@ void main() {
   });
 }
 
-/// go_router 2.5.x exposes delegate + parser (no RouterConfig) — wire
-/// MaterialApp.router the way go_router's own example does.
+/// go_router 18 exposes a `RouterConfig`, so it can be passed straight to
+/// `MaterialApp.router(routerConfig:)`.
 Widget _app(GoRouter router) => MaterialApp.router(routerConfig: router);

@@ -5,6 +5,7 @@ import 'package:mathtricks_app/app/router/app_router.dart';
 import 'package:mathtricks_app/core/errors/app_exception.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_cubit.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_state.dart';
+import 'package:go_router/go_router.dart';
 import 'helpers/fakes.dart';
 
 Future<WidgetTester> _pumpSignedOut(WidgetTester tester) async {
@@ -13,7 +14,7 @@ Future<WidgetTester> _pumpSignedOut(WidgetTester tester) async {
   await cubit.bootstrap();
   addTearDown(cubit.close);
   await tester.pumpWidget(
-    MaterialApp.router(routerConfig: buildRouter(cubit)),
+    _app(buildRouter(cubit)),
   );
   await tester.pumpAndSettle();
   return tester;
@@ -27,7 +28,7 @@ void main() {
     addTearDown(cubit.close);
 
     await tester.pumpWidget(
-      MaterialApp.router(routerConfig: buildRouter(cubit)),
+      _app(buildRouter(cubit)),
     );
     await tester.pump();
     expect(find.text('MathTricks'), findsOneWidget); // splash label
@@ -46,7 +47,7 @@ void main() {
     addTearDown(cubit.close);
 
     await tester.pumpWidget(
-      MaterialApp.router(routerConfig: buildRouter(cubit)),
+      _app(buildRouter(cubit)),
     );
     await tester.pumpAndSettle();
     expect(find.text('MathTricks'), findsOneWidget); // home app bar
@@ -80,7 +81,7 @@ void main() {
     await cubit.bootstrap();
     addTearDown(cubit.close);
     await tester.pumpWidget(
-      MaterialApp.router(routerConfig: buildRouter(cubit)),
+      _app(buildRouter(cubit)),
     );
     await tester.pumpAndSettle();
 
@@ -134,3 +135,10 @@ void main() {
     expect(find.text('Welcome back'), findsOneWidget);
   });
 }
+
+/// go_router 2.5.x exposes delegate + parser (no RouterConfig) — wire
+/// MaterialApp.router the way go_router's own example does.
+Widget _app(GoRouter router) => MaterialApp.router(
+      routerDelegate: router.routerDelegate,
+      routeInformationParser: router.routeInformationParser,
+    );

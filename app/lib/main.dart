@@ -111,7 +111,8 @@ class MathTricksApp extends StatelessWidget {
         theme: AppTheme.light(),
         darkTheme: AppTheme.dark(),
         themeMode: ThemeMode.system,
-        routerConfig: router,
+        routerDelegate: router.routerDelegate,
+        routeInformationParser: router.routeInformationParser,
       ),
     );
   }

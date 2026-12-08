@@ -67,7 +67,9 @@ class SyncEngine extends ChangeNotifier {
             payload: jsonEncode(payload),
             seq: seq,
             clientTimestamp: Value(
-              clientTimestamp ?? DateTime.now().toUtc().toIso8601String(),
+              clientTimestamp != null
+                  ? DateTime.parse(clientTimestamp).toUtc()
+                  : DateTime.now().toUtc(),
             ),
           ),
         );

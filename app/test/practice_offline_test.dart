@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:mathtricks_app/core/errors/app_exception.dart';
 import 'package:mathtricks_app/features/categories/domain/content_models.dart';
 import 'package:mathtricks_app/features/practice/presentation/practice_cubit.dart';
 import 'package:mathtricks_app/features/practice/presentation/practice_state.dart';

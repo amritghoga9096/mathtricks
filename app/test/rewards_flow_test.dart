@@ -1,16 +1,9 @@
-import 'package:flutter/foundation.dart' show debugPrintSynchronously;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mathtricks_app/features/rewards/presentation/rewards_cubit.dart';
 import 'package:mathtricks_app/features/rewards/presentation/rewards_page.dart';
 import 'helpers/fakes.dart';
-
-/// Debug markers: if a test ever hangs, the last printed step shows where.
-///
-/// Uses the synchronous printer on purpose — `debugPrint` throttles with
-/// Timers, which a widget test would still have pending at teardown.
-void _step(String name) => debugPrintSynchronously('REWARDS_STEP: $name');
 
 /// Rewards screen is self-contained (no navigation), so tests mount it
 /// directly — no router needed (D-046 injection pattern).
@@ -34,19 +27,16 @@ Future<void> _teardown(WidgetTester tester, RewardsCubit cubit) async {
 
 void main() {
   testWidgets('loaded state renders balances, streak, leaderboard, badges',
-      timeout: const Timeout(Duration(seconds: 30)), (tester) async {
-    _step('start');
+      (tester) async {
     final repo = FakeRewardsRepository();
     final cubit = RewardsCubit(repo);
 
     // Pre-load so the first frame is already the loaded view — no spinner,
     // whose repeating indicator means pumpAndSettle can never settle.
     await cubit.load();
-    _step('loaded');
 
     await tester.pumpWidget(_app(cubit: cubit));
     await tester.pump();
-    _step('pumped');
 
     // balances
     expect(find.text('250'), findsOneWidget,
@@ -68,28 +58,22 @@ void main() {
     // badges (First Steps) — achievements (On Fire) sit further down the
     // list, so one drag reveals them.
     expect(find.text('First Steps'), findsOneWidget);
-    _step('before drag');
     await tester.drag(find.byType(ListView), const Offset(0, -400));
     await tester.pump();
-    _step('after drag');
     expect(find.text('On Fire'), findsOneWidget);
 
     await _teardown(tester, cubit);
-    _step('done');
   });
 
   testWidgets('failure state shows message and retry works',
-      timeout: const Timeout(Duration(seconds: 30)), (tester) async {
-    _step('start fail');
+      (tester) async {
     final repo = FakeRewardsRepository()..failRewards = true;
     final cubit = RewardsCubit(repo);
 
     await cubit.load();
-    _step('failed loaded');
 
     await tester.pumpWidget(_app(cubit: cubit));
     await tester.pump();
-    _step('pumped');
 
     expect(find.text('Cannot reach the server.'), findsOneWidget,
         reason: 'AppException message is surfaced as-is');
@@ -98,27 +82,22 @@ void main() {
     await tester.tap(find.text('Try again'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    _step('retried');
 
     expect(find.text('250'), findsOneWidget,
         reason: 'retry loads the balances again');
 
     await _teardown(tester, cubit);
-    _step('done');
   });
 
   testWidgets('empty leaderboard shows first-on-the-board hint',
-      timeout: const Timeout(Duration(seconds: 30)), (tester) async {
-    _step('start empty');
+      (tester) async {
     final repo = FakeRewardsRepository()..failLeaderboard = true;
     final cubit = RewardsCubit(repo);
 
     await cubit.load();
-    _step('loaded');
 
     await tester.pumpWidget(_app(cubit: cubit));
     await tester.pump();
-    _step('pumped');
 
     expect(find.textContaining('be the first on the board'), findsOneWidget);
     expect(find.text('Asha'), findsNothing,
@@ -127,6 +106,5 @@ void main() {
     expect(find.text('250'), findsOneWidget);
 
     await _teardown(tester, cubit);
-    _step('done');
   });
 }

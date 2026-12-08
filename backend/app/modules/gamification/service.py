@@ -11,6 +11,7 @@ Invariants:
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -339,6 +340,28 @@ def rewards_payload(db: Session, user: User) -> dict:
         "badges": badges,
         "achievements": achievements,
     }
+
+
+def leaderboard(db: Session, *, days: int = 7, limit: int = 10) -> list[dict]:
+    """Top learners by XP earned in the last `days` days.
+
+    Privacy: display names only — no emails or ids (D-050).
+    """
+    from datetime import datetime, timedelta, timezone
+
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    rows = db.execute(
+        select(User.display_name, func.sum(XpLedger.delta).label("xp"))
+        .join(XpLedger, XpLedger.user_id == User.id)
+        .where(XpLedger.created_at >= since)
+        .group_by(User.id, User.display_name)
+        .order_by(func.sum(XpLedger.delta).desc(), User.display_name)
+        .limit(limit)
+    ).all()
+    return [
+        {"rank": index + 1, "name": name, "xp": int(xp or 0)}
+        for index, (name, xp) in enumerate(rows)
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -7,6 +7,7 @@ import 'package:mathtricks_app/core/sync/sync_engine.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_cubit.dart';
 import 'package:mathtricks_app/features/categories/domain/content_repository.dart';
 import 'package:mathtricks_app/features/practice/domain/practice_repository.dart';
+import 'package:mathtricks_app/features/rewards/domain/rewards_repository.dart';
 
 /// Application scope — constructor DI via InheritedWidget (D-039; no
 /// get_it/provider). Features read dependencies with `AppScope.of`;
@@ -22,6 +23,7 @@ class AppScope extends InheritedWidget {
     required this.engine,
     required this.content,
     required this.practice,
+    required this.rewards,
     required super.child,
   });
 
@@ -32,6 +34,7 @@ class AppScope extends InheritedWidget {
   final SyncEngine engine;
   final ContentRepository content;
   final PracticeRepository practice;
+  final RewardsRepository rewards;
 
   static AppScope of(BuildContext context) {
     final scope = maybeOf(context);
@@ -51,5 +54,6 @@ class AppScope extends InheritedWidget {
       auth != oldWidget.auth ||
       engine != oldWidget.engine ||
       content != oldWidget.content ||
-      practice != oldWidget.practice;
+      practice != oldWidget.practice ||
+      rewards != oldWidget.rewards;
 }

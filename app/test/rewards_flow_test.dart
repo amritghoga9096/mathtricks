@@ -1,0 +1,92 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:mathtricks_app/features/rewards/presentation/rewards_cubit.dart';
+import 'package:mathtricks_app/features/rewards/presentation/rewards_page.dart';
+import 'package:go_router/go_router.dart';
+import 'helpers/fakes.dart';
+
+/// Minimal router for the rewards screen (D-046 pattern).
+GoRouter _testRouter({RewardsCubit? cubit}) {
+  return GoRouter(
+    initialLocation: '/rewards',
+    routes: [
+      GoRoute(
+        path: '/',
+        builder: (context, state) =>
+            const Scaffold(body: Center(child: Text('HOME'))),
+      ),
+      GoRoute(
+        path: '/rewards',
+        builder: (context, state) => RewardsPage(cubit: cubit),
+      ),
+    ],
+  );
+}
+
+void main() {
+  testWidgets('loaded state renders balances, streak, leaderboard, badges',
+      (tester) async {
+    final repo = FakeRewardsRepository();
+    final cubit = RewardsCubit(repo);
+    addTearDown(cubit.close);
+
+    await tester.pumpWidget(
+      MaterialApp.router(routerConfig: _testRouter(cubit: cubit)),
+    );
+    await tester.pumpAndSettle();
+
+    // balances
+    expect(find.text('250'), findsOneWidget);
+    expect(find.text('40'), findsOneWidget);
+    expect(find.text('XP'), findsOneWidget);
+    expect(find.text('Coins'), findsOneWidget);
+
+    // streak
+    expect(find.text('3-day streak'), findsOneWidget);
+    expect(find.textContaining('Best: 9 days'), findsOneWidget);
+
+    // leaderboard entries
+    expect(find.text('Asha'), findsOneWidget);
+    expect(find.text('300 XP'), findsOneWidget);
+
+    // badges + achievements
+    expect(find.text('First Steps'), findsOneWidget);
+    expect(find.text('On Fire'), findsOneWidget);
+  });
+
+  testWidgets('failure state shows message and retry works', (tester) async {
+    final repo = FakeRewardsRepository()..failRewards = true;
+    final cubit = RewardsCubit(repo);
+    addTearDown(cubit.close);
+
+    await tester.pumpWidget(
+      MaterialApp.router(routerConfig: _testRouter(cubit: cubit)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cannot reach the server.'), findsOneWidget);
+
+    repo.failRewards = false;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('250'), findsOneWidget);
+  });
+
+  testWidgets('empty leaderboard shows first-on-the-board hint',
+      (tester) async {
+    final repo = FakeRewardsRepository()..failLeaderboard = true;
+    final cubit = RewardsCubit(repo);
+    addTearDown(cubit.close);
+
+    await tester.pumpWidget(
+      MaterialApp.router(routerConfig: _testRouter(cubit: cubit)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('be the first on the board'), findsOneWidget);
+    expect(find.text('Asha'), findsNothing);
+    // rewards still visible (fails soft)
+    expect(find.text('250'), findsOneWidget);
+  });
+}

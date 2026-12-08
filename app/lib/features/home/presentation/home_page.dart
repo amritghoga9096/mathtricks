@@ -39,6 +39,12 @@ class HomePage extends StatelessWidget {
                   label: const Text('Browse content'),
                 ),
                 const SizedBox(height: 12),
+                FilledButton.tonalIcon(
+                  onPressed: () => context.go('/rewards'),
+                  icon: const Icon(Icons.emoji_events_outlined),
+                  label: const Text('My rewards'),
+                ),
+                const SizedBox(height: 8),
                 TextButton(
                   onPressed: () => context.go('/login'),
                   child: const Text('Account'),

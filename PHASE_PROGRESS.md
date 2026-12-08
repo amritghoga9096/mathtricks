@@ -1,6 +1,6 @@
 # PHASE PROGRESS
 
-**Current phase:** Phase 13 — Offline Client (Flutter) ✅ APPROVED (D-047 via "continue") → next: Phase 14 scope question pending
+**Current phase:** Phase 14 — Gamification UI (D-049 selected, D-050 defaults) ✅ completed (scaffold-authored) → ⏳ awaiting user approval + local analyze/test run
 **Last updated:** 2026-12-08
 
 ---
@@ -1258,3 +1258,50 @@ manual Sync now.
 |---|---|---|
 | D-047 | Phase 13 scope: offline client | ✅ Selected ("continue") |
 | D-048 | MVP defaults (watermark-only apply, SyncTransport seam, no fake XP) | ✅ Approved-by-default |
+
+## Phase 14 — Gamification UI ✅ COMPLETED (scaffold-authored)
+
+### Objective
+D-049: surface Phase 7/8 rewards in the student app — balances,
+streak, badges, achievements + a learner leaderboard. Backend had no
+student leaderboard endpoint → D-050 added a minimal one.
+
+### Completed tasks
+- [x] Backend: `GET /api/v1/leaderboard` (auth) — XP in last N days
+      (default 7, clamp 1..30), top N (default 10, clamp 1..50),
+      `{days, entries:[{rank, name, xp}]}`, **display names only**
+      (D-050 privacy); `service.leaderboard()` group-by query;
+      separate router (not under `/api/v1/me`)
+- [x] Backend tests (`tests/test_leaderboard.py`, 4): ordering +
+      window filter + privacy keys, auth 401, clamps, zero-XP user
+      absent. **Full suite: 100 passed** (was 96), ruff clean
+- [x] App `features/rewards/`: `RewardsSnapshot`/`StreakInfo`/
+      `RewardItem`/`LeaderboardEntry` (tolerant fromJson),
+      `RewardsRepository(Impl)` (GET /me/rewards + /leaderboard),
+      `RewardsCubit` (leaderboard fails soft → D-050), `RewardsPage`
+      (balance cards, streak card, top-learners list, badge chips,
+      achievements list, pull-to-refresh, failure+retry, empty states)
+- [x] Wiring: `/rewards` route, Home "My rewards" button, AppScope
+      `+rewards`, main.dart construction; widget-test `cubit` param
+      (D-046 injection pattern)
+- [x] Tests authored (NOT executed here — D-038 boundary):
+      rewards_models (3), rewards_cubit (4), rewards_flow widget (3);
+      `FakeRewardsRepository` in fakes. Python sanity: **62 Dart
+      files ALL PASSED**
+
+### Files created/changed
+- `backend/app/modules/gamification/{service,api_router}.py`,
+  `backend/app/main.py`, `backend/tests/test_leaderboard.py`
+- `app/lib/features/rewards/**` (5 files), `app_router.dart`,
+  `home_page.dart`, `app_scope.dart`, `main.dart`, `api_paths.dart`
+- `app/test/{rewards_models,rewards_cubit,rewards_flow}_test.dart`,
+  `helpers/fakes.dart`
+- NOT done → future: richer leaderboard (weekly/monthly periods,
+  own-rank callout), icon_url CDN for badges, offline caching of
+  rewards snapshot
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-049 | Phase 14 scope: gamification UI | ✅ Selected ("gamification_ui") |
+| D-050 | MVP defaults (leaderboard endpoint shape, fails-soft leaderboard, display-name privacy) | ✅ Approved-by-default |

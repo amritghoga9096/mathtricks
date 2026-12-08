@@ -561,3 +561,21 @@ Approved via "continue" against the Phase 12 report's proposal:
 - SyncTransport abstraction so the engine is unit-testable with a
   fake; Drift-backed tests use NativeDatabase.memory() and run after
   local build_runner (D-038 boundary unchanged).
+
+### D-049 — PHASE 14 SCOPE (selected)
+- Gamification UI: show Phase 7/8 rewards in the app — balances,
+  streaks, badges, achievements + a learner leaderboard.
+
+### D-050 — GAMIFICATION UI MVP DEFAULTS (approved-by-default)
+- Rewards screen on the existing `GET /api/v1/me/rewards` contract
+  (xp_balance, coin_balance, streak{current/longest/weekly/
+  last_activity_date}, badges[], achievements[]).
+- Backend gap filled minimally: `GET /api/v1/leaderboard` (auth
+  required) — XP earned in the last N days (default 7, cap 30),
+  top N (default 10, cap 50), response `{days, entries:[{rank,
+  name, xp}]}`, **display names only** (no emails/ids).
+- App: `features/rewards/` (models, repository, cubit, page),
+  `/rewards` route, Home entry "My rewards"; leaderboard section
+  fails soft (rewards still render if leaderboard errors).
+- Tests: backend endpoint tests (seeded ledgers, window filter,
+  auth); app model/cubit/widget tests with in-memory fakes.

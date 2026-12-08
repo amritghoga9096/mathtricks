@@ -28,7 +28,7 @@ flutter pub get                   # resolves constraints → pubspec.lock
 dart run build_runner build --delete-conflicting-outputs
                                   # generates lib/core/database/app_database.g.dart
 flutter analyze
-flutter test                      # auth/content/practice/offline/sync tests (test/)
+flutter test                      # auth/content/practice/offline/sync/rewards tests (test/)
                                   # NOTE: sync_engine_test uses NativeDatabase.memory()
                                   # → host needs the sqlite3 library (Linux: sqlite3/libsqlite3-dev)
 ```

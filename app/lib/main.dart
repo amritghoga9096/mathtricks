@@ -14,6 +14,8 @@ import 'package:mathtricks_app/features/categories/data/content_repository_impl.
 import 'package:mathtricks_app/features/categories/domain/content_repository.dart';
 import 'package:mathtricks_app/features/practice/data/practice_repository_impl.dart';
 import 'package:mathtricks_app/features/practice/domain/practice_repository.dart';
+import 'package:mathtricks_app/features/rewards/data/rewards_repository_impl.dart';
+import 'package:mathtricks_app/features/rewards/domain/rewards_repository.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:go_router/go_router.dart';
 
@@ -51,6 +53,7 @@ void main() {
     db: db,
     engine: engine,
   );
+  final rewards = RewardsRepositoryImpl(api: api);
   engine.loadStatus();
   engine.drain(); // opportunistic first sync (backs off when offline)
 
@@ -62,6 +65,7 @@ void main() {
     engine: engine,
     content: content,
     practice: practice,
+    rewards: rewards,
     router: router,
   ));
 }
@@ -76,6 +80,7 @@ class MathTricksApp extends StatelessWidget {
     required this.engine,
     required this.content,
     required this.practice,
+    required this.rewards,
     required this.router,
   });
 
@@ -86,6 +91,7 @@ class MathTricksApp extends StatelessWidget {
   final SyncEngine engine;
   final ContentRepository content;
   final PracticeRepository practice;
+  final RewardsRepository rewards;
   final GoRouter router;
 
   @override
@@ -98,6 +104,7 @@ class MathTricksApp extends StatelessWidget {
       engine: engine,
       content: content,
       practice: practice,
+      rewards: rewards,
       child: MaterialApp.router(
         title: 'MathTricks',
         debugShowCheckedModeBanner: false,

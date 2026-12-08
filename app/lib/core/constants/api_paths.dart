@@ -23,6 +23,7 @@ abstract final class ApiPaths {
 
   // gamification (Phase 8)
   static const rewards = '/api/v1/me/rewards';
+  static const leaderboard = '/api/v1/leaderboard';
 
   // offline sync (Phase 9)
   static const syncEvents = '/api/v1/sync/events';

@@ -11,6 +11,7 @@ import 'package:mathtricks_app/features/categories/presentation/categories_page.
 import 'package:mathtricks_app/features/categories/presentation/node_detail_page.dart';
 import 'package:mathtricks_app/features/home/presentation/home_page.dart';
 import 'package:mathtricks_app/features/practice/presentation/practice_page.dart';
+import 'package:mathtricks_app/features/rewards/presentation/rewards_page.dart';
 import 'package:go_router/go_router.dart';
 
 /// Rebuilds the router whenever auth state changes (D-042 guard).
@@ -84,6 +85,10 @@ GoRouter buildRouter(AuthCubit auth) {
         builder: (context, state) => NodeDetailPage(
           nodeId: state.params['nodeId'] ?? '',
         ),
+      ),
+      GoRoute(
+        path: '/rewards',
+        builder: (context, state) => const RewardsPage(),
       ),
       GoRoute(
         path: '/practice/:nodeId',

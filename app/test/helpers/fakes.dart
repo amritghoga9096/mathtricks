@@ -5,6 +5,8 @@ import 'package:mathtricks_app/features/categories/domain/content_models.dart';
 import 'package:mathtricks_app/features/categories/domain/content_repository.dart';
 import 'package:mathtricks_app/features/practice/domain/practice_models.dart';
 import 'package:mathtricks_app/features/practice/domain/practice_repository.dart';
+import 'package:mathtricks_app/features/rewards/domain/rewards_models.dart';
+import 'package:mathtricks_app/features/rewards/domain/rewards_repository.dart';
 
 /// In-memory auth repository for tests — no new packages required.
 class FakeAuthRepository implements AuthRepository {
@@ -284,5 +286,60 @@ class FakePracticeRepository implements PracticeRepository {
   @override
   Future<void> abandonOffline(String sessionId) async {
     calls.add('abandonOffline:$sessionId');
+  }
+}
+
+
+/// In-memory rewards/leaderboard (D-049 tests).
+class FakeRewardsRepository implements RewardsRepository {
+  int xp = 250;
+  int coins = 40;
+  bool failRewards = false;
+  bool failLeaderboard = false;
+
+  @override
+  Future<RewardsSnapshot> getRewards() async {
+    if (failRewards) {
+      throw const AppException('network', 'Cannot reach the server.');
+    }
+    return RewardsSnapshot(
+      xpBalance: xp,
+      coinBalance: coins,
+      streak: const StreakInfo(
+        currentDaily: 3,
+        longestDaily: 9,
+        currentWeekly: 4,
+        lastActivityDate: '2026-12-08',
+      ),
+      badges: const [
+        RewardItem(
+          key: 'first_run',
+          name: 'First Steps',
+          description: 'Finished one run',
+          iconUrl: null,
+          tier: 1,
+          awardedAt: '2026-12-01T00:00:00Z',
+        ),
+      ],
+      achievements: const [
+        RewardItem(
+          key: 'streak_3',
+          name: 'On Fire',
+          description: '3-day streak',
+          iconUrl: null,
+          tier: 2,
+          awardedAt: '2026-12-05T00:00:00Z',
+        ),
+      ],
+    );
+  }
+
+  @override
+  Future<List<LeaderboardEntry>> getLeaderboard() async {
+    if (failLeaderboard) return const [];
+    return const [
+      LeaderboardEntry(rank: 1, name: 'Asha', xp: 300),
+      LeaderboardEntry(rank: 2, name: 'Ben', xp: 120),
+    ];
   }
 }

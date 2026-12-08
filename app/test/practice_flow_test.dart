@@ -45,6 +45,8 @@ QuestionModel _mcq(
     type: 'mcq',
     statement: statement,
     explanation: explanation,
+    // B is the correct choice — offline local judging reads this schema.
+    answer: const {'option_keys': ['B']},
     options: const [
       QuestionOption(key: 'A', text: 'three'),
       QuestionOption(key: 'B', text: 'four'),
@@ -88,6 +90,7 @@ void main() {
 
     // pick A → server says wrong
     await tester.tap(find.text('A. three'));
+    await tester.pump(); // selection must rebuild to enable Submit
     await tester.tap(find.text('Submit answer'));
     await tester.pumpAndSettle();
     expect(find.text('Not quite'), findsOneWidget);

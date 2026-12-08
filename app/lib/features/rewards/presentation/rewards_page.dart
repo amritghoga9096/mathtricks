@@ -19,30 +19,39 @@ class RewardsPage extends StatefulWidget {
 }
 
 class _RewardsPageState extends State<RewardsPage> {
-  RewardsCubit? _owned;
+  RewardsCubit? _cubit;
+
+  /// Only a cubit this page built itself gets closed here; an injected one
+  /// belongs to the caller (and closing it inside a widget test's teardown
+  /// hangs, because bloc's close() awaits futures from the pumped zone).
+  bool _ownsCubit = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_owned == null) {
-      _owned = widget.cubit ?? RewardsCubit(AppScope.of(context).rewards);
+    if (_cubit == null) {
+      final injected = widget.cubit;
+      _cubit = injected ?? RewardsCubit(AppScope.of(context).rewards);
+      _ownsCubit = injected == null;
       // A caller-supplied cubit may already hold data (widget tests); only
       // load when nothing has been fetched yet.
-      if (_owned!.state.phase == RewardsPhase.loading) {
-        _owned!.load();
+      if (_cubit!.state.phase == RewardsPhase.loading) {
+        _cubit!.load();
       }
     }
   }
 
   @override
   void dispose() {
-    _owned?.close();
+    if (_ownsCubit) {
+      _cubit?.close();
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final cubit = _owned!;
+    final cubit = _cubit!;
     return BlocBuilder<RewardsCubit, RewardsState>(
       bloc: cubit,
       builder: (context, state) {

@@ -24,6 +24,7 @@ class AppScope extends InheritedWidget {
     required this.content,
     required this.practice,
     required this.rewards,
+    this.publicSiteUrl = 'http://localhost:8000',
     required super.child,
   });
 
@@ -35,6 +36,10 @@ class AppScope extends InheritedWidget {
   final ContentRepository content;
   final PracticeRepository practice;
   final RewardsRepository rewards;
+
+  /// Where the backend serves the account pages the auth emails link to
+  /// (Phase 16). Same origin as the API by default.
+  final String publicSiteUrl;
 
   static AppScope of(BuildContext context) {
     final scope = maybeOf(context);
@@ -55,5 +60,6 @@ class AppScope extends InheritedWidget {
       engine != oldWidget.engine ||
       content != oldWidget.content ||
       practice != oldWidget.practice ||
-      rewards != oldWidget.rewards;
+      rewards != oldWidget.rewards ||
+      publicSiteUrl != oldWidget.publicSiteUrl;
 }

@@ -22,4 +22,15 @@ abstract interface class AuthRepository {
 
   /// POST /auth/logout (public endpoint) then clears local tokens.
   Future<void> logout();
+
+  /// POST /auth/password/forgot — backend mails a reset link (Phase 16).
+  /// Returns the server message, which is deliberately generic so the
+  /// screen cannot be used to discover which emails have accounts.
+  Future<String> requestPasswordReset({required String email});
+
+  /// POST /auth/verify-email — consumes a token from a verification link.
+  Future<String> verifyEmail({required String token});
+
+  /// POST /auth/resend-verification — generic response either way.
+  Future<String> resendVerification({required String email});
 }

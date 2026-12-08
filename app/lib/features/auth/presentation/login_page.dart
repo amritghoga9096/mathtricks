@@ -112,7 +112,15 @@ class _LoginPageState extends State<LoginPage> {
                               )
                             : const Text('Sign in'),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: () => context.go('/forgot-password'),
+                          child: const Text('Forgot password?'),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
                       TextButton(
                         onPressed: () => context.go('/register'),
                         child: const Text('Create an account'),

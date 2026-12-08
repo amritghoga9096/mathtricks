@@ -6,6 +6,10 @@ abstract final class ApiPaths {
   static const refresh = '/api/v1/auth/refresh';
   static const register = '/api/v1/auth/register';
   static const me = '/api/v1/auth/me';
+  // Phase 16 account flows (links land on the backend's HTML pages).
+  static const forgotPassword = '/api/v1/auth/password/forgot';
+  static const verifyEmail = '/api/v1/auth/verify-email';
+  static const resendVerification = '/api/v1/auth/resend-verification';
 
   // content (Phase 6 contracts)
   static const mathTree = '/api/v1/math/tree';

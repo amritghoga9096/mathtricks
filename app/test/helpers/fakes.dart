@@ -70,6 +70,41 @@ class FakeAuthRepository implements AuthRepository {
     calls.add('logout');
     session = null;
   }
+
+  // --- Phase 16 account flows ---
+
+  @override
+  Future<String> requestPasswordReset({required String email}) async {
+    calls.add('forgot:$email');
+    final error = nextError;
+    if (error != null) {
+      nextError = null;
+      throw error;
+    }
+    return 'If the account exists, a reset email was sent';
+  }
+
+  @override
+  Future<String> verifyEmail({required String token}) async {
+    calls.add('verify:$token');
+    final error = nextError;
+    if (error != null) {
+      nextError = null;
+      throw error;
+    }
+    return 'Email verified successfully';
+  }
+
+  @override
+  Future<String> resendVerification({required String email}) async {
+    calls.add('resend:$email');
+    final error = nextError;
+    if (error != null) {
+      nextError = null;
+      throw error;
+    }
+    return 'If the account exists, a verification email was sent';
+  }
 }
 
 // ---------------------------------------------------------------------------

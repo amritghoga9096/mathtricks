@@ -1,6 +1,6 @@
 # PHASE PROGRESS
 
-**Current phase:** Phase 16 — Notifications & account flows ✅ IMPLEMENTED (backend 167 passed, ruff clean) → ⏳ awaiting phase approval
+**Current phase:** Phase 16 — Notifications & account flows ✅ IMPLEMENTED (backend 167 passed; app account flows added, awaiting local run) → ⏳ awaiting phase approval
 **Last completed:** Phase 14 — Gamification UI ✅ APPROVED (D-049 sign-off; analyze clean, 64/64 tests, D-055)
 **Last updated:** 2026-12-08
 
@@ -1393,6 +1393,7 @@ admin editor so copy ships without a deploy.
 | D-059 | Technical design (tables, routes, SEO, admin, tests) | ✅ Approved ("continue, jo sahi lage") |
 | D-060 | Implementation result (139 passed, ruff clean) | ✅ Accepted by user ("jo tumhe sahi lage woh kardo") |
 | D-064 | Phase 16 implementation (167 passed, ruff clean) | ⏳ Awaiting phase approval |
+| D-065 | Flutter account flows (forgot/reset/verify screens) | ✅ Delivered in-phase |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED
@@ -1440,6 +1441,13 @@ transactional email delivery reliable instead of synchronous.
 - `app/workers/email_tasks.py`, `scripts/drain_outbox.py`
 - `tests/test_outbox.py` (new), `tests/test_auth_flows.py`,
   `tests/test_site.py`
+
+- [x] **Flutter side (D-065)**: repository + cubit methods, three screens
+      (`forgot-password`, `reset-password` hand-off, `verify-email`),
+      router entries + `authScreens` guard, "Forgot password?" on sign-in
+      and "Resend verification" after registration, `AppScope.publicSiteUrl`
+      (`PUBLIC_SITE_URL` define). Tests: 7 new + guard matrix.
+      Python sanity passed; `flutter analyze`/`test` remain user-run (§2.4).
 
 ### Not done (deliberately)
 - Ads (ad-network + store-policy decision required) and push

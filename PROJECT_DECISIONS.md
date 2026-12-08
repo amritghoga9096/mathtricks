@@ -1145,3 +1145,41 @@ tokens, plan assign/clear, unknown plan rejected.
 **Still open for Phase 17:** tenant switcher for multi-org staff, invite-by-
 email (needs an outbox template + accept token), self-service org signup,
 per-tenant branding on the public site, real billing.
+
+### D-071 — PHASE 17 SLICE 3 IMPLEMENTED: TENANT SWITCHER
+Multi-org staff could switch tenants only by sending `X-Organization-Id` by
+hand; the admin UI had no notion of "which school am I in".
+
+**Mechanism.** The choice lives in an `admin_org` cookie scoped to `/admin`
+(same lifetime/scope as the admin session, `httponly`, `samesite=lax`). It is
+a **UI preference, not an authorization fact**: `resolve_admin_tenant`
+re-validates membership on every request, so a stale or forged value can only
+fall back to a tenant the user genuinely belongs to — never widen access.
+A cookie rather than `?org=` on every link: six nav bars and ~30 pages would
+otherwise carry it forever.
+
+**A fallback that had to change (found by test).** The first implementation
+defaulted multi-org users to the platform view when no choice was made. That
+is the *narrow* view, so it looked safe — but an `org_owner` holds no platform
+grants, so a two-school teacher landed on a **403 on the pages their role
+exists for**. Default is now the user's first membership in a stable order
+(always a real membership, so still can't over-grant); platform is a
+deliberate choice or the no-membership case. Explicit
+`X-Organization-Id`/cookie `platform` still selects it.
+
+**Surfaces.**
+- `POST /admin/switch-org` (CSRF-checked) sets the cookie and redirects back;
+  `next` is restricted to `/admin…` paths, so it cannot become an open
+  redirect. Non-members and garbage values are ignored, never 500.
+- `GET /admin/switch-org` renders a plain form for `<noscript>`.
+- `base.html` grows a "Working in" select + status badge, fed by
+  `admin_scope(request)` — one helper, cached on `request.state`, injected by
+  every admin router's `_page` (all seven), so new pages get it for free.
+
+**Tests:** 6 new in `tests/test_tenant_isolation.py` (15 total) — cookie
+selects a member tenant, a foreign tenant is ignored, the cookie actually
+changes what `/admin/content` lists, open-redirect attempts land on `/admin/`,
+a garbage cookie leaves the dashboard working, and no session ⇒ login
+redirect. **Backend now 194 passed**, `ruff check .` clean.
+Live-verified: login → `/admin/content` shows both orgs, switch to A,
+`selected` attribute follows, explicit platform works.

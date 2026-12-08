@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import setup_logging
 from app.modules.admin.router import router as admin_router
+from app.modules.admin.switch_org import router as admin_switch_router
 from app.modules.content.admin_router import router as content_admin_router
 from app.modules.content.api_router import router as content_api_router
 from app.modules.email.admin_router import router as email_admin_router
@@ -80,6 +81,7 @@ def create_app() -> FastAPI:
     app.include_router(leaderboard_api_router)  # /api/v1/leaderboard
     app.include_router(sync_api_router)  # /api/v1/sync/*
     app.include_router(admin_router)  # /admin/* server-rendered SaaS
+    app.include_router(admin_switch_router)  # /admin/switch-org (tenant switcher)
     app.include_router(content_admin_router)  # /admin/content, /admin/questions
     app.include_router(levels_admin_router)  # /admin/levels
     app.include_router(rewards_admin_router)  # /admin/badges, /admin/achievements

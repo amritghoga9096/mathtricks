@@ -30,6 +30,7 @@ from app.db.models.auth import AuditLog, Permission, Role, RolePermission
 from app.db.models.user import User
 from app.db.session import SessionLocal, get_db
 from app.modules.admin.deps import (
+    admin_scope,
     csrf_origin_check,
     get_admin_user,
     require_admin_permission,
@@ -72,7 +73,7 @@ def _page(
     ctx: dict,
     status: int = 200,
 ) -> HTMLResponse:
-    ctx = {**ctx, "request": request, "nav": NAV, "active": name}
+    ctx = {**ctx, **admin_scope(request), "request": request, "nav": NAV, "active": name}
     return templates.TemplateResponse(request, name, ctx, status_code=status)
 
 

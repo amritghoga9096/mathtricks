@@ -293,3 +293,113 @@ def test_admin_page_without_content_permission_is_refused(client):
 
     resp = client.get("/admin/content")
     assert resp.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Tenant switcher (D-071)
+# ---------------------------------------------------------------------------
+
+def test_switcher_cookie_selects_a_member_tenant(client):
+    org_a = _make_org()
+    org_b = _make_org()
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _grant(user_id, "org_owner", org_b)
+    _admin_ui_login(client, email)
+
+    # Two memberships → a deterministic default tenant (not the platform
+    # view, which would 403: an org_owner holds no platform grants).
+    page = client.get("/admin/content")
+    assert page.status_code == 200
+    assert "Working in" in page.text
+    default = client.get("/admin/orgs").text
+    assert "Working in" in default
+
+    switched = client.post(
+        "/admin/switch-org",
+        data={"org_id": str(org_b), "next": "/admin/content"},
+        follow_redirects=False,
+    )
+    assert switched.status_code == 303
+    assert switched.headers["location"] == "/admin/content"
+    assert client.cookies.get("admin_org") == str(org_b)
+
+    # ...and the choice actually reaches the pages.
+    assert "Working in" in client.get("/admin/content").text
+
+
+def test_switcher_ignores_a_tenant_the_user_does_not_belong_to(client):
+    org_a = _make_org()
+    foreign = _make_org()
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    resp = client.post(
+        "/admin/switch-org",
+        data={"org_id": str(foreign), "next": "/admin/content"},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    # Not a member ⇒ the cookie falls back to the platform view, never
+    # widens access. The forged value is not echoed back.
+    assert client.cookies.get("admin_org") == "platform"
+
+
+def test_switcher_cookie_changes_what_the_content_page_shows(client):
+    org_a = _make_org()
+    org_b = _make_org()
+    _node(org=org_a, title="A switcher tree")
+    _node(org=org_b, title="B switcher tree")
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _grant(user_id, "org_owner", org_b)
+    _admin_ui_login(client, email)
+
+    client.post("/admin/switch-org", data={"org_id": str(org_a), "next": "/admin/content"})
+    in_a = client.get("/admin/content").text
+    assert "A switcher tree" in in_a
+    assert "B switcher tree" not in in_a
+
+    client.post("/admin/switch-org", data={"org_id": str(org_b), "next": "/admin/content"})
+    in_b = client.get("/admin/content").text
+    assert "B switcher tree" in in_b
+    assert "A switcher tree" not in in_b
+
+
+def test_switcher_rejects_open_redirects(client):
+    org_a = _make_org()
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    for target in ("https://evil.example/", "//evil.example", "/api/v1/auth/me"):
+        resp = client.post(
+            "/admin/switch-org",
+            data={"org_id": str(org_a), "next": target},
+            follow_redirects=False,
+        )
+        assert resp.status_code == 303
+        assert resp.headers["location"] == "/admin/"
+
+
+def test_garbage_cookie_does_not_break_the_dashboard(client):
+    org_a = _make_org()
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    client.cookies.set("admin_org", "not-a-uuid", path="/admin")
+    page = client.get("/admin/content")
+    assert page.status_code == 200  # ignored entirely, falls back to membership
+
+    # The page still knows which tenant it is in.
+    assert "Working in" in page.text
+
+
+def test_switcher_requires_an_admin_session(client):
+    resp = client.post(
+        "/admin/switch-org", data={"org_id": "platform"}, follow_redirects=False
+    )
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/admin/login"

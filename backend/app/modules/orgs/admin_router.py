@@ -14,7 +14,7 @@ from starlette.templating import Jinja2Templates
 
 from app.core.exceptions import AppError
 from app.db.session import SessionLocal
-from app.modules.admin.deps import csrf_origin_check, require_admin_permission
+from app.modules.admin.deps import admin_scope, csrf_origin_check, require_admin_permission
 from app.modules.audit.service import write_audit
 from app.modules.auth import repositories as auth_repo
 from app.modules.auth.deps import get_request_context
@@ -47,7 +47,7 @@ NAV = [
 
 
 def _page(request: Request, name: str, ctx: dict, status: int = 200) -> HTMLResponse:
-    ctx = {**ctx, "request": request, "nav": NAV, "active": "orgs"}
+    ctx = {**ctx, **admin_scope(request), "request": request, "nav": NAV, "active": "orgs"}
     return templates.TemplateResponse(request, name, ctx, status_code=status)
 
 

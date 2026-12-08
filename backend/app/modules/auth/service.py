@@ -32,7 +32,7 @@ from app.modules.audit.service import write_audit
 from app.modules.auth import repositories as repo
 from app.modules.auth.deps import PRIVILEGED_ROLES, RequestContext, user_out
 from app.modules.auth.google import verify_google_id_token
-from app.modules.email.sender import get_email_sender
+from app.modules.email import outbox
 
 logger = logging.getLogger("app.auth")
 
@@ -49,6 +49,24 @@ def _timing_dummy_verify(password: str) -> None:
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _verify_body(settings, raw: str) -> str:
+    return (
+        "Welcome to MathTricks!\n\n"
+        f"Verify your email address:\n{settings.public_site_url}/verify-email?token={raw}\n\n"
+        "This link expires in 24 hours. If you did not sign up, ignore this email."
+    )
+
+
+def _reset_body(settings, raw: str) -> str:
+    return (
+        "We received a request to reset your MathTricks password.\n\n"
+        f"Choose a new password:\n{settings.public_site_url}/reset-password?token={raw}\n\n"
+        "This link expires in 1 hour and can be used once. "
+        "If you did not ask for this, you can ignore this email — "
+        "your password will not change."
+    )
 
 
 def _issue_tokens(db: Session, user, ctx: RequestContext) -> dict:
@@ -95,12 +113,16 @@ def register(db: Session, data: dict, ctx: RequestContext) -> dict:
         token_hash=hash_opaque_token(raw),
         expires_at=_now() + timedelta(hours=24),
     )
-    db.commit()
-    get_email_sender().send(
+    # Enqueued in the same transaction as the token: the mail and the row
+    # that makes its link valid commit together (D-063).
+    outbox.enqueue(
+        db,
         to=user.email,
         subject="Verify your MathTricks account",
-        body=f"Verify your email: {settings.frontend_base_url}/verify-email?token={raw}",
+        body=_verify_body(settings, raw),
+        template_key="email_verify",
     )
+    db.commit()
     write_audit(
         action="auth.register",
         actor_user_id=str(user.id),
@@ -145,12 +167,14 @@ def resend_verification(db: Session, email: str, ctx: RequestContext) -> dict:
             token_hash=hash_opaque_token(raw),
             expires_at=_now() + timedelta(hours=24),
         )
-        db.commit()
-        get_email_sender().send(
+        outbox.enqueue(
+            db,
             to=user.email,
             subject="Verify your MathTricks account",
-            body=f"Verify your email: {settings.frontend_base_url}/verify-email?token={raw}",
+            body=_verify_body(settings, raw),
+            template_key="email_verify",
         )
+        db.commit()
     # Identical response whether or not the account exists (no enumeration).
     return {"message": "If the account exists, a verification email was sent"}
 
@@ -406,12 +430,14 @@ def forgot_password(db: Session, email: str, ctx: RequestContext) -> dict:
             token_hash=hash_opaque_token(raw),
             expires_at=_now() + timedelta(hours=1),
         )
-        db.commit()
-        get_email_sender().send(
+        outbox.enqueue(
+            db,
             to=user.email,
             subject="Reset your MathTricks password",
-            body=f"Reset your password: {settings.frontend_base_url}/reset-password?token={raw}",
+            body=_reset_body(settings, raw),
+            template_key="password_reset",
         )
+        db.commit()
         write_audit(
             action="auth.password_reset_requested",
             actor_user_id=str(user.id),

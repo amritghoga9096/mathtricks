@@ -30,10 +30,13 @@
       </div>
       <div class="flex items-center gap-3 text-xs text-slate-500">
         <span>{{ row.created_at.strftime("%d %b %Y %H:%M") if row.created_at else '—' }}</span>
-        {% if row.emailed_at %}
+        {% set mail_status = delivery.get('[Contact] ' ~ (row.subject or 'New message') ~ ' — ' ~ row.name) %}
+        {% if mail_status == 'sent' %}
         <span class="rounded bg-green-100 px-2 py-0.5 text-green-700">emailed</span>
+        {% elif mail_status %}
+        <span class="rounded bg-amber-100 px-2 py-0.5 text-amber-700">{{ mail_status }}</span>
         {% else %}
-        <span class="rounded bg-amber-100 px-2 py-0.5 text-amber-700">not emailed</span>
+        <span class="rounded bg-slate-100 px-2 py-0.5 text-slate-600">no email</span>
         {% endif %}
         <span class="rounded bg-slate-100 px-2 py-0.5">{{ row.status }}</span>
       </div>

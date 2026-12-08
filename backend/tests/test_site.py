@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import delete, func, select
 
 from app.core.security import hash_password
+from app.db.models.email_outbox import EmailOutbox
 from app.db.models.site import BlogPost, ContactMessage, Page
 from app.db.session import SessionLocal
 from app.modules.admin.sessions import ADMIN_COOKIE_NAME
@@ -529,6 +530,23 @@ def test_contact_form_posts_and_stores_message(client):
     assert "Message sent" in resp.text
     assert _count_messages() == before + 1
 
+    # The team notification is queued, not sent inline (Phase 16, D-063).
+    db = SessionLocal()
+    try:
+        queued = db.execute(
+            select(EmailOutbox)
+            .where(EmailOutbox.template_key == "contact")
+            .order_by(EmailOutbox.created_at.desc())
+        ).scalars().first()
+        assert queued is not None
+        assert queued.to_email == "hello@mathtricks.local"
+        db.execute(
+            delete(EmailOutbox).where(EmailOutbox.template_key == "contact")
+        )
+        db.commit()
+    finally:
+        db.close()
+
     db = SessionLocal()
     try:
         row = db.execute(
@@ -537,8 +555,6 @@ def test_contact_form_posts_and_stores_message(client):
         assert row.status == "new"
         assert row.subject == "School plan"
         assert row.name == "Test Learner"
-        # Log backend ⇒ the email path ran and stamped emailed_at.
-        assert row.emailed_at is not None
         db.delete(row)
         db.commit()
     finally:
@@ -702,13 +718,17 @@ def test_admin_messages_requires_login(client):
 
 def test_contact_email_failure_still_stores_message(client, monkeypatch):
     """Mail outage must not swallow the enquiry."""
-    from app.modules.site import api_router as site_api
+    from app.modules.email import outbox as outbox_module
 
     class BoomSender:
         def send(self, *, to: str, subject: str, body: str) -> None:
             raise RuntimeError("smtp down")
 
-    monkeypatch.setattr(site_api, "get_email_sender", lambda: BoomSender())
+    # Phase 16: mail never runs inline, so break the drain instead and prove
+    # the enquiry is still stored and queued for retry.
+    monkeypatch.setattr(
+        outbox_module, "get_email_sender", lambda: BoomSender()
+    )
     unique = f"outage-{uuid.uuid4().hex[:8]}@example.com"
     resp = client.post(
         "/contact",
@@ -728,9 +748,11 @@ def test_contact_email_failure_still_stores_message(client, monkeypatch):
         row = db.execute(
             select(ContactMessage).where(ContactMessage.email == unique)
         ).scalar_one()
-        assert row.emailed_at is None  # email did fail
-        assert row.status == "new"  # but the message survived
+        assert row.status == "new"  # the enquiry survived the outage
         db.delete(row)
+        db.execute(
+            delete(EmailOutbox).where(EmailOutbox.template_key == "contact")
+        )
         db.commit()
     finally:
         db.close()

@@ -16,15 +16,14 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
-from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 from starlette.templating import Jinja2Templates
 
 from app.core.config import get_settings
 from app.core.ratelimit import rate_limit
 from app.db.models.site import ContactMessage
-from app.db.session import SessionLocal, get_db
-from app.modules.email.sender import get_email_sender
+from app.db.session import get_db
+from app.modules.email import outbox
 from app.modules.site import repositories as repo
 from app.modules.site import seo
 from app.modules.site.markdown import plain_text
@@ -259,53 +258,8 @@ def contact_submit(
     db.add(row)
     db.commit()
 
-    _notify_contact(row)
+    _notify_contact(db, row)
     return _contact_page(request, db, sent=True)
-
-
-def _contact_problem(name: str, email: str, message: str) -> str | None:
-    if not name.strip():
-        return "Please tell us your name."
-    if len(name.strip()) > MAX_NAME:
-        return "That name is too long."
-    clean_email = email.strip()
-    if not clean_email or "@" not in clean_email or "." not in clean_email.split("@")[-1]:
-        return "Please enter a valid email address."
-    if len(clean_email) > MAX_EMAIL:
-        return "That email address is too long."
-    if len(message.strip()) < 10:
-        return "Please write a little more so we can help."
-    if len(message) > MAX_MESSAGE:
-        return "That message is too long (4000 character limit)."
-    return None
-
-
-def _notify_contact(row: ContactMessage) -> None:
-    """Email the team; a mail failure must not lose the stored message."""
-    settings = get_settings()
-    try:
-        sender = get_email_sender()
-        sender.send(
-            to=settings.contact_inbox,
-            subject=f"[Contact] {row.subject or 'New message'} — {row.name}",
-            body=(
-                f"From: {row.name} <{row.email}>\n"
-                f"Subject: {row.subject or '(none)'}\n"
-                f"Message id: {row.id}\n\n{row.message}\n"
-            ),
-        )
-        db = SessionLocal()
-        try:
-            db.execute(
-                update(ContactMessage)
-                .where(ContactMessage.id == row.id)
-                .values(emailed_at=func.now())
-            )
-            db.commit()
-        finally:
-            db.close()
-    except Exception:  # noqa: BLE001 — messaging must not break the page
-        logger.exception("contact_email_failed id=%s", row.id)
 
 
 @router.get("/privacy", response_class=HTMLResponse, include_in_schema=False)
@@ -394,6 +348,44 @@ def sitemap(request: Request, db: Session = Depends(get_db)) -> Response:
         {"request": request, "entries": entries, "absolute": seo.absolute}
     )
     return Response(content=xml, media_type="application/xml")
+
+
+
+
+
+def _contact_problem(name: str, email: str, message: str) -> str | None:
+    if not name.strip():
+        return "Please tell us your name."
+    if len(name.strip()) > MAX_NAME:
+        return "That name is too long."
+    clean_email = email.strip()
+    if not clean_email or "@" not in clean_email or "." not in clean_email.split("@")[-1]:
+        return "Please enter a valid email address."
+    if len(clean_email) > MAX_EMAIL:
+        return "That email address is too long."
+    if len(message.strip()) < 10:
+        return "Please write a little more so we can help."
+    if len(message) > MAX_MESSAGE:
+        return "That message is too long (4000 character limit)."
+    return None
+
+
+def _notify_contact(db: Session, row: ContactMessage) -> None:
+    """Queue the team notification (D-063): the message is already stored,
+    so an SMTP outage delays the email instead of losing the enquiry."""
+    settings = get_settings()
+    outbox.enqueue(
+        db,
+        to=settings.contact_inbox,
+        subject=f"[Contact] {row.subject or 'New message'} — {row.name}",
+        body=(
+            f"From: {row.name} <{row.email}>\n"
+            f"Subject: {row.subject or '(none)'}\n"
+            f"Message id: {row.id}\n\n{row.message}\n"
+        ),
+        template_key="contact",
+    )
+    db.commit()
 
 
 # Reserved prefixes: a 404 under these stays a JSON envelope (API clients and

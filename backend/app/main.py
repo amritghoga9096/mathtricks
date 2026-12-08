@@ -16,6 +16,7 @@ from app.core.logging import setup_logging
 from app.modules.admin.router import router as admin_router
 from app.modules.content.admin_router import router as content_admin_router
 from app.modules.content.api_router import router as content_api_router
+from app.modules.email.admin_router import router as email_admin_router
 from app.modules.gamification.admin_router import router as rewards_admin_router
 from app.modules.gamification.api_router import (
     leaderboard_router as leaderboard_api_router,
@@ -26,6 +27,7 @@ from app.modules.progress.api_router import router as progress_api_router
 from app.modules.site.admin_router import router as cms_admin_router
 from app.modules.site.api_router import not_found_response
 from app.modules.site.api_router import router as site_router
+from app.modules.site.auth_pages import router as site_auth_router
 from app.modules.sync.api_router import router as sync_api_router
 
 logger = logging.getLogger("app.access")
@@ -81,6 +83,9 @@ def create_app() -> FastAPI:
     app.include_router(levels_admin_router)  # /admin/levels
     app.include_router(rewards_admin_router)  # /admin/badges, /admin/achievements
     app.include_router(cms_admin_router)  # /admin/pages, /admin/blog
+    app.include_router(email_admin_router)  # /admin/outbox
+    # Phase 16: account-completion pages that the auth emails link to.
+    app.include_router(site_auth_router)  # /reset-password, /verify-email
     # Phase 15: public website last — it owns "/" and clean SEO paths.
     app.include_router(site_router)  # /, /features, /blog, /sitemap.xml …
 

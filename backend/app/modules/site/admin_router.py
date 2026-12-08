@@ -16,6 +16,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 from starlette.templating import Jinja2Templates
 
+from app.db.models.email_outbox import EmailOutbox
 from app.db.models.site import BlogPost, ContactMessage, Page
 from app.db.models.user import User
 from app.db.session import get_db
@@ -547,6 +548,15 @@ def messages_list(
         ).scalar_one()
         for key in ("new", "handled", "spam")
     }
+    # Delivery state of the notification email for each row (D-063).
+    delivery = {
+        key: status
+        for key, status in db.execute(
+            select(EmailOutbox.subject, EmailOutbox.status)
+            .where(EmailOutbox.template_key == "contact")
+            .order_by(EmailOutbox.created_at)
+        ).all()
+    }
     return _page(
         request,
         "messages_list.html",
@@ -554,6 +564,7 @@ def messages_list(
             "rows": rows,
             "counts": counts,
             "status_filter": status,
+            "delivery": delivery,
             "saved": saved,
             "error": error,
         },

@@ -1,6 +1,6 @@
 # PHASE PROGRESS
 
-**Current phase:** Phase 15 — Public Website (SEO-first) ✅ COMPLETE (backend 150 passed, ruff clean) → ⏳ awaiting phase approval
+**Current phase:** Phase 16 — Notifications & account flows ✅ IMPLEMENTED (backend 167 passed, ruff clean) → ⏳ awaiting phase approval
 **Last completed:** Phase 14 — Gamification UI ✅ APPROVED (D-049 sign-off; analyze clean, 64/64 tests, D-055)
 **Last updated:** 2026-12-08
 
@@ -1392,4 +1392,56 @@ admin editor so copy ships without a deploy.
 | D-058 | Delivery scope: full Phase 15 in one pass | ✅ Explicit ("A") |
 | D-059 | Technical design (tables, routes, SEO, admin, tests) | ✅ Approved ("continue, jo sahi lage") |
 | D-060 | Implementation result (139 passed, ruff clean) | ✅ Accepted by user ("jo tumhe sahi lage woh kardo") |
+| D-064 | Phase 16 implementation (167 passed, ruff clean) | ⏳ Awaiting phase approval |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
+
+## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED
+
+### Objective
+D-062/D-063: close the release blocker where password-reset and
+verification links pointed at a frontend that does not exist, and make
+transactional email delivery reliable instead of synchronous.
+
+### Completed tasks
+- [x] **Account pages**: `/reset-password` (GET form + POST submit) and
+      `/verify-email` (GET), server-rendered with the Phase 15 design
+      system, noindex, token kept in a hidden field. Both call the
+      existing auth service — no new token logic.
+- [x] **Single source of password rules**: `auth/schemas.py` exposes
+      `password_problem` / `password_rules_text`; API validators and the
+      HTML form both use them.
+- [x] **Outbox** (migration 0009): `email_outbox` with status
+      queued|sending|sent|failed, attempts, next_attempt_at, last_error.
+      `enqueue()` joins the caller's transaction; `drain()` uses
+      `FOR UPDATE SKIP LOCKED`, backoff 1m→5m→15m→1h→6h, 5-attempt cap.
+- [x] **All mail routed through the outbox**: register, resend
+      verification, forgot password, contact form.
+- [x] **Workers**: Celery beat `email.drain_outbox` every 60s +
+      `scripts/drain_outbox.py` for cron-only installs.
+- [x] **Admin**: `/admin/outbox` (filters, counts, attempts, last error,
+      drain-now, retry-now) behind `settings.manage` with CSRF + audit;
+      contact inbox shows live delivery state.
+- [x] **Regression proven**: forgot-password returns 200 during an SMTP
+      outage (previously 500).
+- [x] **Bug caught by tests**: an edit dropped six public routes and
+      duplicated the 404 helper — restored, verified 13 routes.
+- [x] **Tests**: 17 new in `tests/test_outbox.py`; auth and contact suites
+      updated for the new mechanism. Full suite **167 passed**, ruff clean.
+
+### Files created/changed
+- `app/db/models/email_outbox.py`, `app/db/models/__init__.py`
+- `alembic/versions/0009_email_outbox.py`
+- `app/modules/email/{outbox,admin_router}.py`,
+  `app/modules/site/auth_pages.py`
+- `app/templates/site/{reset_form,auth_message}.html`,
+  `app/templates/admin/outbox_list.html`
+- `app/modules/auth/{service,schemas}.py` (outbox + shared rules),
+  `app/modules/site/{api_router,admin_router}.py`, `app/main.py`
+- `app/workers/email_tasks.py`, `scripts/drain_outbox.py`
+- `tests/test_outbox.py` (new), `tests/test_auth_flows.py`,
+  `tests/test_site.py`
+
+### Not done (deliberately)
+- Ads (ad-network + store-policy decision required) and push
+  notifications (deferred by PROJECT_VISION §7).
+- HTML email templates; plain-text only for now.

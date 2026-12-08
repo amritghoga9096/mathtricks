@@ -17,6 +17,7 @@ from app.db.models.content import (
     Question,
     QuestionVersion,
 )
+from app.db.models.email_outbox import EmailOutbox
 from app.db.models.gamification import (
     Achievement,
     Badge,
@@ -57,6 +58,7 @@ __all__ = [
     "AuthToken",
     "ContentNode",
     "ContentNodeVersion",
+    "EmailOutbox",
     "FeatureFlag",
     "IntegrationSecret",
     "Organization",

@@ -161,8 +161,8 @@ class _LoadedView extends StatelessWidget {
           Text('Top learners (7 days)', style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
           if (state.leaderboard.isEmpty)
-            Card(
-              child: const Padding(
+            const Card(
+              child: Padding(
                 padding: EdgeInsets.all(16),
                 child: Text(
                   'No XP yet this week — be the first on the board!',

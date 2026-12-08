@@ -112,7 +112,7 @@ void main() {
   testWidgets('numeric question submits typed value', (tester) async {
     final repo = FakePracticeRepository()
       ..questions = [
-        QuestionModel(
+        const QuestionModel(
           id: 'q1',
           nodeId: 'node-1',
           type: 'numeric',

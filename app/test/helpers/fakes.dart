@@ -166,11 +166,11 @@ class FakePracticeRepository implements PracticeRepository {
     }
     if (failWithActiveSession) {
       failWithActiveSession = false;
-      throw AppException(
+      throw const AppException(
         'session_in_progress',
         'Finish your current session first',
         statusCode: 409,
-        details: const {'session_id': 'stale-session'},
+        details: {'session_id': 'stale-session'},
       );
     }
     return session;

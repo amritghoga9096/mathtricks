@@ -91,7 +91,10 @@ def resolve_admin_session(cookie_value: str) -> User:
             raise AppError(401, "unauthorized", "Invalid session")
         if not repo.family_has_active_token(db, family_id, user.id):
             raise AppError(401, "unauthorized", "Session revoked")
-        roles = set(repo.get_user_role_keys(db, user.id))
+        # Admin-aware set: platform rows plus org-scoped privileged roles
+        # (D-068). Enforcement of *what* they may do stays tenant-scoped in
+        # `require_admin_permission`; this only decides who holds a session.
+        roles = set(repo.get_admin_role_keys(db, user.id))
         if not roles.intersection(
             {
                 "platform_super_admin",

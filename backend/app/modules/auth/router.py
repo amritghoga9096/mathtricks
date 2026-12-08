@@ -158,8 +158,14 @@ def mfa_challenge(
 
 
 @router.get("/me")
-def me(user=Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
-    return user_out(db, user)
+def me(
+    request: Request,
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    # Reports the tenant this request acts in (D-068) so the app can tell
+    # "my school's content" apart from platform content.
+    return user_out(db, user, getattr(request.state, "organization_id", None))
 
 
 @router.get("/sessions")

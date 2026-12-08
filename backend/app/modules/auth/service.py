@@ -182,7 +182,13 @@ def resend_verification(db: Session, email: str, ctx: RequestContext) -> dict:
 # --- login / tokens ----------------------------------------------------------
 
 def _load_role_keys(db: Session, user) -> set[str]:
-    return set(repo.get_user_role_keys(db, user.id))
+    """Roles held in *any* tenant — used only where no tenant is known yet.
+
+    Admin login happens before a request has an organization, so asking
+    "is this person privileged somewhere?" must not be tenant-scoped or an
+    `org_owner` could never reach the admin surface (D-068).
+    """
+    return set(repo.get_admin_role_keys(db, user.id))
 
 
 def login(db: Session, data: dict, ctx: RequestContext) -> dict:

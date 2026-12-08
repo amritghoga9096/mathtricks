@@ -1,0 +1,295 @@
+"""Tenant isolation (Phase 17, D-068) — the promise TESTING_GUIDE.md makes.
+
+Two organizations, two teachers, two private content trees. What must hold:
+platform grants work everywhere, an org grant works **only** inside its
+tenant, and no student can read another school's content.
+"""
+
+import uuid
+
+from app.core.security import hash_password
+from app.db.models.content import ContentNode
+from app.db.models.organization import Organization
+from app.db.session import SessionLocal
+from app.modules.auth import repositories as repo
+from tests.conftest import requires_db
+
+pytestmark = requires_db
+
+STRONG_PW = "Adm1n-Secure-Pass!"
+
+
+def _uniq(prefix: str) -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:10]}"
+
+
+def _make_org(*, status: str = "active") -> uuid.UUID:
+    db = SessionLocal()
+    try:
+        slug = _uniq("org")
+        org = Organization(id=uuid.uuid4(), name=slug.title(), slug=slug, status=status)
+        db.add(org)
+        db.commit()
+        return org.id
+    finally:
+        db.close()
+
+
+def _make_user(*, member_of: uuid.UUID | None = None) -> tuple[uuid.UUID, str]:
+    db = SessionLocal()
+    try:
+        email = f"{_uniq('tenant')}@example.com"
+        user = repo.create_user(
+            db,
+            email=email,
+            password_hash=hash_password(STRONG_PW),
+            display_name="Tenant Tester",
+            email_verified=True,
+        )
+        if member_of is not None:
+            user.organization_id = member_of
+        db.commit()
+        return user.id, email
+    finally:
+        db.close()
+
+
+def _grant(user_id: uuid.UUID, role_key: str, org: uuid.UUID | None) -> None:
+    db = SessionLocal()
+    try:
+        repo.assign_role(db, user_id=user_id, role_key=role_key, organization_id=org)
+        db.commit()
+    finally:
+        db.close()
+
+
+def _login(client, email: str) -> str:
+    """Admin login — only privileged roles may use it (D-018)."""
+    resp = client.post(
+        "/api/v1/auth/admin/login", json={"email": email, "password": STRONG_PW}
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["access_token"]
+
+
+def _admin_ui_login(client, email: str) -> None:
+    """HTML form login — this is what sets the `admin_session` cookie."""
+    resp = client.post(
+        "/admin/login",
+        data={"email": email, "password": STRONG_PW},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303, resp.text
+
+
+def _student_login(client, email: str) -> str:
+    """Regular login — the student path; sets no admin cookie."""
+    resp = client.post(
+        "/api/v1/auth/login", json={"email": email, "password": STRONG_PW}
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["access_token"]
+
+
+def _auth(token: str, org: uuid.UUID | None = None) -> dict:
+    headers = {"Authorization": f"Bearer {token}"}
+    if org is not None:
+        headers["X-Organization-Id"] = str(org)
+    return headers
+
+
+# ---------------------------------------------------------------------------
+# Permission scoping
+# ---------------------------------------------------------------------------
+
+def test_org_grant_does_not_leak_outside_its_tenant():
+    org_a = _make_org()
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+
+    db = SessionLocal()
+    try:
+        # Inside the tenant the grant applies.
+        assert "content.manage" in repo.get_user_permission_keys(db, user_id, org_a)
+        # Without a tenant context it must NOT — this was the defect (D-067).
+        assert repo.get_user_permission_keys(db, user_id, None) == []
+        # In a different tenant it must NOT either.
+        assert repo.get_user_permission_keys(db, user_id, _make_org()) == []
+    finally:
+        db.close()
+
+
+def test_platform_grant_applies_everywhere():
+    org_a = _make_org()
+    user_id, _ = _make_user(member_of=org_a)
+    _grant(user_id, "platform_admin", None)
+
+    db = SessionLocal()
+    try:
+        platform = set(repo.get_user_permission_keys(db, user_id, None))
+        # platform_admin holds everything except secrets.manage (D-018).
+        assert "content.manage" in platform
+        assert "secrets.manage" not in platform
+        # ...and still holds them while acting inside a tenant.
+        inside = set(repo.get_user_permission_keys(db, user_id, org_a))
+        assert "content.manage" in inside
+    finally:
+        db.close()
+
+
+def test_member_header_is_enforced_over_http(client):
+    org_a = _make_org()
+    org_b = _make_org()
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    token = _login(client, email)
+
+    # Own tenant: reported back, permissions visible.
+    me = client.get("/api/v1/auth/me", headers=_auth(token, org_a))
+    assert me.status_code == 200, me.text
+    assert me.json()["organization_id"] == str(org_a)
+    assert "content.manage" in me.json()["permissions"]
+
+    # Another tenant: refused outright rather than silently downgraded.
+    other = client.get("/api/v1/auth/me", headers=_auth(token, org_b))
+    assert other.status_code == 403
+
+    # No header, single membership: auto-selected (no need for the app to
+    # know its org id on day one).
+    auto = client.get("/api/v1/auth/me", headers=_auth(token))
+    assert auto.json()["organization_id"] == str(org_a)
+
+    # Malformed header is a 400, not a crash or a silent platform fallback.
+    bad = client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {token}", "X-Organization-Id": "nope"},
+    )
+    assert bad.status_code == 400
+
+
+def test_me_without_membership_is_platform_scoped(client):
+    _, email = _make_user()
+    token = _student_login(client, email)
+    me = client.get("/api/v1/auth/me", headers=_auth(token))
+    assert me.status_code == 200
+    assert me.json()["organization_id"] is None
+
+
+# ---------------------------------------------------------------------------
+# Content visibility
+# ---------------------------------------------------------------------------
+
+def _node(*, org: uuid.UUID | None, title: str) -> uuid.UUID:
+    db = SessionLocal()
+    try:
+        parent = ContentNode(
+            id=uuid.uuid4(),
+            parent_id=None,
+            type="category",
+            slug=_uniq("cat"),
+            title=title,
+            display_order=0,
+            status="published",
+            organization_id=org,
+        )
+        db.add(parent)
+        db.commit()
+        return parent.id
+    finally:
+        db.close()
+
+
+def test_student_cannot_read_another_tenants_content(client):
+    org_a = _make_org()
+    org_b = _make_org()
+    own_node = _node(org=org_a, title="A private")
+    foreign_node = _node(org=org_b, title="B private")
+    platform_node = _node(org=None, title="Platform public")
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "student", org_a)
+    token = _student_login(client, email)
+    headers = _auth(token, org_a)
+
+    # Visible: platform + own tenant.
+    assert client.get(f"/api/v1/math/nodes/{own_node}", headers=headers).status_code == 200
+    assert (
+        client.get(f"/api/v1/math/nodes/{platform_node}", headers=headers).status_code
+        == 200
+    )
+    # Hidden: the other tenant's node looks exactly like a missing one.
+    foreign = client.get(f"/api/v1/math/nodes/{foreign_node}", headers=headers)
+    assert foreign.status_code == 404
+    assert (
+        client.get(f"/api/v1/math/nodes/{foreign_node}/questions", headers=headers)
+        .status_code
+        == 404
+    )
+
+
+def test_tree_lists_platform_plus_own_tenant_only(client):
+    org_a = _make_org()
+    org_b = _make_org()
+    _node(org=org_a, title="A tree")
+    _node(org=org_b, title="B tree")
+    _node(org=None, title="Platform tree")
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "student", org_a)
+    token = _student_login(client, email)
+
+    titles = {
+        n["title"]
+        for n in client.get("/api/v1/math/tree", headers=_auth(token, org_a)).json()
+    }
+    assert "A tree" in titles
+    assert "Platform tree" in titles
+    assert "B tree" not in titles
+
+
+def test_platform_user_without_tenant_sees_only_platform_content(client):
+    org_a = _make_org()
+    _node(org=org_a, title="Org only")
+    _node(org=None, title="Platform only")
+
+    _, email = _make_user()
+    token = _student_login(client, email)
+    titles = {
+        n["title"]
+        for n in client.get("/api/v1/math/tree", headers=_auth(token)).json()
+    }
+    assert "Platform only" in titles
+    assert "Org only" not in titles
+
+
+# ---------------------------------------------------------------------------
+# Admin surface
+# ---------------------------------------------------------------------------
+
+def test_tenant_admin_admin_page_is_scoped_to_its_content(client):
+    org_a = _make_org()
+    org_b = _make_org()
+    _node(org=org_a, title="A admin tree")
+    _node(org=org_b, title="B admin tree")
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    assert client.cookies.get("admin_session"), "form login must set the cookie"
+
+    page = client.get("/admin/content")
+    assert page.status_code == 200, page.text
+    assert "A admin tree" in page.text
+    assert "B admin tree" not in page.text
+
+
+def test_admin_page_without_content_permission_is_refused(client):
+    """`manager` is privileged (users.view/analytics.view) but has no content.manage."""
+    org_a = _make_org()
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "manager", org_a)
+    _admin_ui_login(client, email)
+
+    resp = client.get("/admin/content")
+    assert resp.status_code == 403

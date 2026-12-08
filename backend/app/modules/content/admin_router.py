@@ -90,7 +90,13 @@ def _err(request: Request, message: str, status: int = 400) -> HTMLResponse:
 def content_home(request: Request, error: str | None = None):
     db = SessionLocal()
     try:
-        nodes = list_all_nodes(db)
+        # Tenant admins manage their own tree; platform staff pass no org
+        # state and therefore keep the platform tree (D-068). Explicit
+        # `?scope=platform` is available to a tenant admin who needs to see
+        # what platform content exists — read-only in this phase.
+        org_id = getattr(request.state, "organization_id", None)
+        scope = "platform" if request.query_params.get("scope") == "platform" else None
+        nodes = list_all_nodes(db, None if scope == "platform" else org_id)
         tree = service.build_tree(nodes)
         return _page(
             request,

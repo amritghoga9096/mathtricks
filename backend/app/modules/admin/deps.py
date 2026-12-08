@@ -30,10 +30,21 @@ def get_admin_user(request: Request) -> User:
 
 
 def require_admin_permission(*permission_keys: str):
-    def _dep(user: User = Depends(get_admin_user)) -> User:
+    """Admin gate with tenant scoping (Phase 17, D-068).
+
+    The admin surface is cookie-authenticated, so the tenant comes from the
+    same request state the API uses: an org-scoped grant only satisfies a
+    page inside that org.
+    """
+
+    def _dep(request: Request, user: User = Depends(get_admin_user)) -> User:
         db = SessionLocal()
         try:
-            perms = set(repo.get_user_permission_keys(db, user.id))
+            org_id = getattr(request.state, "organization_id", None)
+            if org_id is None:
+                org_id = repo.get_admin_organization(db, user.id)
+            perms = set(repo.get_user_permission_keys(db, user.id, org_id))
+            request.state.organization_id = org_id
         finally:
             db.close()
         if not perms.intersection(permission_keys):

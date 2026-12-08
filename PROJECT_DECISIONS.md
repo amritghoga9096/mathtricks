@@ -992,3 +992,111 @@ with `ruff check .` clean.
   and the app-side entry points (forgot / reset hand-off / verify + resend).
 - Deliberately not done: ads, push notifications, HTML mail templates,
   per-user transactional opt-out.
+
+---
+
+## PHASE 17 — MULTI-TENANT SAAS (ORGANIZATIONS) · DISCOVERY
+
+### D-067 — WHAT THE SCHEMA ALREADY OWES US (audit, before writing code)
+D-004 put tenancy in the schema from day one. Audit against the shipped code:
+
+| Piece | State |
+|---|---|
+| `organizations`, `users.organization_id` | ✅ modelled + migrated (0001) |
+| `roles`, `permissions`, `role_permissions`, `user_roles.organization_id` | ✅ modelled + migrated + seeded (0002) |
+| `org_members`, `organizations.branding/settings`, status `trial` | ❌ no feature reads them |
+| `subscription_plans` + `organizations.plan_id` FK | ❌ never created (blank comment in the model) |
+| `content_nodes.organization_id` | ⚠️ column exists, **`/api/v1/math/*` ignores it** |
+
+**Two real defects found, not invented scope:**
+
+1. **Cross-tenant privilege escalation.** `get_user_role_keys` and
+   `get_user_permission_keys` join `user_roles` *without* looking at
+   `user_roles.organization_id`, and `get_current_user` never selects a
+   tenant. So an `org_owner` grant in tenant A silently satisfies
+   `require_permission("content.manage")` for **every** request, in every
+   tenant, and on the platform admin surface. The column that D-004
+   introduced is currently decorative — which is worse than not having it,
+   because it *looks* enforced. RBAC filters must be tenant-aware **before**
+   an admin UI is allowed to hand out org-scoped grants.
+2. **Cross-tenant content leak.** `/api/v1/math/nodes/{id}` and
+   `/nodes/{id}/questions` filter on `status`/`deleted_at` but not on
+   `organization_id`. Any signed-in student who knows or guesses a node UUID
+   reads another school's private content.
+
+### D-068 — PHASE 17 SCOPE (recommended; approval-by-default per "jo tumhe sahi lgta hai")
+Ordered so that nothing hands out a grant the enforcement cannot honour:
+
+1. **Tenant-context enforcement (security first).** `RequestContext` carries
+   the active `organization_id` (from the user's membership, resolved per
+   request, `X-Organization-Id` respected only when the user is a member).
+   `get_user_role_keys` / `get_user_permission_keys` take that context:
+   platform-scope grants (`organization_id IS NULL`) still apply everywhere,
+   org-scope grants apply **only inside their tenant**. `require_permission`
+   and the admin gate both go through it. Tests prove tenant A's owner
+   cannot satisfy a permission in tenant B.
+2. **Content visibility.** API reads become `platform content OR my org's`;
+   detail/questions routes check the same rule. Admin content lists gain an
+   org filter so a tenant admin only sees their own tree.
+3. **Organizations as a feature.** `org_members` model + migration (the
+   DATABASE_SCHEMA table that was never created), org CRUD on the admin
+   surface (`org.manage`), member invite/role-assign/remove, org status
+   (`trial`/`active`/`suspended`) with suspended tenants refused at login.
+4. **Subscription plans (schema only, honest).** `subscription_plans` table +
+   the FK the model already claims, plan assignment on the org page. **No
+   payment provider** — billing needs a vendor decision and PCI/PII review;
+   pretending to bill is worse than not billing.
+5. **Tenant isolation test suite** — the item `TESTING_GUIDE.md` promised for
+   Phase 17: two orgs, prove read/write isolation across content, members,
+   roles, and admin pages.
+
+Deliberately out: payments/invoicing, per-tenant branding on the public
+website, per-tenant email domains, SSO, usage metering.
+
+### D-069 — PHASE 17 SLICE 1 IMPLEMENTED: TENANT ENFORCEMENT
+The two defects from D-067 are closed and both were real, not theoretical:
+
+**1. Privilege escalation (fixed).** `get_user_role_keys` /
+`get_user_permission_keys` now take the active tenant: platform grants
+(`organization_id IS NULL`) apply everywhere, org grants apply only inside
+their org. Passing `None` is the platform-only view — the narrow one — so an
+`org_owner` row can never satisfy a platform-scoped check.
+- `RequestContext`-side resolution lives in `auth/deps.py`:
+  `resolve_organization()` reads `X-Organization-Id`, **validates membership**
+  (403 if not a member, 400 if malformed), auto-selects a sole membership,
+  and caches the result on `request.state` so a permission check and the
+  handler can never disagree.
+- `/auth/me` now reports `organization_id` so the app can tell tenant
+  content from platform content.
+- The admin cookie surface goes through `require_admin_permission`, which
+  resolves the org the same way (`get_admin_organization`: sole membership,
+  else platform view).
+
+**2. Cross-tenant content leak (fixed).** `/api/v1/math/*` applies
+`_visible_to(org)`: platform content **plus** my org's. Another tenant's
+node returns **404, not 403** — a 403 would confirm the UUID exists.
+Admin `/admin/content` is scoped the same way, with `?scope=platform` for
+the read-only platform view.
+
+**3. Third defect found while testing (the interesting one).** Making RBAC
+tenant-aware broke *who may log in*: admin login and the admin session
+resolver both called `get_user_role_keys(db, user_id)`, which is now the
+platform-only view, so every `org_owner` was refused by the very surface
+built for them. Fixed with two small, explicit helpers that are **not**
+permission sources: `get_admin_role_keys` (platform rows + privileged
+org-scoped rows) answers "may this account hold an admin session", and
+`get_all_user_role_keys` stays for the login-time privileged check. Login
+happens before a tenant exists — that question is inherently
+tenant-independent; enforcement never uses either helper.
+
+**Tests:** `tests/test_tenant_isolation.py` (9) — org grant invisible
+outside its tenant, platform grant visible everywhere, header validation
+(403/400), sole-membership auto-select, `/me` platform scoping, student
+blocked from another tenant's node *and* its questions (404), tree
+composition both ways, tenant admin page scoped, privileged-without-
+`content.manage` refused. **Backend now 176 passed** (was 167),
+`ruff check .` clean.
+
+**Still open for Phase 17 (D-068 §3–5):** `org_members` table + invite/role
+management UI, `subscription_plans` + FK, org status enforcement
+(trial/suspended at login), tenant switcher for multi-org staff.

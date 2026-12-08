@@ -1394,6 +1394,9 @@ admin editor so copy ships without a deploy.
 | D-060 | Implementation result (139 passed, ruff clean) | ✅ Accepted by user ("jo tumhe sahi lage woh kardo") |
 | D-064 | Phase 16 implementation (167 passed, ruff clean) | ⏳ Awaiting phase approval |
 | D-065 | Flutter account flows (forgot/reset/verify screens) | ✅ Delivered in-phase |
+| D-067 | Phase 17 audit: two tenancy defects found | ✅ Approved (audit) |
+| D-068 | Phase 17 scope: enforcement first, no payments | ✅ Approved-by-default |
+| D-069 | Tenant enforcement slice 1 (176 passed) | ✅ Implemented |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

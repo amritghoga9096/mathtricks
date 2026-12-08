@@ -1,4 +1,7 @@
-"""App-facing content API — published platform content only (auth required).
+"""App-facing content API — published content the caller may see (auth required).
+
+Phase 17 (D-068): a student sees platform content (organization_id IS NULL)
+plus their own tenant's content — never another school's.
 
 Answer payloads ARE included: offline practice must verify answers locally
 (OFFLINE_SYNC_DESIGN). Access requires authentication; download packaging
@@ -7,8 +10,8 @@ and content_version manifests arrive in Phase 9.
 
 import uuid
 
-from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
@@ -18,6 +21,20 @@ from app.db.session import get_db
 from app.modules.auth.deps import get_current_user
 
 router = APIRouter(prefix="/api/v1/math", tags=["math"])
+
+
+def _visible_to(org_id: uuid.UUID | None):
+    """SQL predicate: platform content, plus this tenant's when there is one.
+
+    A request with no tenant keeps the old (platform-only) behaviour, which
+    is the narrower half — the leak was the *other* direction (D-068).
+    """
+    if org_id is None:
+        return ContentNode.organization_id.is_(None)
+    return or_(
+        ContentNode.organization_id.is_(None),
+        ContentNode.organization_id == org_id,
+    )
 
 
 def _node_payload(node: ContentNode, children: list[ContentNode]) -> dict:
@@ -67,10 +84,12 @@ def _question_payload(q: Question) -> dict:
 
 @router.get("/tree")
 def content_tree(
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> list[dict]:
-    """Published category tree (platform content) with one level of children."""
+    """Published category tree visible to this user, one level of children."""
+    org_id = getattr(request.state, "organization_id", None)
     roots = list(
         db.execute(
             select(ContentNode)
@@ -78,7 +97,7 @@ def content_tree(
                 ContentNode.parent_id.is_(None),
                 ContentNode.status == "published",
                 ContentNode.deleted_at.is_(None),
-                ContentNode.organization_id.is_(None),
+                _visible_to(org_id),
             )
             .order_by(ContentNode.display_order, ContentNode.title)
         ).scalars().all()
@@ -93,6 +112,7 @@ def content_tree(
                     ContentNode.parent_id.in_(child_ids),
                     ContentNode.status == "published",
                     ContentNode.deleted_at.is_(None),
+                    _visible_to(org_id),
                 )
             ).scalars().all()
         )
@@ -104,6 +124,7 @@ def content_tree(
 @router.get("/nodes/{node_id}")
 def node_detail(
     node_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict:
@@ -111,11 +132,15 @@ def node_detail(
         nid = uuid.UUID(node_id)
     except ValueError:
         raise AppError(404, "not_found", "Node not found") from None
+    org_id = getattr(request.state, "organization_id", None)
+    # Another tenant's node is indistinguishable from a missing one — a 403
+    # would confirm the id exists (D-068 disclosure rule).
     node = db.execute(
         select(ContentNode).where(
             ContentNode.id == nid,
             ContentNode.status == "published",
             ContentNode.deleted_at.is_(None),
+            _visible_to(org_id),
         )
     ).scalar_one_or_none()
     if node is None:
@@ -127,6 +152,7 @@ def node_detail(
                 ContentNode.parent_id == nid,
                 ContentNode.status == "published",
                 ContentNode.deleted_at.is_(None),
+                _visible_to(org_id),
             )
         ).scalars().all()
     )
@@ -136,6 +162,7 @@ def node_detail(
 @router.get("/nodes/{node_id}/questions")
 def node_questions(
     node_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> list[dict]:
@@ -143,11 +170,13 @@ def node_questions(
         nid = uuid.UUID(node_id)
     except ValueError:
         raise AppError(404, "not_found", "Node not found") from None
+    org_id = getattr(request.state, "organization_id", None)
     node = db.execute(
         select(ContentNode).where(
             ContentNode.id == nid,
             ContentNode.status == "published",
             ContentNode.deleted_at.is_(None),
+            _visible_to(org_id),
         )
     ).scalar_one_or_none()
     if node is None:

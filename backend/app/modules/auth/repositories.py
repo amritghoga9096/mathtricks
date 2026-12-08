@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.ids import uuid7
@@ -102,7 +102,66 @@ def get_role_by_key(db: Session, key: str) -> Role | None:
     return db.execute(select(Role).where(Role.key == key)).scalar_one_or_none()
 
 
-def get_user_role_keys(db: Session, user_id: uuid.UUID) -> list[str]:
+def get_user_role_keys(
+    db: Session,
+    user_id: uuid.UUID,
+    organization_id: uuid.UUID | None = None,
+) -> list[str]:
+    """Role keys that apply in [organization_id] (Phase 17, D-068).
+
+    Platform grants (`user_roles.organization_id IS NULL`) always apply;
+    a tenant grant applies only inside that tenant. Passing
+    `organization_id=None` therefore yields the platform-only view — which
+    is exactly what an un-tenanted request must be limited to, so an
+    `org_owner` row can never satisfy a platform-scoped check.
+    """
+    stmt = (
+        select(Role.key)
+        .join(UserRole, UserRole.role_id == Role.id)
+        .where(UserRole.user_id == user_id)
+        .where(
+            UserRole.organization_id.is_(None)
+            if organization_id is None
+            else or_(
+                UserRole.organization_id.is_(None),
+                UserRole.organization_id == organization_id,
+            )
+        )
+    )
+    return [r[0] for r in db.execute(stmt).all()]
+
+
+def get_user_permission_keys(
+    db: Session,
+    user_id: uuid.UUID,
+    organization_id: uuid.UUID | None = None,
+) -> list[str]:
+    """Effective permissions in [organization_id] — same scoping rule as above."""
+    stmt = (
+        select(Permission.key)
+        .join(RolePermission, RolePermission.permission_id == Permission.id)
+        .join(UserRole, UserRole.role_id == RolePermission.role_id)
+        .where(UserRole.user_id == user_id)
+        .where(
+            UserRole.organization_id.is_(None)
+            if organization_id is None
+            else or_(
+                UserRole.organization_id.is_(None),
+                UserRole.organization_id == organization_id,
+            )
+        )
+    )
+    return sorted({r[0] for r in db.execute(stmt).all()})
+
+
+def get_all_user_role_keys(db: Session, user_id: uuid.UUID) -> list[str]:
+    """Every role the user holds, in any tenant (Phase 17, D-068).
+
+    Needed where the tenant is not yet known — at login, before any request
+    state exists. It answers "is this account privileged *somewhere*", which
+    is exactly the admin-login question; it is never used to authorise an
+    action inside a tenant.
+    """
     rows = db.execute(
         select(Role.key)
         .join(UserRole, UserRole.role_id == Role.id)
@@ -111,14 +170,63 @@ def get_user_role_keys(db: Session, user_id: uuid.UUID) -> list[str]:
     return [r[0] for r in rows]
 
 
-def get_user_permission_keys(db: Session, user_id: uuid.UUID) -> list[str]:
+def get_admin_role_keys(db: Session, user_id: uuid.UUID) -> list[str]:
+    """Roles that may open the admin surface (D-068).
+
+    `user_roles` always carries `organization_id = NULL` for platform grants,
+    so `get_user_role_keys(.., None)` answers "is this user platform staff".
+    Org staff (`org_owner`/`org_admin`/`teacher`) hold an org-scoped row, so
+    they are added from the membership side. Deliberately *not* a general
+    permission source — enforcement stays tenant-scoped; this only decides
+    who may reach a login form.
+    """
+    keys = set(get_user_role_keys(db, user_id, None))
+    if get_user_organizations(db, user_id):
+        keys |= {
+            k for k in _org_scoped_role_keys(db, user_id) if k in PRIVILEGED_ORG_ROLES
+        }
+    return sorted(keys)
+
+
+PRIVILEGED_ORG_ROLES = {"org_owner", "org_admin", "teacher", "manager"}
+
+
+def _org_scoped_role_keys(db: Session, user_id: uuid.UUID) -> set[str]:
     rows = db.execute(
-        select(Permission.key)
-        .join(RolePermission, RolePermission.permission_id == Permission.id)
-        .join(UserRole, UserRole.role_id == RolePermission.role_id)
-        .where(UserRole.user_id == user_id)
+        select(Role.key)
+        .join(UserRole, UserRole.role_id == Role.id)
+        .where(
+            UserRole.user_id == user_id,
+            UserRole.organization_id.is_not(None),
+        )
     ).all()
-    return sorted({r[0] for r in rows})
+    return {r[0] for r in rows}
+
+
+def get_admin_organization(db: Session, user_id: uuid.UUID) -> uuid.UUID | None:
+    """Tenant an admin page should act in: only when membership is unambiguous.
+
+    Platform staff hold platform-scope grants (`organization_id IS NULL`) and
+    usually belong to no org, so they stay platform-scoped. Someone with
+    exactly one membership is treated as acting in it (a single-school
+    teacher should not have to pick). Multiple memberships ⇒ platform view,
+    which is the narrow one — the tenant switcher arrives with the UI.
+    """
+    memberships = get_user_organizations(db, user_id)
+    return memberships[0] if len(memberships) == 1 else None
+
+
+def get_user_organizations(db: Session, user_id: uuid.UUID) -> list[uuid.UUID]:
+    """Tenants this user holds at least one role in (D-068 membership)."""
+    rows = db.execute(
+        select(UserRole.organization_id)
+        .where(
+            UserRole.user_id == user_id,
+            UserRole.organization_id.is_not(None),
+        )
+        .distinct()
+    ).all()
+    return [r[0] for r in rows]
 
 
 def assign_role(

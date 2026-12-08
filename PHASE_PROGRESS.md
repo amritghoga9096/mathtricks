@@ -1,6 +1,7 @@
 # PHASE PROGRESS
 
-**Current phase:** Phase 14 — Gamification UI (D-049..D-051) ✅ COMPLETED + locally verified (analyze clean, **64/64 tests passed**, D-055) → ⏳ awaiting formal phase approval (D-049 sign-off)
+**Current phase:** Phase 15 — Public Website (SEO-first) 🔍 DISCOVERY (question 1 pending)
+**Last completed:** Phase 14 — Gamification UI ✅ APPROVED (D-049 sign-off; analyze clean, 64/64 tests, D-055)
 **Last updated:** 2026-12-08
 
 ---
@@ -1308,6 +1309,6 @@ student leaderboard endpoint → D-050 added a minimal one.
 ### User approvals
 | # | Decision | Approval |
 |---|---|---|
-| D-049 | Phase 14 scope: gamification UI | ✅ Selected ("gamification_ui") |
+| D-049 | Phase 14 scope: gamification UI | ✅ Selected ("gamification_ui") + ✅ Phase formally APPROVED after local 64/64 |
 | D-050 | MVP defaults (leaderboard endpoint shape, fails-soft leaderboard, display-name privacy) | ✅ Approved-by-default |
 | D-055 | Phase 14 local verification results + widget-test teardown rules | ✅ Recorded (automated verification, no product change) |

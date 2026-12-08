@@ -27,6 +27,12 @@ GoRouter _testRouter({RewardsCubit? cubit}) {
 void main() {
   testWidgets('loaded state renders balances, streak, leaderboard, badges',
       (tester) async {
+    // Tall viewport so every section (incl. achievements) is in the
+    // tree — avoids scrolling, which hung in this environment.
+    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
     final repo = FakeRewardsRepository();
     final cubit = RewardsCubit(repo);
     addTearDown(cubit.close);
@@ -52,7 +58,6 @@ void main() {
 
     // badges + achievements (achievements sit below the fold)
     expect(find.text('First Steps'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('On Fire'), 300);
     expect(find.text('On Fire'), findsOneWidget);
   });
 

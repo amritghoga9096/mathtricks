@@ -1183,3 +1183,57 @@ a garbage cookie leaves the dashboard working, and no session ⇒ login
 redirect. **Backend now 194 passed**, `ruff check .` clean.
 Live-verified: login → `/admin/content` shows both orgs, switch to A,
 `selected` attribute follows, explicit platform works.
+
+### D-072 — PHASE 17 SLICE 4 IMPLEMENTED: INVITE BY EMAIL
+Until now an org admin could only add **existing accounts** by typing an
+email into a members box — there was no invitation at all, and no way to bring
+someone in who had not already registered.
+
+**Flow.** `POST /admin/orgs/{id}/invite` writes, in one transaction:
+roster row `invited` + a single-use `org_invite` token (7 days) + a queued
+outbox email. `GET/POST /invite?token=…` on the public site is where the link
+lands.
+
+**Pending invitations grant nothing.** `_sync_grants` only writes a
+`user_roles` row for `status == "active"`, so an invited person holds **no**
+permissions until they accept. A pending roster row that already granted
+access would be a hole the moment an admin mistyped an address.
+
+**The page asks for a password, and that is deliberate.** The website has no
+end-user session (people sign in through the app, and the invitation was
+mailed to an address, not a browser). The alternatives were worse: a
+"set a password from a link without logging in" path would be a second
+authentication mechanism shaped exactly like phishing. So the page verifies
+the account's email + password on the spot — the token decides *which*
+invitation, the password decides *who you are*, and the two must agree.
+
+**Account-existence oracle, closed twice.** First pass returned
+`403 "This invitation is for another account"` when a stranger's credentials
+met someone else's token — which confirms a live invitation exists for that
+address. Now it returns the same generic `400 invalid or expired` as any bad
+token. The test asserts the *specific* sentence is absent, not just the status
+code, which is how the leak was caught after the status was already right.
+
+**Unknown addresses are refused with guidance** rather than creating a ghost
+user (`auth_tokens.user_id` is NOT NULL, and inventing users for invitations
+would pollute every count and login path). Message says "ask them to sign up
+first". Declining changes nothing; the token simply expires.
+
+**Surfaces.** Invite form on `/admin/orgs/{id}` (`org.manage` + CSRF, audited),
+`/invite` + `/invite/decline` public, rate-limited 10/5min per IP, `noindex`.
+
+**Tests:** `tests/test_invites.py` (11) — mail queued + roster `invited` with
+no grants, accept with the right password grants the role, wrong password does
+not consume the token, another account cannot spend it, single use, expired
+link refused, unknown token, no ghost users, no double invite, decline is
+inert, `org.manage` required.
+
+**Test-isolation fix.** Invitations left queued mail behind and
+`test_outbox.py::test_drain_sends_due_email` started failing **only in the
+full suite** (`drain()` is global by design and the stray rows stole its
+`limit` slots). Fixed on both sides: that test now purges due rows before it
+runs, and the invite suite cleans its `org_invite` mail afterwards.
+
+**Backend now 205 passed** (was 194), `ruff check .` clean. Live-verified:
+invite → link → landing (org name, password field, noindex) → accept → role
+granted.

@@ -1,0 +1,114 @@
+"""Invitation landing page — GET/POST /invite?token=… (Phase 17, D-072).
+
+The website has no end-user session (people sign in through the app), and the
+invitation token was mailed to an address, not to a browser. So the page asks
+for the account's email + password **on the page itself** and accepts on the
+spot.
+
+That is deliberately the same credential path as everywhere else — no new
+"set a password from a link" mechanism, no second way to authenticate. The
+token only ever decides *which* invitation, never *who* you are: the password
+check does that, and the two must agree (`accept_invite` refuses a token
+belonging to another account).
+"""
+
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import HTMLResponse
+from starlette.templating import Jinja2Templates
+
+from app.core.exceptions import AppError
+from app.core.ratelimit import rate_limit_dependency
+from app.core.security import verify_password
+from app.db.session import SessionLocal
+from app.modules.auth import repositories as auth_repo
+from app.modules.orgs import service
+
+router = APIRouter(tags=["invite"])
+
+TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "site"
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+# Same shape as the other auth limiters: per-IP, generous enough for a typo.
+invite_login_limiter = rate_limit_dependency("invite_accept", limit=10, window_seconds=300)
+
+
+def _render(request: Request, state: str, message: str = "", **extra) -> HTMLResponse:
+    ctx = {"request": request, "state": state, "message": message, **extra}
+    status = 400 if state in ("missing", "error") else 200
+    return templates.TemplateResponse(request, "invite.html", ctx, status_code=status)
+
+
+@router.get("/invite", response_class=HTMLResponse)
+def invite_landing(request: Request, token: str | None = None):
+    if not token:
+        return _render(request, "missing", "This invitation link is missing its token.")
+    db = SessionLocal()
+    try:
+        heading = service.invite_headline(db, token)
+    finally:
+        db.close()
+    if heading is None:
+        return _render(
+            request,
+            "error",
+            "This invitation link is invalid or has expired. "
+            "Ask an administrator to send a new one.",
+        )
+    return _render(request, "confirm", token=token, **heading)
+
+
+@router.post("/invite", response_class=HTMLResponse)
+def invite_accept(
+    request: Request,
+    token: str = Form(default=""),
+    email: str = Form(default=""),
+    password: str = Form(default=""),
+    _limit: None = Depends(invite_login_limiter),
+):
+    if not token:
+        return _render(request, "missing", "This invitation link is missing its token.")
+
+    db = SessionLocal()
+    try:
+        # Deliberately generic failure text: this page must not become an
+        # account-existence oracle for a token someone else's mail carried.
+        user = auth_repo.get_user_by_email(db, (email or "").strip())
+        verified = user is not None and verify_password(
+            user.password_hash or "", password or ""
+        )
+        if not verified:
+            heading = service.invite_headline(db, token) or {}
+            return _render(
+                request,
+                "confirm",
+                "Email or password is incorrect.",
+                token=token,
+                **heading,
+            )
+        try:
+            result = service.accept_invite(db, token=token, user_id=user.id)
+            db.commit()
+        except AppError as exc:
+            db.rollback()
+            return _render(request, "error", exc.message)
+        return _render(
+            request,
+            "done",
+            "You have joined the organization.",
+            organization_id=result["organization_id"],
+            role=result["role"],
+        )
+    finally:
+        db.close()
+
+
+@router.post("/invite/decline", response_class=HTMLResponse)
+def invite_decline(request: Request, token: str = Form(default="")):
+    """Declining is silent: the token is left to expire (7 days)."""
+    return _render(
+        request,
+        "declined",
+        "No problem — nothing has been changed. This link expires in 7 days.",
+    )

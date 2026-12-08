@@ -243,6 +243,41 @@ def org_plan(
     return _redirect(f"/admin/orgs/{org_id}?saved=Plan+updated")
 
 
+@router.post("/admin/orgs/{org_id}/invite", dependencies=org_post_dep)
+def org_invite(
+    request: Request,
+    org_id: str,
+    email: str = Form(...),
+    role_key: str = Form(...),
+    admin=Depends(require_admin_permission("org.manage")),
+):
+    """Invite by email — roster + token + queued mail in one transaction."""
+    ctx = get_request_context(request)
+    oid = _uid(org_id)
+    db = SessionLocal()
+    try:
+        service.invite_member(
+            db, org_id=oid, email=email, role_key=role_key, invited_by=admin.id
+        )
+        db.commit()
+        target = email.strip().lower()
+    except AppError as exc:
+        db.rollback()
+        return _redirect(f"/admin/orgs/{org_id}?error={exc.message}")
+    finally:
+        db.close()
+    write_audit(
+        action="admin_org_invite_sent",
+        actor_user_id=str(admin.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+        entity_type="organization",
+        entity_id=org_id,
+        after={"email": target, "role": role_key},
+    )
+    return _redirect(f"/admin/orgs/{org_id}?saved=Invitation+sent")
+
+
 @router.post("/admin/orgs/{org_id}/members", dependencies=org_post_dep)
 def org_add_member(
     request: Request,

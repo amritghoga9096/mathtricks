@@ -24,6 +24,7 @@ from app.modules.gamification.api_router import (
 )
 from app.modules.gamification.api_router import router as rewards_api_router
 from app.modules.orgs.admin_router import router as orgs_admin_router
+from app.modules.orgs.invite_pages import router as invite_router
 from app.modules.progress.admin_router import router as levels_admin_router
 from app.modules.progress.api_router import router as progress_api_router
 from app.modules.site.admin_router import router as cms_admin_router
@@ -90,6 +91,7 @@ def create_app() -> FastAPI:
     app.include_router(orgs_admin_router)  # /admin/orgs
     # Phase 16: account-completion pages that the auth emails link to.
     app.include_router(site_auth_router)  # /reset-password, /verify-email
+    app.include_router(invite_router)  # /invite (org invitations)
     # Phase 15: public website last — it owns "/" and clean SEO paths.
     app.include_router(site_router)  # /, /features, /blog, /sitemap.xml …
 

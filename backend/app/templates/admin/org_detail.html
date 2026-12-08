@@ -57,7 +57,32 @@
 </div>
 
 <section class="mb-8 rounded-lg bg-white p-4 shadow">
-  <h2 class="mb-3 font-medium">Add member</h2>
+  <h2 class="mb-3 font-medium">Invite by email</h2>
+  <form method="post" action="/admin/orgs/{{ org.id }}/invite" class="grid gap-3 sm:grid-cols-4">
+    <label class="text-sm sm:col-span-2">
+      <span class="block text-slate-600">Email of an existing account</span>
+      <input name="email" type="email" required class="mt-1 w-full rounded border border-slate-300 px-2 py-1.5">
+    </label>
+    <label class="text-sm">
+      <span class="block text-slate-600">Role</span>
+      <select name="role_key" class="mt-1 w-full rounded border border-slate-300 px-2 py-1.5">
+        {% for role in assignable_roles %}
+        <option value="{{ role }}" {% if role == 'student' %}selected{% endif %}>{{ role }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div class="flex items-end">
+      <button class="rounded bg-indigo-600 px-4 py-1.5 text-sm text-white hover:bg-indigo-500">Send invite</button>
+    </div>
+  </form>
+  <p class="mt-2 text-xs text-slate-500">
+    Queues a 7-day single-use link and marks the roster row <em>invited</em>.
+    An invited member holds <strong>no permissions</strong> until they accept.
+  </p>
+</section>
+
+<section class="mb-8 rounded-lg bg-white p-4 shadow">
+  <h2 class="mb-3 font-medium">Add member directly</h2>
   <form method="post" action="/admin/orgs/{{ org.id }}/members" class="grid gap-3 sm:grid-cols-4">
     <label class="text-sm sm:col-span-2">
       <span class="block text-slate-600">Email of an existing account</span>

@@ -13,15 +13,18 @@ easy to get subtly wrong and both are security-relevant:
 
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.exceptions import AppError
+from app.core.security import generate_opaque_token, hash_opaque_token
 from app.db.models.auth import UserRole
 from app.db.models.orgs import MEMBER_STATUSES
 from app.modules.auth import repositories as auth_repo
+from app.modules.email import outbox
 from app.modules.orgs import repositories as repo
 
 ASSIGNABLE_ROLES = ("org_owner", "org_admin", "teacher", "manager", "student")
@@ -132,7 +135,10 @@ def _sync_grants(
             UserRole.user_id == user_id, UserRole.organization_id == org_id
         )
     )
-    if status in ("active", "invited"):
+    # Only an accepted membership grants anything. `invited` deliberately
+    # holds no permission: the invitee has not agreed yet, and a pending row
+    # that already grants access would be a hole if an admin typo'd an email.
+    if status == "active":
         auth_repo.assign_role(
             db, user_id=user_id, role_key=role_key, organization_id=org_id
         )
@@ -229,3 +235,176 @@ def set_plan(db: Session, *, org_id: uuid.UUID, plan_key: str | None) -> None:
     if plan is None:
         raise AppError(400, "validation_error", "Unknown plan")
     org.plan_id = plan.id
+
+
+# --- invitations (Phase 17 slice 4, D-072) -----------------------------------
+
+INVITE_TTL = timedelta(days=7)
+
+
+def invite_member(
+    db: Session,
+    *,
+    org_id: uuid.UUID,
+    email: str,
+    role_key: str,
+    invited_by: uuid.UUID,
+) -> "object":
+    """Invite by email: roster row `invited` + a single-use token + one mail.
+
+    The roster row, the token and the queued email are written in the caller's
+    transaction, so a member can never appear as invited without a usable link
+    (D-063's rule, applied to invitations).
+
+    An address without an account gets an account-less invitation: the token
+    row needs a `user_id`, and inventing one would create ghost users, so the
+    invite is refused with a clear message instead. That keeps the data model
+    honest — the admin adds the account first (register page) and then invites.
+    """
+    if role_key not in ASSIGNABLE_ROLES:
+        raise AppError(400, "validation_error", "Unknown role")
+    email = (email or "").strip().lower()
+    if not email or "@" not in email:
+        raise AppError(400, "validation_error", "Enter a valid email address")
+
+    org = repo.get_organization(db, org_id)
+    if org is None:
+        raise AppError(404, "not_found", "Organization not found")
+
+    user = auth_repo.get_user_by_email(db, email)
+    if user is None:
+        raise AppError(
+            400,
+            "validation_error",
+            "No account with that email yet — ask them to sign up first",
+        )
+
+    existing = repo.get_member(db, org_id, user.id)
+    if existing is not None and existing.status == "active":
+        raise AppError(409, "already_member", "That person is already a member")
+
+    member = add_member(
+        db,
+        org_id=org_id,
+        user_id=user.id,
+        role_key=role_key,
+        invited_by=invited_by,
+        status="invited",
+    )
+    raw = generate_opaque_token()
+    auth_repo.create_auth_token(
+        db,
+        user_id=user.id,
+        purpose="org_invite",
+        token_hash=hash_opaque_token(raw),
+        expires_at=_now() + INVITE_TTL,
+    )
+    settings = get_settings()
+    outbox.enqueue(
+        db,
+        to=user.email,
+        subject=f"You are invited to {org.name} on MathTricks",
+        body=(
+            f"{org.name} invited you to join as {role_key.replace('_', ' ')}.\n\n"
+            f"Accept the invitation:\n"
+            f"{settings.public_site_url}/invite?token={raw}\n\n"
+            "This link expires in 7 days and can be used once. "
+            "If you were not expecting this, you can ignore this email."
+        ),
+        template_key="org_invite",
+    )
+    return member
+
+
+def invite_headline(db: Session, token: str) -> dict | None:
+    """Who/what this invitation is for — for the landing page, nothing else.
+
+    Takes the caller's session (no hidden connection) and reads only what the
+    page shows; it never mutates and never consumes the token.
+    """
+    row = auth_repo.get_auth_token(db, hash_opaque_token(token), "org_invite")
+    if row is None or row.used_at is not None:
+        return None
+    if row.expires_at <= _now():
+        return None
+    member = _member_awaiting_invite(db, row.user_id)
+    if member is None:
+        return None
+    org = repo.get_organization(db, member.organization_id)
+    user = auth_repo.get_user_by_id(db, row.user_id)
+    if org is None:
+        return None
+    return {
+        "organization_name": org.name,
+        "role_label": member.role_key.replace("_", " "),
+        "invitee_email": user.email if user else "",
+    }
+
+
+def accept_invite(db: Session, *, token: str, user_id: uuid.UUID) -> dict:
+    """Consume an invitation token; only the invited account may accept it."""
+    row = auth_repo.get_auth_token(db, hash_opaque_token(token), "org_invite")
+    if row is None:
+        raise AppError(400, "invalid_token", "This invitation link is invalid or expired")
+    if row.user_id != user_id:
+        # Do NOT consume someone else's token — the real invitee may still
+        # have it. The message stays generic on purpose: a specific "this is
+        # for another account" would let a stranger confirm that an address
+        # they typed holds a live invitation (D-072).
+        raise AppError(
+            400, "invalid_token", "This invitation link is invalid or expired"
+        )
+    if not auth_repo.consume_auth_token(db, row):
+        raise AppError(400, "invalid_token", "This invitation link is invalid or expired")
+
+    member = _member_awaiting_invite(db, user_id)
+    if member is None:
+        raise AppError(
+            400,
+            "invalid_token",
+            "This invitation is no longer valid — ask an admin to resend it",
+        )
+    repo.upsert_member(
+        db,
+        org_id=member.organization_id,
+        user_id=user_id,
+        role_key=member.role_key,
+        status="active",
+        invited_by=member.invited_by,
+        joined_at=_now(),
+    )
+    _sync_grants(
+        db,
+        org_id=member.organization_id,
+        user_id=user_id,
+        role_key=member.role_key,
+        status="active",
+    )
+    user = auth_repo.get_user_by_id(db, user_id)
+    if user is not None and user.organization_id is None:
+        user.organization_id = member.organization_id
+    return {"organization_id": str(member.organization_id), "role": member.role_key}
+
+
+def _member_awaiting_invite(db: Session, user_id: uuid.UUID):
+    """Most recent pending invitation for this user, if any."""
+    pending = [
+        m
+        for m, _ in _all_members_of(db, user_id)
+        if m.status == "invited"
+    ]
+    if not pending:
+        return None
+    return sorted(pending, key=lambda m: m.created_at)[-1]
+
+
+def _all_members_of(db: Session, user_id: uuid.UUID):
+    from app.db.models.orgs import OrgMember
+    from app.db.models.user import User
+
+    rows = db.execute(
+        select(OrgMember, User)
+        .join(User, User.id == OrgMember.user_id)
+        .where(OrgMember.user_id == user_id)
+    ).all()
+    return [tuple(r) for r in rows]

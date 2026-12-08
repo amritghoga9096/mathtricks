@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ page.title if page is defined and page else (title if title is defined and title else site_name) }}{% endblock %}{% if (page is defined and page) or (title is defined and title) %} · {{ site_name }}{% endif %}</title>
+  <meta name="description" content="{{ description if description is defined and description else default_description }}">
+  <link rel="canonical" href="{{ canonical(path if path is defined and path else '/') }}">
+  {% if noindex is defined and noindex %}<meta name="robots" content="noindex, nofollow">{% else %}<meta name="robots" content="index, follow">{% endif %}
+
+  {# Open Graph #}
+  <meta property="og:site_name" content="{{ site_name }}">
+  <meta property="og:type" content="{{ og_type if og_type is defined and og_type else 'website' }}">
+  <meta property="og:title" content="{% block og_title %}{{ page.title if page is defined and page else (title if title is defined and title else site_name) }}{% endblock %}">
+  <meta property="og:description" content="{{ description if description is defined and description else default_description }}">
+  <meta property="og:url" content="{{ canonical(path if path is defined and path else '/') }}">
+  {% if og_image is defined and og_image %}<meta property="og:image" content="{{ og_image }}">{% endif %}
+
+  {# Twitter #}
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="{{ page.title if page is defined and page else (title if title is defined and title else site_name) }}">
+  <meta name="twitter:description" content="{{ description if description is defined and description else default_description }}">
+  {% if og_image is defined and og_image %}<meta name="twitter:image" content="{{ og_image }}">{% endif %}
+
+  {# JSON-LD: primary block + optional extra (WebSite on home, FAQPage, …) #}
+  {% if jsonld is defined and jsonld %}<script type="application/ld+json">{{ jsonld | safe }}</script>{% endif %}
+  {% if jsonld_extra is defined and jsonld_extra %}<script type="application/ld+json">{{ jsonld_extra | safe }}</script>{% endif %}
+
+  {# Pinned CDN assets (D-010) — self-host in Phase 19 #}
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.11"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.17.6/dist/cdn.min.js"></script>
+  <style>
+    :root { --brand: #4f46e5; }
+    body { font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif; }
+  </style>
+  {% block head_extra %}{% endblock %}
+</head>
+<body class="bg-white text-slate-800 antialiased">
+  <header class="border-b border-slate-200">
+    <div class="mx-auto flex max-w-6xl items-center justify-between px-4 py-4">
+      <a href="/" class="text-lg font-semibold text-indigo-600">{{ site_name }}</a>
+      <nav class="hidden gap-6 text-sm text-slate-600 md:flex">
+        {% for href, label in nav_links %}
+        <a href="{{ href }}" class="hover:text-indigo-600 {% if nav_active is defined and nav_active == href %}font-semibold text-indigo-600{% endif %}">{{ label }}</a>
+        {% endfor %}
+      </nav>
+      <div class="flex items-center gap-3">
+        <a href="/login" class="rounded px-3 py-2 text-sm text-slate-600 hover:text-indigo-600">Sign in</a>
+        <a href="/register" class="rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">Get started</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-6xl px-4 py-10">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="mt-16 border-t border-slate-200 bg-slate-50">
+    <div class="mx-auto grid max-w-6xl gap-8 px-4 py-10 text-sm text-slate-600 md:grid-cols-4">
+      <div>
+        <div class="font-semibold text-slate-900">{{ site_name }}</div>
+        <p class="mt-2">Gamified maths practice that works offline.</p>
+      </div>
+      <div>
+        <div class="font-semibold text-slate-900">Product</div>
+        <ul class="mt-2 space-y-1">
+          <li><a href="/features" class="hover:text-indigo-600">Features</a></li>
+          <li><a href="/pricing" class="hover:text-indigo-600">Pricing</a></li>
+          <li><a href="/blog" class="hover:text-indigo-600">Blog</a></li>
+        </ul>
+      </div>
+      <div>
+        <div class="font-semibold text-slate-900">Company</div>
+        <ul class="mt-2 space-y-1">
+          <li><a href="/about" class="hover:text-indigo-600">About</a></li>
+          <li><a href="/contact" class="hover:text-indigo-600">Contact</a></li>
+          <li><a href="/faq" class="hover:text-indigo-600">FAQ</a></li>
+        </ul>
+      </div>
+      <div>
+        <div class="font-semibold text-slate-900">Legal</div>
+        <ul class="mt-2 space-y-1">
+          <li><a href="/privacy" class="hover:text-indigo-600">Privacy</a></li>
+          <li><a href="/terms" class="hover:text-indigo-600">Terms</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="border-t border-slate-200 px-4 py-4 text-center text-xs text-slate-500">
+      © {{ site_name }}. All rights reserved.
+    </div>
+  </footer>
+</body>
+</html>

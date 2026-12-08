@@ -6,6 +6,7 @@ import uuid
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app import __version__
 from app.api.router import api_router
@@ -22,6 +23,9 @@ from app.modules.gamification.api_router import (
 from app.modules.gamification.api_router import router as rewards_api_router
 from app.modules.progress.admin_router import router as levels_admin_router
 from app.modules.progress.api_router import router as progress_api_router
+from app.modules.site.admin_router import router as cms_admin_router
+from app.modules.site.api_router import not_found_response
+from app.modules.site.api_router import router as site_router
 from app.modules.sync.api_router import router as sync_api_router
 
 logger = logging.getLogger("app.access")
@@ -76,6 +80,27 @@ def create_app() -> FastAPI:
     app.include_router(content_admin_router)  # /admin/content, /admin/questions
     app.include_router(levels_admin_router)  # /admin/levels
     app.include_router(rewards_admin_router)  # /admin/badges, /admin/achievements
+    app.include_router(cms_admin_router)  # /admin/pages, /admin/blog
+    # Phase 15: public website last — it owns "/" and clean SEO paths.
+    app.include_router(site_router)  # /, /features, /blog, /sitemap.xml …
+
+    # Unmatched paths: the site renders an HTML 404 page (SEO + UX), while
+    # /api, /admin and asset requests keep the JSON envelope.
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    previous_404 = app.exception_handlers.get(StarletteHTTPException)
+
+    async def _routed_404(request: Request, exc: StarletteHTTPException):
+        if exc.status_code == 404:
+            return not_found_response(request)
+        if previous_404 is not None:
+            return previous_404(request, exc)
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"error": {"code": "error", "message": str(exc.detail)}},
+        )
+
+    app.add_exception_handler(StarletteHTTPException, _routed_404)
     return app
 
 

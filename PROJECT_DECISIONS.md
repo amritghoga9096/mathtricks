@@ -676,3 +676,129 @@ Local `flutter test` → **64/64 passed**, three rounds of diagnosis:
 - Diagnostic checks recorded: `RefreshIndicator` disposes its
   controllers cleanly (exonerated); `Cubit.emit` is synchronous and
   guarded by `_emitted`.
+
+### D-049 — PHASE 14 FORMALLY APPROVED ✅
+- User approved Phase 14 (Gamification UI) after local verification
+  (analyze clean, 64/64 tests, D-055) — reply: "continue".
+- Phase 14 closed: backend 100 passed + ruff clean; app analyze clean
+  + 64/64 tests. No further Phase 14 work queued.
+
+---
+
+## PHASE 15 — PUBLIC WEBSITE (SEO-FIRST) · DISCOVERY
+
+### D-056 — PAGE SCOPE: SEO CONTENT HUB (option C, approved-by-default)
+- User reply: "tumhe jo sahi lgtaa hai voh kardo" → recommended option C
+  adopted (approved-by-default, D-003/D-004 precedent).
+- Pages at launch (8 routes): Home, Features, Pricing, About,
+  Contact, Blog index, Blog article, FAQ + Legal (Privacy/Terms).
+- Rationale: Phase 15 exists for SEO (SYSTEM_ARCHITECTURE §5 —
+  crawlable HTML, canonical, OG tags, sitemap/robots). A blog is the
+  organic-traffic engine the D-003 monetisation ladder needs; building
+  the shell now means copy can ship without a re-architecture.
+- Confirmed from repo: no CMS tables exist yet (33 tables, no
+  `pages`/`blog_posts`), `app/static/` is not mounted, templates exist
+  only under `templates/admin/` → Phase 15 is a fresh build.
+
+### D-057 — CONTENT SOURCE: HYBRID (option C, approved-by-default)
+- DB tables are the source of truth (`pages`, `blog_posts`), and markdown
+  files under `backend/content/` seed them so the site launches with real
+  copy before the editor is used.
+- User reply: "jo sahi lgee" → recommended hybrid adopted.
+
+### D-058 — PHASE 15 DELIVERY SCOPE: FULL (option A, user explicit)
+- User chose **A**: full Phase 15 in one pass — CMS tables + migration,
+  markdown seed, public routes + templates for all 8 pages, sitemap.xml /
+  robots.txt, SEO meta (canonical, OG, JSON-LD), admin CMS editor, tests.
+- No deferred slice; admin editing ships with the site.
+
+
+### D-059 — PHASE 15 TECHNICAL DESIGN (proposed, awaiting approval)
+**New dependency:** `markdown==3.11.4` (verified on PyPI; pure-Python,
+no transitive deps). Used to render seeded markdown bodies.
+
+**Database (migration 0008, two platform-owned tables):**
+- `pages`: id, slug (unique), title, meta_description, og_image_url,
+  body_md, body_html, status (draft|published), is_system (bool — the
+  8 launch pages are system routes, not deletable), published_at,
+  created_at, updated_at. Index on (status), unique(slug).
+- `blog_posts`: id, slug (unique), title, excerpt, meta_description,
+  og_image_url, body_md, body_html, status, author_id (FK users,
+  nullable, RESTRICT), published_at, created_at, updated_at.
+- Both are platform-owned (no organization_id) — the public site is
+  single-brand for now; tenant sites stay a Phase 17 concern (D-004).
+
+**Routes (public, no auth, no /api prefix — SEO paths stay clean):**
+`/`, `/features`, `/pricing`, `/about`, `/contact`, `/blog`,
+`/blog/{slug}`, `/faq`, `/privacy`, `/terms`, plus `/sitemap.xml` and
+`/robots.txt`. Unknown slug → real 404 page with correct status code.
+
+**Rendering:** Jinja2 templates under `templates/site/`; one `base.html`
+carrying meta (title, description, canonical, OG, Twitter), JSON-LD
+(Organization + WebSite on home, Article on posts, FAQPage on FAQ,
+BreadcrumbList elsewhere). Markdown rendered at **save/seed time** into
+`body_html` (never at request time) and marked safe in templates.
+Pinned CDN assets reused from the admin shell (Tailwind browser 4,
+HTMX 2.0.11, Alpine 3.17.6 — D-010), self-hosted in Phase 19.
+
+**SEO mechanics:** absolute canonical URLs from a new
+`settings.public_site_url`; `sitemap.xml` generated from published rows
+with lastmod; `robots.txt` disallows `/admin` and `/api` and points to the
+sitemap; published-only queries everywhere (drafts never leak).
+
+**Admin CMS editor:** `/admin/pages` and `/admin/blog` list + create/edit
+forms reusing the existing pattern (permission gate, CSRF origin check,
+audit log, 303 redirects). Gated by a new `cms.manage` permission,
+seeded/migrated for existing admin roles in the same migration.
+
+**Seed:** `backend/content/site/*.md` with YAML-ish front matter
+(`title`, `slug`, `description`, `status`) + `python -m app.seed_site`
+(or a CLI task) to upsert. Idempotent by slug, so it is safe to re-run.
+
+**Tests:** public route rendering + 404s, SEO meta/canonical/JSON-LD
+presence, sitemap/robots correctness, draft isolation, admin editor
+CRUD + permission + CSRF, markdown rendering (sanitisation check:
+raw HTML in md must not execute), seed idempotency.
+
+### D-060 — PHASE 15 IMPLEMENTATION ✅ (backend suite 139 passed, ruff clean)
+Delivered in one pass (D-058):
+**Data** — migration `0008`: `pages` + `blog_posts`, platform-owned,
+draft/published check, unique slug indexes, (status, published_at)
+indexes for the sitemap query. Cached `body_html` so markdown is parsed
+at write time, never per request.
+**Rendering** — `markdown==3.11.4` (verified on PyPI, no transitive
+deps). Raw HTML in markdown is neutralised before rendering, so a CMS
+author cannot inject markup; autolinks (`<https://…>`) still work.
+**Routes** — `/`, `/features`, `/pricing`, `/about`, `/contact`, `/faq`,
+`/privacy`, `/terms`, `/blog`, `/blog/{slug}`, `/sitemap.xml`,
+`/robots.txt`. Clean SEO paths, no `/api` prefix.
+**SEO** — `settings.public_site_url` drives absolute canonicals; every
+page carries description, canonical, Open Graph, Twitter card and
+JSON-LD (Organization + WebSite on home, BreadcrumbList elsewhere,
+Article on posts, FAQPage on FAQ). Sitemap lists published rows only
+with `lastmod`; robots disallows `/admin`, `/api`, `/docs`.
+**Draft isolation** — every public query filters `status='published'`;
+drafts 404 on their own slug, are absent from the blog index and the
+sitemap. Covered by tests.
+**404 behaviour (behaviour change)** — unmatched *site* paths now render
+an HTML 404 page (`noindex`); `/api`, `/admin` and asset requests keep
+the JSON envelope. `tests/test_errors.py` updated accordingly: the old
+assertion pointed at a site path, which is now HTML by design.
+**Admin CMS** — `/admin/pages`, `/admin/blog` (+ new/edit/delete,
+re-run seed). Reuses the Phase 5 pattern: `cms.manage` gate (already
+seeded in 0002), `csrf_origin_check` on writes, `write_audit` with
+before/after, 303 redirects, slug/title/length validation. System pages
+can be unpublished but never deleted.
+**Seed** — `backend/content/site/{pages,blog}/*.md` with front matter;
+`seed_all()` is idempotent by slug; also exposed as a button in the
+admin editor. 8 pages + 3 articles ship with the phase.
+**Tests** — `tests/test_site.py` (38): public routes, SEO head, JSON-LD
+per page type, absolute canonicals, sitemap/robots, draft isolation,
+404 split, markdown escaping + autolinks + plain_text, front-matter
+parsing, seed idempotency and coverage, admin CRUD/validation/delete
+guard/seed endpoint, and the `cms.manage` permission gate over real seed
+data. Full backend suite: **139 passed** (was 100), ruff clean.
+**Not done (deliberately)** — contact form has no handler yet (works by
+email; needs an email/queue decision), no image uploads (og_image is a
+URL), analytics/pixel wiring, and CDN assets are still pinned-CDN
+(self-host in Phase 19, per D-010).

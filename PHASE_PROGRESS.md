@@ -1,6 +1,7 @@
 # PHASE PROGRESS
 
-**Current phase:** Phase 14 — Gamification UI (D-049..D-051) ✅ COMPLETED + locally verified (analyze clean, **64/64 tests passed**, D-055) → ⏳ awaiting formal phase approval (D-049 sign-off)
+**Current phase:** Phase 15 — Public Website (SEO-first) ✅ IMPLEMENTED (backend 139 passed, ruff clean) → ⏳ awaiting phase approval
+**Last completed:** Phase 14 — Gamification UI ✅ APPROVED (D-049 sign-off; analyze clean, 64/64 tests, D-055)
 **Last updated:** 2026-12-08
 
 ---
@@ -1308,6 +1309,81 @@ student leaderboard endpoint → D-050 added a minimal one.
 ### User approvals
 | # | Decision | Approval |
 |---|---|---|
-| D-049 | Phase 14 scope: gamification UI | ✅ Selected ("gamification_ui") |
+| D-049 | Phase 14 scope: gamification UI | ✅ Selected ("gamification_ui") + ✅ Phase formally APPROVED after local 64/64 |
 | D-050 | MVP defaults (leaderboard endpoint shape, fails-soft leaderboard, display-name privacy) | ✅ Approved-by-default |
 | D-055 | Phase 14 local verification results + widget-test teardown rules | ✅ Recorded (automated verification, no product change) |
+
+## Phase 15 — Public Website (SEO-first) ✅ IMPLEMENTED
+
+### Objective
+D-056..D-058: an SEO-first marketing site + content hub rendered by the
+same FastAPI app (SYSTEM_ARCHITECTURE §5) — crawlable HTML, canonical
+URLs, Open Graph, JSON-LD, sitemap/robots, CMS-managed content, and an
+admin editor so copy ships without a deploy.
+
+### Completed tasks
+- [x] **Data (migration `0008`)**: `pages` + `blog_posts` — platform
+      owned, `status` draft|published (CHECK), unique slug indexes,
+      `(status, published_at)` index for sitemap queries, cached
+      `body_html`. Models in `app/db/models/site.py`, registered in the
+      models package.
+- [x] **Markdown** (`markdown==3.11.4`, PyPI-verified, no transitive
+      deps): raw HTML neutralised (`<script>` → `&lt;script&gt;`),
+      autolinks preserved, tables + sane_lists enabled, `plain_text()`
+      for excerpts/meta.
+- [x] **Public routes** (`app/modules/site/api_router.py`): `/`,
+      `/features`, `/pricing`, `/about`, `/contact`, `/faq`, `/privacy`,
+      `/terms`, `/blog`, `/blog/{slug}`, `/sitemap.xml`, `/robots.txt`.
+- [x] **SEO** (`app/modules/site/seo.py` + `templates/site/base.html`):
+      `settings.public_site_url` → absolute canonicals; description,
+      canonical, OG, Twitter card on every page; JSON-LD — Organization
+      + WebSite (home), BreadcrumbList (pages/posts index), Article
+      (posts), FAQPage (FAQ). `</`-escaped to stay inside `<script>`.
+- [x] **Sitemap/robots**: published rows only, `lastmod` from
+      `updated_at`, correct `sitemaps.org` namespace; robots disallows
+      `/admin`, `/api`, `/docs`, `/redoc` and links the sitemap.
+- [x] **Draft isolation**: every public query filters published; a
+      draft 404s on its own slug and is absent from index + sitemap.
+- [x] **404 split**: site paths render an HTML 404 (`noindex`);
+      `/api`, `/admin`, asset paths keep the JSON envelope.
+- [x] **Admin CMS** (`/admin/pages`, `/admin/blog` + new/edit/delete and
+      a re-run-seed action): `cms.manage` gate (seeded in 0002),
+      CSRF origin check, audit before/after, 303 redirects,
+      slug/title/body-length validation, system pages can be
+      unpublished but never deleted.
+- [x] **Seed**: `backend/content/site/{pages,blog}/*.md` front matter +
+      idempotent `seed_all()` (also callable from the admin UI);
+      8 pages + 3 articles ship with the phase.
+- [x] **Tests**: `tests/test_site.py` — 38 cases (routes, SEO head,
+      JSON-LD per page type, canonicals, sitemap/robots, drafts, 404
+      split, markdown escaping/autolinks/plain_text, front-matter
+      parsing, seed idempotency + coverage, admin CRUD/validation/
+      delete guard/seed endpoint, `cms.manage` gate).
+- [x] **Regression suite**: full backend **139 passed** (was 100),
+      ruff clean. `tests/test_errors.py` updated for the new 404 split.
+
+### Files created/changed
+- `backend/alembic/versions/0008_site_cms.py`
+- `backend/app/db/models/site.py`, `backend/app/db/models/__init__.py`
+- `backend/app/modules/site/{api_router,admin_router,repositories,seo,markdown,seed}.py`
+- `backend/app/templates/site/` (12 templates incl. `sitemap.xml`)
+- `backend/app/templates/admin/{pages_list,page_form,blog_list,blog_form}.html`
+- `backend/content/site/pages/*.md` (8), `backend/content/site/blog/*.md` (3)
+- `backend/app/main.py` (routers + routed 404), `backend/app/core/config.py`
+  (`public_site_url`), `backend/requirements.txt` (markdown)
+- `backend/tests/test_site.py` (new), `backend/tests/test_errors.py`
+
+### Not done (deliberately)
+- Contact form has no submit handler yet (email works; needs a queue/
+  notification decision) — no fake integration shipped.
+- `og_image` is a URL; image uploads are out of scope.
+- Analytics/tag wiring and CDN self-hosting land in Phase 19 (D-010).
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-056 | Page scope: SEO content hub (8 routes + legal) | ✅ Approved-by-default ("jo sahi lage") |
+| D-057 | Content source: DB tables + markdown seed | ✅ Approved-by-default |
+| D-058 | Delivery scope: full Phase 15 in one pass | ✅ Explicit ("A") |
+| D-059 | Technical design (tables, routes, SEO, admin, tests) | ✅ Approved ("continue, jo sahi lage") |
+| D-060 | Implementation result (139 passed, ruff clean) | ⏳ Awaiting phase approval |

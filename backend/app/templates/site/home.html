@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}{{ page.title }}{% endblock %}
+
+{% block content %}
+<section class="grid items-center gap-10 md:grid-cols-2">
+  <div>
+    <h1 class="text-4xl font-bold tracking-tight text-slate-900 md:text-5xl">{{ page.title }}</h1>
+    <p class="mt-4 text-lg text-slate-600">{{ description }}</p>
+    <div class="mt-6 flex flex-wrap gap-3">
+      <a href="/register" class="rounded bg-indigo-600 px-5 py-3 font-medium text-white hover:bg-indigo-700">Start practising free</a>
+      <a href="/features" class="rounded border border-slate-300 px-5 py-3 font-medium hover:border-indigo-400">See features</a>
+    </div>
+    <dl class="mt-8 grid grid-cols-3 gap-4 text-center">
+      <div class="rounded-lg bg-slate-50 p-3">
+        <dt class="text-xs uppercase tracking-wide text-slate-500">Offline</dt>
+        <dd class="mt-1 text-sm font-semibold">Always works</dd>
+      </div>
+      <div class="rounded-lg bg-slate-50 p-3">
+        <dt class="text-xs uppercase tracking-wide text-slate-500">Sessions</dt>
+        <dd class="mt-1 text-sm font-semibold">5–10 min</dd>
+      </div>
+      <div class="rounded-lg bg-slate-50 p-3">
+        <dt class="text-xs uppercase tracking-wide text-slate-500">Progress</dt>
+        <dd class="mt-1 text-sm font-semibold">Streaks &amp; XP</dd>
+      </div>
+    </dl>
+  </div>
+  <div class="rounded-2xl border border-slate-200 bg-slate-50 p-6">
+    <div class="text-sm font-medium text-slate-500">Today's practice</div>
+    <div class="mt-3 rounded-xl bg-white p-4 shadow-sm">
+      <div class="text-sm text-slate-500">7 × 8 = ?</div>
+      <div class="mt-3 grid grid-cols-2 gap-2">
+        <div class="rounded-lg border border-slate-200 px-3 py-2 text-center text-sm">54</div>
+        <div class="rounded-lg border-2 border-indigo-500 bg-indigo-50 px-3 py-2 text-center text-sm font-semibold text-indigo-700">56</div>
+        <div class="rounded-lg border border-slate-200 px-3 py-2 text-center text-sm">64</div>
+        <div class="rounded-lg border border-slate-200 px-3 py-2 text-center text-sm">48</div>
+      </div>
+      <div class="mt-3 text-xs text-emerald-600">Correct — 3-day streak kept alive 🔥</div>
+    </div>
+    <div class="mt-4 flex items-center justify-between text-xs text-slate-500">
+      <span>+10 XP</span><span>+2 coins</span><span>Level 4</span>
+    </div>
+  </div>
+</section>
+
+<section class="mt-14">
+  <h2 class="text-2xl font-semibold text-slate-900">What makes it stick</h2>
+  <div class="mt-6 grid gap-6 md:grid-cols-3">
+    <div class="rounded-xl border border-slate-200 p-5">
+      <div class="text-lg font-semibold">Short sessions</div>
+      <p class="mt-2 text-sm text-slate-600">Five to ten minutes a day. Streaks and XP keep the habit going without turning practice into a chore.</p>
+    </div>
+    <div class="rounded-xl border border-slate-200 p-5">
+      <div class="text-lg font-semibold">Works offline</div>
+      <p class="mt-2 text-sm text-slate-600">Practice on the bus, in class, anywhere. Progress syncs the moment a connection returns — nothing is lost.</p>
+    </div>
+    <div class="rounded-xl border border-slate-200 p-5">
+      <div class="text-lg font-semibold">Real progress</div>
+      <p class="mt-2 text-sm text-slate-600">Topic-by-topic mastery, accuracy trends and level unlocks — so effort turns into visible improvement.</p>
+    </div>
+  </div>
+</section>
+
+<section class="mt-14">
+  <div class="rounded-2xl bg-indigo-600 px-6 py-10 text-center text-white">
+    <h2 class="text-2xl font-semibold">Start your streak today</h2>
+    <p class="mx-auto mt-2 max-w-xl text-indigo-100">Free to practise. No credit card, no setup — just pick a topic and go.</p>
+    <a href="/register" class="mt-6 inline-block rounded bg-white px-6 py-3 font-medium text-indigo-700 hover:bg-indigo-50">Create a free account</a>
+  </div>
+</section>
+
+{% if page.body_html %}
+<section class="prose prose-slate mt-14 max-w-3xl">
+  {{ page.body_html | safe }}
+</section>
+{% endif %}
+{% endblock %}

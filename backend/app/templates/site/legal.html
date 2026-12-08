@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ page.title }}{% endblock %}
+
+{% block content %}
+<header class="max-w-3xl">
+  <h1 class="text-3xl font-bold text-slate-900 md:text-4xl">{{ page.title }}</h1>
+  <p class="mt-2 text-sm text-slate-500">
+    Last updated: {{ page.updated_at.strftime("%d %B %Y") if page.updated_at else "—" }}
+  </p>
+</header>
+
+<article class="prose prose-slate mt-8 max-w-3xl">
+  {{ page.body_html | safe }}
+</article>
+{% endblock %}

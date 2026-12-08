@@ -7,11 +7,20 @@ from app.core.errors import register_error_handlers
 
 
 def test_404_envelope(client):
-    resp = client.get("/definitely-missing-route")
+    """API/admin paths keep the JSON envelope (Phase 15 changed only the
+    public-site paths, which now render an HTML 404 page — D-059)."""
+    resp = client.get("/api/v1/definitely-missing-route")
     assert resp.status_code == 404
     body = resp.json()
     assert body["error"]["code"] == "not_found"
     assert "message" in body["error"]
+
+
+def test_public_404_renders_html(client):
+    resp = client.get("/definitely-missing-route")
+    assert resp.status_code == 404
+    assert "text/html" in resp.headers["content-type"]
+    assert "does not exist" in resp.text
 
 
 def _mini_app_with_required_query() -> FastAPI:

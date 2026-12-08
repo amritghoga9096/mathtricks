@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Blog{% endblock %}
+
+{% block content %}
+<div class="mb-6 flex items-center justify-between">
+  <div>
+    <h1 class="text-xl font-semibold">Blog</h1>
+    <p class="text-sm text-slate-500">Articles under /blog/&lt;slug&gt;. Drafts are never visible publicly.</p>
+  </div>
+  <div class="flex gap-2">
+    <form method="post" action="/admin/cms/seed">
+      <button class="rounded bg-slate-800 px-3 py-2 text-sm text-white hover:bg-slate-700">Re-run markdown seed</button>
+    </form>
+    <a href="/admin/blog/new" class="rounded bg-indigo-600 px-3 py-2 text-sm text-white hover:bg-indigo-700">New post</a>
+  </div>
+</div>
+
+{% if rows %}
+<div class="overflow-hidden rounded border border-slate-200 bg-white">
+  <table class="w-full text-sm">
+    <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+      <tr>
+        <th class="px-4 py-3">Slug</th>
+        <th class="px-4 py-3">Title</th>
+        <th class="px-4 py-3">Status</th>
+        <th class="px-4 py-3">Published</th>
+        <th class="px-4 py-3"></th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-slate-100">
+      {% for row in rows %}
+      <tr>
+        <td class="px-4 py-3 font-mono text-xs">{{ row.slug }}</td>
+        <td class="px-4 py-3">{{ row.title }}</td>
+        <td class="px-4 py-3">
+          {% if row.status == 'published' %}
+          <span class="rounded bg-green-100 px-2 py-1 text-xs text-green-700">published</span>
+          {% else %}
+          <span class="rounded bg-slate-100 px-2 py-1 text-xs text-slate-600">draft</span>
+          {% endif %}
+        </td>
+        <td class="px-4 py-3 text-xs text-slate-500">{{ row.published_at.strftime("%d %b %Y") if row.published_at else '—' }}</td>
+        <td class="px-4 py-3 text-right">
+          <a href="/admin/blog/{{ row.slug }}/edit" class="text-indigo-600 hover:underline">Edit</a>
+          <form method="post" action="/admin/blog/{{ row.slug }}/delete" class="ml-3 inline"
+                onsubmit="return confirm('Delete this post?')">
+            <button class="text-red-600 hover:underline">Delete</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="rounded border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
+  No posts yet — write one or run the markdown seed.
+</div>
+{% endif %}
+{% endblock %}

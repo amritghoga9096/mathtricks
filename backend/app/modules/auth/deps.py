@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from fastapi import Depends, Request
 from fastapi.security import OAuth2PasswordBearer
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
@@ -53,6 +54,24 @@ def get_request_context(request: Request) -> RequestContext:
 ORG_HEADER = "X-Organization-Id"
 
 
+def _assert_org_usable(db: Session, org_id: uuid.UUID) -> None:
+    """A suspended tenant locks its members out (D-068 §3).
+
+    Checked on every request rather than only at login, so that suspending a
+    school ends existing sessions too — otherwise a 12-hour access token
+    would keep a suspended tenant running until it expired.
+    """
+    from app.db.models.organization import Organization
+
+    org = db.execute(
+        select(Organization).where(Organization.id == org_id)
+    ).scalar_one_or_none()
+    if org is None:
+        raise AppError(403, "forbidden", "Organization not found")
+    if org.status == "suspended":
+        raise AppError(403, "org_suspended", "This organization is suspended")
+
+
 def resolve_organization(request: Request, user: User, db: Session) -> uuid.UUID | None:
     """Tenant for this request: the header when the user belongs to it.
 
@@ -77,6 +96,8 @@ def resolve_organization(request: Request, user: User, db: Session) -> uuid.UUID
         chosen = wanted
     elif len(memberships) == 1:
         chosen = memberships[0]
+    if chosen is not None:
+        _assert_org_usable(db, chosen)
     request.state.organization_id = chosen
     return chosen
 

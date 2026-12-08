@@ -23,9 +23,10 @@ class Organization(Base):
         JSONB, nullable=False, default=dict, server_default="{}"
     )
     status: Mapped[str] = mapped_column(Text, nullable=False, default="active")
+    # FK to subscription_plans is created by migration 0010 (Phase 17).
     plan_id: Mapped[uuid_lib.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
-    )  # FK added with subscription_plans migration (Phase 13)
+    )
     settings: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default="{}"
     )

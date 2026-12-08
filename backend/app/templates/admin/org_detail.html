@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}{{ org.name }}{% endblock %}
+{% block content %}
+<div class="mb-4">
+  <a href="/admin/orgs" class="text-sm text-indigo-700 hover:underline">&larr; All organizations</a>
+</div>
+
+<h1 class="text-2xl font-semibold">{{ org.name }}</h1>
+<p class="text-sm text-slate-500 mb-6">
+  <code>{{ org.slug }}</code> · created {{ org.created_at.strftime('%d %b %Y') }}
+</p>
+
+{% if error %}
+<div class="mb-4 rounded border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{{ error }}</div>
+{% endif %}
+{% if saved %}
+<div class="mb-4 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{{ saved }}</div>
+{% endif %}
+
+<div class="mb-8 grid gap-4 sm:grid-cols-2">
+  <section class="rounded-lg bg-white p-4 shadow">
+    <h2 class="mb-3 font-medium">Status</h2>
+    <form method="post" action="/admin/orgs/{{ org.id }}/status" class="flex items-end gap-2">
+      <label class="text-sm">
+        <span class="block text-slate-600">Organization status</span>
+        <select name="status" class="mt-1 rounded border border-slate-300 px-2 py-1.5">
+          {% for s in ['active', 'trial', 'suspended'] %}
+          <option value="{{ s }}" {% if org.status == s %}selected{% endif %}>{{ s }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="rounded bg-indigo-600 px-4 py-1.5 text-sm text-white hover:bg-indigo-500">Save</button>
+    </form>
+    <p class="mt-3 text-xs text-slate-500">
+      Suspending takes effect on the next request from any member.
+    </p>
+  </section>
+
+  <section class="rounded-lg bg-white p-4 shadow">
+    <h2 class="mb-3 font-medium">Plan</h2>
+    <form method="post" action="/admin/orgs/{{ org.id }}/plan" class="flex items-end gap-2">
+      <label class="text-sm">
+        <span class="block text-slate-600">Subscription plan</span>
+        <select name="plan_key" class="mt-1 rounded border border-slate-300 px-2 py-1.5">
+          <option value="">No plan</option>
+          {% for plan in plans %}
+          <option value="{{ plan.key }}" {% if org.plan_id == plan.id %}selected{% endif %}>{{ plan.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="rounded bg-indigo-600 px-4 py-1.5 text-sm text-white hover:bg-indigo-500">Save</button>
+    </form>
+    <p class="mt-3 text-xs text-slate-500">
+      Catalogue only — no payment provider is integrated yet, so nothing is charged.
+    </p>
+  </section>
+</div>
+
+<section class="mb-8 rounded-lg bg-white p-4 shadow">
+  <h2 class="mb-3 font-medium">Add member</h2>
+  <form method="post" action="/admin/orgs/{{ org.id }}/members" class="grid gap-3 sm:grid-cols-4">
+    <label class="text-sm sm:col-span-2">
+      <span class="block text-slate-600">Email of an existing account</span>
+      <input name="email" type="email" required class="mt-1 w-full rounded border border-slate-300 px-2 py-1.5">
+    </label>
+    <label class="text-sm">
+      <span class="block text-slate-600">Role</span>
+      <select name="role_key" class="mt-1 w-full rounded border border-slate-300 px-2 py-1.5">
+        {% for role in assignable_roles %}
+        <option value="{{ role }}" {% if role == 'student' %}selected{% endif %}>{{ role }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div class="flex items-end">
+      <button class="rounded bg-indigo-600 px-4 py-1.5 text-sm text-white hover:bg-indigo-500">Add</button>
+    </div>
+  </form>
+  <p class="mt-2 text-xs text-slate-500">
+    Adding writes the roster row and the org-scoped role together, so a member
+    never appears on this page without the permissions the role implies.
+  </p>
+</section>
+
+<div class="overflow-hidden rounded-lg bg-white shadow">
+  <table class="min-w-full divide-y divide-slate-200 text-sm">
+    <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+      <tr>
+        <th class="px-4 py-2">Member</th>
+        <th class="px-4 py-2">Role</th>
+        <th class="px-4 py-2">Status</th>
+        <th class="px-4 py-2">Joined</th>
+        <th class="px-4 py-2"></th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-slate-100">
+      {% for row in members %}
+      <tr>
+        <td class="px-4 py-2">
+          <div class="font-medium">{{ row.user.display_name }}</div>
+          <div class="text-xs text-slate-500">{{ row.user.email }}</div>
+        </td>
+        <td class="px-4 py-2">
+          <form method="post" action="/admin/orgs/{{ org.id }}/members/{{ row.member.user_id }}/role" class="flex items-center gap-1">
+            <select name="role_key" class="rounded border border-slate-300 px-2 py-1 text-xs">
+              {% for role in assignable_roles %}
+              <option value="{{ role }}" {% if row.member.role_key == role %}selected{% endif %}>{{ role }}</option>
+              {% endfor %}
+            </select>
+            <button class="text-xs text-indigo-700 hover:underline">save</button>
+          </form>
+        </td>
+        <td class="px-4 py-2">
+          <span class="rounded-full px-2 py-0.5 text-xs
+            {% if row.member.status == 'active' %}bg-emerald-100 text-emerald-700
+            {% elif row.member.status == 'invited' %}bg-amber-100 text-amber-700
+            {% else %}bg-slate-100 text-slate-600{% endif %}">{{ row.member.status }}</span>
+        </td>
+        <td class="px-4 py-2 text-xs text-slate-500">
+          {{ row.member.joined_at.strftime('%d %b %Y') if row.member.joined_at else '—' }}
+        </td>
+        <td class="px-4 py-2 text-right">
+          {% if row.member.status != 'removed' %}
+          <form method="post" action="/admin/orgs/{{ org.id }}/members/{{ row.member.user_id }}/remove"
+                onsubmit="return confirm('Remove this member?');">
+            <button class="text-xs text-rose-700 hover:underline">remove</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="px-4 py-6 text-center text-slate-500">No members yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

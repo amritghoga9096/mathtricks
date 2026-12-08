@@ -25,6 +25,7 @@ email_post_dep = email_dep + [Depends(csrf_origin_check)]
 
 NAV = [
     ("dashboard", "/admin/", "Dashboard"),
+    ("orgs", "/admin/orgs", "Organizations"),
     ("users", "/admin/users", "Users"),
     ("content", "/admin/content", "Content"),
     ("questions", "/admin/questions", "Questions"),

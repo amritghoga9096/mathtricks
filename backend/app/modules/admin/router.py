@@ -52,6 +52,7 @@ admin_login_limiter = rate_limit_dependency("admin_ui_login", limit=5, window_se
 
 NAV = [
     ("dashboard", "/admin/", "Dashboard"),
+    ("orgs", "/admin/orgs", "Organizations"),
     ("users", "/admin/users", "Users"),
     ("content", "/admin/content", "Content"),
     ("questions", "/admin/questions", "Questions"),

@@ -1397,6 +1397,7 @@ admin editor so copy ships without a deploy.
 | D-067 | Phase 17 audit: two tenancy defects found | ✅ Approved (audit) |
 | D-068 | Phase 17 scope: enforcement first, no payments | ✅ Approved-by-default |
 | D-069 | Tenant enforcement slice 1 (176 passed) | ✅ Implemented |
+| D-070 | Organizations: members, plans, suspension (188 passed) | ✅ Implemented |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

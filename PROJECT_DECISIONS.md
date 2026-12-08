@@ -1100,3 +1100,48 @@ composition both ways, tenant admin page scoped, privileged-without-
 **Still open for Phase 17 (D-068 §3–5):** `org_members` table + invite/role
 management UI, `subscription_plans` + FK, org status enforcement
 (trial/suspended at login), tenant switcher for multi-org staff.
+
+### D-070 — PHASE 17 SLICE 2 IMPLEMENTED: ORGANIZATIONS AS A FEATURE
+The tables DATABASE_SCHEMA.md promised were missing; they exist now and are
+wired to behaviour.
+
+**Schema (migration 0010).**
+- `subscription_plans` + the FK on `organizations.plan_id` the model has
+  claimed since Phase 2. Seeded `free`/`school`, **both at zero price** —
+  no payment provider is integrated, so nothing pretends to bill (D-068 §4).
+  The admin page says "catalogue only".
+- `org_members` (org, user, role_key, status, invited_by, joined_at) with
+  FK cascade, unique (org, user) and the status set from the schema doc.
+- `organizations.status` finally constrained to `active|trial|suspended`.
+
+**Membership is deliberately modelled twice, and documented so.** `user_roles`
+is the *authorization* fact; `org_members` is the *roster* fact. They are
+written together by `orgs/service.py` — a roster row with no role grants
+nothing, and a role with no roster row would be invisible on the members page.
+This is exactly the split that made the D-067 escalation invisible, so the
+service enforces it in one place instead of trusting each caller.
+
+**Lifecycle rules (service, not router).**
+- Adding/removing/changing a member rewrites the org-scoped `user_roles` row
+  in the same transaction. "Removed" means **no grants at all** in that org.
+- **Last owner guard:** an org can never lose its final owner by removal or
+  demotion — otherwise nobody could manage it again.
+- `suspended` tenants are checked **on every request**, not at login, so
+  suspending a school ends live sessions instead of waiting out a 12-hour
+  token. Proven by test: a token that works immediately returns
+  `403 org_suspended` after the status change, and works again on reactivate.
+
+**Surface.** `/admin/orgs` (list + create), `/admin/orgs/{id}` (status, plan,
+members, roles), all behind `org.manage` + CSRF origin check, every write
+audited. Nav entry added to all six admin navs.
+
+**Tests:** `tests/test_orgs.py` (12) — create/list, slug validation and
+duplicates, seeded plans are genuinely free, owner added with roster *and*
+grant, add/remove keeps grants in sync, last-owner guard fires with the owner
+unchanged, removal allowed when a second owner exists, suspension blocks live
+tokens, plan assign/clear, unknown plan rejected.
+**Backend now 188 passed** (was 176), `ruff check .` clean.
+
+**Still open for Phase 17:** tenant switcher for multi-org staff, invite-by-
+email (needs an outbox template + accept token), self-service org signup,
+per-tenant branding on the public site, real billing.

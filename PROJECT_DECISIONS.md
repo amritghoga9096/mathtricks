@@ -936,3 +936,43 @@ site pages still 200, `/admin/outbox` still gated.
 **Deliberately not done** — ads (needs an ad-network + store-policy
 decision), push notifications (deferred by the vision), bulk/marketing
 mail, and email templates beyond plain text.
+
+### D-065 — FLUTTER ACCOUNT FLOWS (Phase 16 app side)
+The backend pages exist (D-064), but a student living in the app had no
+way to reach them, so the app side was completed in the same phase.
+- **API surface**: `ApiPaths.forgotPassword` (`/api/v1/auth/password/forgot`),
+  `verifyEmail` (`/api/v1/auth/verify-email`), `resendVerification`
+  (`/api/v1/auth/resend-verification`); three new `AuthRepository` methods
+  with a `_post` helper reuse — no new networking layer, no new packages.
+- **`AuthCubit`**: `requestPasswordReset`, `verifyEmail`,
+  `resendVerification`. They deliberately never touch `AuthStatus`: asking
+  for a reset link must not sign anyone in or out. Errors and notices reuse
+  the existing `submitting`/`error`/`notice` fields instead of a parallel
+  state class.
+- **Screens** (`features/auth/presentation/`):
+  - `ForgotPasswordPage` — email form → generic "check your email"
+    confirmation with an explicit note that the message is identical
+    whether or not the account exists (no account enumeration).
+  - `ResetPasswordPage` — where a reset link lands *inside* the app. It
+    explains the hand-off and shows the web URL instead of asking for the
+    password: changing a password from a deep link would mean holding the
+    one-time token in app state, and the same backend rules already live on
+    the web page. This mirrors how mature apps hand off.
+  - `VerifyEmailPage` — auto-verifies a token from a link, and falls back to
+    a resend form when someone opens it manually.
+- **Routes**: `/forgot-password`, `/reset-password`, `/verify-email`, all
+  added to the `authScreens` set in `authRedirect` so they stay reachable
+  while signed out (previously anything unknown bounced to `/login`) and
+  send signed-in users back into the app.
+- **Entry points**: "Forgot password?" on the sign-in screen; "Resend
+  verification email" on the post-registration screen.
+- **Config**: `AppScope.publicSiteUrl` (+ `PUBLIC_SITE_URL` define,
+  defaulting to the API origin) so the hand-off screen can show a real URL.
+- **Tests**: `test/account_flows_test.dart` (7) — send + generic
+  confirmation, invalid email never calls the server, server error keeps
+  the form, token auto-verify, resend path, expired-token message; plus
+  `router_redirect_test.dart` gained the three-route guard matrix.
+  Tests follow D-055: cubits closed inside the body, no `pumpAndSettle`.
+- Python sanity over the app tree: brace/paren balance, imports-before-
+  declarations, no stale references. **`flutter analyze`/`flutter test` are
+  still user-run (§2.4)** — not claimed here.

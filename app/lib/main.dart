@@ -105,6 +105,11 @@ class MathTricksApp extends StatelessWidget {
       content: content,
       practice: practice,
       rewards: rewards,
+      // Account pages (reset/verify) are served by the same backend origin.
+      publicSiteUrl: const String.fromEnvironment(
+        'PUBLIC_SITE_URL',
+        defaultValue: 'http://localhost:8000',
+      ),
       child: MaterialApp.router(
         title: 'MathTricks',
         debugShowCheckedModeBanner: false,

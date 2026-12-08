@@ -81,6 +81,26 @@ class AuthRepositoryImpl implements AuthRepository {
     }
   }
 
+  @override
+  Future<String> requestPasswordReset({required String email}) async {
+    final data = await _post(ApiPaths.forgotPassword, {'email': email});
+    return data['message'] as String? ??
+        'If the account exists, a reset email was sent.';
+  }
+
+  @override
+  Future<String> verifyEmail({required String token}) async {
+    final data = await _post(ApiPaths.verifyEmail, {'token': token});
+    return data['message'] as String? ?? 'Email verified successfully';
+  }
+
+  @override
+  Future<String> resendVerification({required String email}) async {
+    final data = await _post(ApiPaths.resendVerification, {'email': email});
+    return data['message'] as String? ??
+        'If the account exists, a verification email was sent';
+  }
+
   // --- helpers -----------------------------------------------------------
 
   Future<Map<String, dynamic>> _post(

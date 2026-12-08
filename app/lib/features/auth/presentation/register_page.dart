@@ -187,6 +187,12 @@ class _RegistrationDone extends StatelessWidget {
           onPressed: () => context.go('/login'),
           child: const Text('Go to sign in'),
         ),
+        const SizedBox(height: 8),
+        // Didn't arrive? The verify screen can mail a fresh link.
+        TextButton(
+          onPressed: () => context.go('/verify-email'),
+          child: const Text('Resend verification email'),
+        ),
       ],
     );
   }

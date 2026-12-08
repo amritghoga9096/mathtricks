@@ -1447,7 +1447,10 @@ transactional email delivery reliable instead of synchronous.
       router entries + `authScreens` guard, "Forgot password?" on sign-in
       and "Resend verification" after registration, `AppScope.publicSiteUrl`
       (`PUBLIC_SITE_URL` define). Tests: 7 new + guard matrix.
-      Python sanity passed; `flutter analyze`/`test` remain user-run (§2.4).
+      🔎 **Locally verified on the user's machine**: `flutter analyze` →
+      No issues found! · `flutter test` → **72/72 passed**. One lint the
+      sandbox could not catch was fixed on the way (`prefer_const_constructors`
+      in the resend form, commit `8bc5e9f`).
 
 ### Not done (deliberately)
 - Ads (ad-network + store-policy decision required) and push

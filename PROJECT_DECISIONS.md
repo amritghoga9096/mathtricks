@@ -976,3 +976,19 @@ way to reach them, so the app side was completed in the same phase.
 - Python sanity over the app tree: brace/paren balance, imports-before-
   declarations, no stale references. **`flutter analyze`/`flutter test` are
   still user-run (§2.4)** — not claimed here.
+
+### D-066 — PHASE 16 CLOSED ✅ (local app verification)
+`flutter analyze` → **No issues found**; `flutter test` → **72/72 passed**
+on the user's machine, at commit `8bc5e9f`. Backend remains **167 passed**
+with `ruff check .` clean.
+- Totals: **239 automated tests** (167 backend + 72 app) across the project.
+- The one lint the sandbox could not see (`prefer_const_constructors` on the
+  resend form's `Text`) was found and fixed on the real toolchain — which is
+  exactly why §2.4 keeps Flutter runs on the user's machine. Sandbox-side
+  grep heuristics under-report this rule, so **no sandbox check substitutes
+  for `flutter analyze`**.
+- Phase 16 delivered: account-completion pages (`/reset-password`,
+  `/verify-email`), durable `email_outbox` with backoff and admin surface,
+  and the app-side entry points (forgot / reset hand-off / verify + resend).
+- Deliberately not done: ads, push notifications, HTML mail templates,
+  per-user transactional opt-out.

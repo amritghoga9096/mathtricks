@@ -337,7 +337,7 @@ class FakeRewardsRepository implements RewardsRepository {
         RewardItem(
           key: 'streak_3',
           name: 'On Fire',
-          description: '3-day streak',
+          description: 'Practised three days running',
           iconUrl: null,
           tier: 2,
           awardedAt: '2026-12-05T00:00:00Z',

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mathtricks_app/app/router/app_router.dart';
@@ -138,7 +138,4 @@ void main() {
 
 /// go_router 2.5.x exposes delegate + parser (no RouterConfig) — wire
 /// MaterialApp.router the way go_router's own example does.
-Widget _app(GoRouter router) => MaterialApp.router(
-      routerDelegate: router.routerDelegate,
-      routeInformationParser: router.routeInformationParser,
-    );
+Widget _app(GoRouter router) => MaterialApp.router(routerConfig: router);

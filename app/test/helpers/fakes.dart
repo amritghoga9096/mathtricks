@@ -173,6 +173,18 @@ class FakePracticeRepository implements PracticeRepository {
         details: {'session_id': 'stale-session'},
       );
     }
+    final forced = forcedTotalQuestions;
+    if (forced != null && forced != session.totalQuestions) {
+      return PracticeSessionModel(
+        id: session.id,
+        mode: session.mode,
+        status: session.status,
+        totalQuestions: forced,
+        answered: session.answered,
+        correctCount: session.correctCount,
+        score: session.score,
+      );
+    }
     return session;
   }
 

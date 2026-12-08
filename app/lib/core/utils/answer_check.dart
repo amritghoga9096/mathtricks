@@ -42,15 +42,15 @@ bool checkAnswer({
   return false;
 }
 
-/// Accepts an option key ("B") or the option's text.
+/// Accepts an option key ("B") or the option's text, case-insensitive.
 String? _choiceKey(dynamic given, List<QuestionOption> options) {
   if (given is! String || given.isEmpty) return null;
-  final direct = given.trim();
+  final direct = given.trim().toLowerCase();
   for (final option in options) {
-    if (option.key == direct) return option.key;
+    if (option.key.trim().toLowerCase() == direct) return option.key;
   }
   for (final option in options) {
-    if (option.text.trim() == direct) return option.key;
+    if (option.text.trim().toLowerCase() == direct) return option.key;
   }
   return null;
 }

@@ -28,11 +28,17 @@ dependencies:
   # The earlier ^0.5.42 pin (D-040) failed local `flutter pub get`.
   sqlite3_flutter_libs: ^0.6.0+eol
   # --- navigation ---
-  go_router: ^2.5.2
+  # D-053: ^2.5.2 was the archived csells repo's last tag; the
+  # maintained package (flutter/packages) is at 18.2.0 — verified from
+  # its pubspec; 2.5.7 fails to compile on Flutter 3.50.
+  go_router: ^18.2.0
   # --- auth ---
   flutter_secure_storage: ^11.2.0
   # --- serialization (used by generated code) ---
   json_annotation: ^4.12.0
+  # D-054: flutter/material.dart is deprecated since Flutter 3.47 —
+  # material_ui is its replacement (verified by local `flutter pub add`).
+  material_ui: ^1.11.0
 
 dev_dependencies:
   flutter_test:

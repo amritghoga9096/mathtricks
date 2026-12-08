@@ -31,13 +31,13 @@ class FakeTransport implements SyncTransport {
     List<Map<String, dynamic>> events,
     String deviceId,
   ) async {
+    postCalls += 1; // count ATTEMPTS, not successes
     if (failNetwork) {
       throw const AppException(
         'network',
         'Cannot reach the server. Check your connection.',
       );
     }
-    postCalls += 1;
     batches.add(events);
     final gate = this.gate;
     if (gate != null) await gate.future;
@@ -151,14 +151,20 @@ void main() {
   test('single-flight: concurrent drains hit the transport once',
       () async {
     transport.gate = Completer<void>();
-    final first = engine.drain(force: true);
-    final second = engine.drain(force: true); // rejected immediately
+    // enqueue's opportunistic drain becomes the in-flight "first" call
+    // and parks on the gate inside postEvents.
+    await engine.enqueue(type: 'ANALYTIC', payload: {'a': 1});
     await pumpEventQueue();
+    expect(transport.postCalls, 1); // first call parked on the gate
+
+    await engine.drain(force: true); // rejected: already syncing
+    expect(transport.postCalls, 1);
+
     transport.gate!.complete();
-    await first;
-    await second;
+    await pumpEventQueue(); // let the first drain finish
 
     expect(transport.postCalls, 1);
+    expect(await queueLength(), 0);
   });
 
   test('processed local session becomes synced once its events drain',

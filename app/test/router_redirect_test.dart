@@ -12,7 +12,8 @@ void main() {
 
   test('unauthenticated users are sent to /login', () {
     expect(authRedirect(AuthStatus.unauthenticated, '/'), '/login');
-    expect(authRedirect(AuthStatus.unauthenticated, '/register'), '/login');
+    // Register stays reachable while signed out (sign-up flow).
+    expect(authRedirect(AuthStatus.unauthenticated, '/register'), isNull);
     expect(authRedirect(AuthStatus.unauthenticated, '/login'), isNull);
   });
 

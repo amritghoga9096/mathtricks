@@ -41,6 +41,8 @@ String? authRedirect(AuthStatus status, String location) {
     case AuthStatus.unauthenticated:
       return onAuthScreen ? null : '/login';
     case AuthStatus.authenticated:
+      // Splash is a loading park — authenticated users leave it too.
+      if (location == '/splash') return '/';
       return onAuthScreen ? '/' : null;
   }
 }

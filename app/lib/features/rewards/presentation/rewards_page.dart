@@ -26,7 +26,11 @@ class _RewardsPageState extends State<RewardsPage> {
     super.didChangeDependencies();
     if (_owned == null) {
       _owned = widget.cubit ?? RewardsCubit(AppScope.of(context).rewards);
-      _owned!.load();
+      // A caller-supplied cubit may already hold data (widget tests); only
+      // load when nothing has been fetched yet.
+      if (_owned!.state.phase == RewardsPhase.loading) {
+        _owned!.load();
+      }
     }
   }
 

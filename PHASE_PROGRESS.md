@@ -1,6 +1,6 @@
 # PHASE PROGRESS
 
-**Current phase:** Phase 15 — Public Website (SEO-first) ✅ IMPLEMENTED (backend 139 passed, ruff clean) → ⏳ awaiting phase approval
+**Current phase:** Phase 15 — Public Website (SEO-first) ✅ COMPLETE (backend 150 passed, ruff clean) → ⏳ awaiting phase approval
 **Last completed:** Phase 14 — Gamification UI ✅ APPROVED (D-049 sign-off; analyze clean, 64/64 tests, D-055)
 **Last updated:** 2026-12-08
 
@@ -1359,7 +1359,7 @@ admin editor so copy ships without a deploy.
       split, markdown escaping/autolinks/plain_text, front-matter
       parsing, seed idempotency + coverage, admin CRUD/validation/
       delete guard/seed endpoint, `cms.manage` gate).
-- [x] **Regression suite**: full backend **139 passed** (was 100),
+- [x] **Regression suite**: full backend **150 passed** (was 100),
       ruff clean. `tests/test_errors.py` updated for the new 404 split.
 
 ### Files created/changed
@@ -1373,9 +1373,14 @@ admin editor so copy ships without a deploy.
   (`public_site_url`), `backend/requirements.txt` (markdown)
 - `backend/tests/test_site.py` (new), `backend/tests/test_errors.py`
 
+- [x] **Contact form (D-061)**: `contact_messages` table, POST handler
+      with validation + input echo, honeypot, 5/hour rate limit,
+      store-then-email (mail outage never loses an enquiry), admin
+      triage at `/admin/messages` (status counts, mark handled/spam/
+      reopen, mailto reply), `settings.contact_inbox`. 11 tests.
+      Live-verified on the preview server.
+
 ### Not done (deliberately)
-- Contact form has no submit handler yet (email works; needs a queue/
-  notification decision) — no fake integration shipped.
 - `og_image` is a URL; image uploads are out of scope.
 - Analytics/tag wiring and CDN self-hosting land in Phase 19 (D-010).
 
@@ -1386,4 +1391,5 @@ admin editor so copy ships without a deploy.
 | D-057 | Content source: DB tables + markdown seed | ✅ Approved-by-default |
 | D-058 | Delivery scope: full Phase 15 in one pass | ✅ Explicit ("A") |
 | D-059 | Technical design (tables, routes, SEO, admin, tests) | ✅ Approved ("continue, jo sahi lage") |
-| D-060 | Implementation result (139 passed, ruff clean) | ⏳ Awaiting phase approval |
+| D-060 | Implementation result (139 passed, ruff clean) | ✅ Accepted by user ("jo tumhe sahi lage woh kardo") |
+| D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |

@@ -34,7 +34,7 @@ from app.db.models.progress import (
     PracticeSession,
     UserLevelProgress,
 )
-from app.db.models.site import BlogPost, Page
+from app.db.models.site import BlogPost, ContactMessage, Page
 from app.db.models.sync import SyncEvent, SyncState
 from app.db.models.user import User
 
@@ -43,6 +43,7 @@ __all__ = [
     "Attempt",
     "Badge",
     "BlogPost",
+    "ContactMessage",
     "CoinLedger",
     "Level",
     "LevelPrerequisite",

@@ -10,17 +10,26 @@ carries the SEO head (canonical, Open Graph, Twitter, JSON-LD).
 
 from __future__ import annotations
 
+import hashlib
+import logging
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 from starlette.templating import Jinja2Templates
 
-from app.db.session import get_db
+from app.core.config import get_settings
+from app.core.ratelimit import rate_limit
+from app.db.models.site import ContactMessage
+from app.db.session import SessionLocal, get_db
+from app.modules.email.sender import get_email_sender
 from app.modules.site import repositories as repo
 from app.modules.site import seo
 from app.modules.site.markdown import plain_text
+
+logger = logging.getLogger("app.site.contact")
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "site"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -170,7 +179,133 @@ def about(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
 
 @router.get("/contact", response_class=HTMLResponse, include_in_schema=False)
 def contact(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
-    return _cms_page(request, db, "contact", "contact.html")
+    return _contact_page(request, db)
+
+
+def _contact_page(
+    request: Request,
+    db: Session,
+    *,
+    status_code: int = 200,
+    form: dict[str, str] | None = None,
+    error: str | None = None,
+    sent: bool = False,
+) -> HTMLResponse:
+    page = repo.get_published_page(db, "contact")
+    if page is None:
+        return _not_found(request)
+    return _render(
+        request,
+        "contact.html",
+        page=page,
+        path="/contact",
+        description=page.meta_description or seo.DEFAULT_DESCRIPTION,
+        og_image=page.og_image_url,
+        jsonld=seo.breadcrumb_jsonld(
+            [(seo.SITE_NAME, "/"), (page.title, "/contact")]
+        ),
+        nav_active="/contact",
+        form=form or {},
+        error=error,
+        sent=sent,
+        status_code=status_code,
+    )
+
+
+MAX_NAME = 80
+MAX_EMAIL = 254
+MAX_SUBJECT = 120
+MAX_MESSAGE = 4000
+
+
+@router.post("/contact", response_class=HTMLResponse, include_in_schema=False)
+def contact_submit(
+    request: Request,
+    db: Session = Depends(get_db),
+    name: str = Form(""),
+    email: str = Form(""),
+    subject: str = Form(""),
+    message: str = Form(""),
+    website: str = Form(""),  # honeypot — humans never see this field
+) -> HTMLResponse:
+    """Store then email (D-061). Success re-renders the page, no redirect,
+    so a refresh cannot silently resubmit."""
+    form = {"name": name, "email": email, "subject": subject, "message": message}
+
+    # Bots fill the hidden field. Pretend success: never tell them why.
+    if website.strip():
+        logger.info("contact_honeypot_tripped")
+        return _contact_page(request, db, sent=True)
+
+    problem = _contact_problem(name, email, message)
+    if problem is not None:
+        return _contact_page(
+            request, db, status_code=400, form=form, error=problem
+        )
+
+    rate_limit(request, "contact", limit=5, window_seconds=3600)
+
+    client_ip = request.client.host if request.client else ""
+    row = ContactMessage(
+        name=name.strip()[:MAX_NAME],
+        email=email.strip()[:MAX_EMAIL],
+        subject=subject.strip()[:MAX_SUBJECT],
+        message=message.strip()[:MAX_MESSAGE],
+        source_path=str(request.url.path),
+        ip_hash=hashlib.sha256(client_ip.encode()).hexdigest()[:32]
+        if client_ip
+        else None,
+    )
+    db.add(row)
+    db.commit()
+
+    _notify_contact(row)
+    return _contact_page(request, db, sent=True)
+
+
+def _contact_problem(name: str, email: str, message: str) -> str | None:
+    if not name.strip():
+        return "Please tell us your name."
+    if len(name.strip()) > MAX_NAME:
+        return "That name is too long."
+    clean_email = email.strip()
+    if not clean_email or "@" not in clean_email or "." not in clean_email.split("@")[-1]:
+        return "Please enter a valid email address."
+    if len(clean_email) > MAX_EMAIL:
+        return "That email address is too long."
+    if len(message.strip()) < 10:
+        return "Please write a little more so we can help."
+    if len(message) > MAX_MESSAGE:
+        return "That message is too long (4000 character limit)."
+    return None
+
+
+def _notify_contact(row: ContactMessage) -> None:
+    """Email the team; a mail failure must not lose the stored message."""
+    settings = get_settings()
+    try:
+        sender = get_email_sender()
+        sender.send(
+            to=settings.contact_inbox,
+            subject=f"[Contact] {row.subject or 'New message'} — {row.name}",
+            body=(
+                f"From: {row.name} <{row.email}>\n"
+                f"Subject: {row.subject or '(none)'}\n"
+                f"Message id: {row.id}\n\n{row.message}\n"
+            ),
+        )
+        db = SessionLocal()
+        try:
+            db.execute(
+                update(ContactMessage)
+                .where(ContactMessage.id == row.id)
+                .values(emailed_at=func.now())
+            )
+            db.commit()
+        finally:
+            db.close()
+    except Exception:  # noqa: BLE001 — messaging must not break the page
+        logger.exception("contact_email_failed id=%s", row.id)
 
 
 @router.get("/privacy", response_class=HTMLResponse, include_in_schema=False)

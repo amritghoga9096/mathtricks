@@ -12,10 +12,11 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 from starlette.templating import Jinja2Templates
 
-from app.db.models.site import BlogPost, Page
+from app.db.models.site import BlogPost, ContactMessage, Page
 from app.db.models.user import User
 from app.db.session import get_db
 from app.modules.admin.deps import csrf_origin_check, require_admin_permission
@@ -43,6 +44,7 @@ NAV = [
     ("questions", "/admin/questions", "Questions"),
     ("pages", "/admin/pages", "Pages"),
     ("blog", "/admin/blog", "Blog"),
+    ("messages", "/admin/messages", "Messages"),
     ("levels", "/admin/levels", "Levels"),
     ("badges", "/admin/badges", "Rewards"),
     ("roles", "/admin/roles", "Roles"),
@@ -508,3 +510,91 @@ def cms_seed(
         f"{counts['blog']['updated']})"
     )
     return _redirect(f"/admin/pages?saved={summary}")
+
+
+# --------------------------------------------------------------------------
+# Contact messages (D-061)
+# --------------------------------------------------------------------------
+
+
+@router.get(
+    "/admin/messages", response_class=HTMLResponse, dependencies=cms_dep
+)
+def messages_list(
+    request: Request,
+    db: Session = Depends(get_db),
+    saved: str | None = None,
+    error: str | None = None,
+) -> HTMLResponse:
+    status = request.query_params.get("status") or "new"
+    if status not in {"new", "handled", "spam", "all"}:
+        status = "new"
+    stmt = select(ContactMessage)
+    if status != "all":
+        stmt = stmt.where(ContactMessage.status == status)
+    rows = list(
+        db.execute(
+            stmt.order_by(ContactMessage.created_at.desc()).limit(200)
+        )
+        .scalars()
+        .all()
+    )
+    counts = {
+        key: db.execute(
+            select(func.count())
+            .select_from(ContactMessage)
+            .where(ContactMessage.status == key)
+        ).scalar_one()
+        for key in ("new", "handled", "spam")
+    }
+    return _page(
+        request,
+        "messages_list.html",
+        {
+            "rows": rows,
+            "counts": counts,
+            "status_filter": status,
+            "saved": saved,
+            "error": error,
+        },
+        active="messages",
+    )
+
+
+@router.post(
+    "/admin/messages/{message_id}/status",
+    dependencies=cms_post_dep,
+    response_class=RedirectResponse,
+    response_model=None,
+)
+def message_set_status(
+    request: Request,
+    message_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_admin_permission("cms.manage")),
+    status: str = Form("handled"),
+) -> RedirectResponse:
+    if status not in {"new", "handled", "spam"}:
+        return _redirect("/admin/messages?error=Invalid+status")
+    try:
+        import uuid as uuid_lib
+
+        target = uuid_lib.UUID(message_id)
+    except ValueError:
+        return _redirect("/admin/messages?error=Unknown+message")
+    db.execute(
+        update(ContactMessage)
+        .where(ContactMessage.id == target)
+        .values(status=status)
+    )
+    db.commit()
+    write_audit(
+        action="cms.message.status",
+        actor_user_id=str(user.id),
+        actor_ip=request.client.host if request.client else None,
+        entity_type="contact_message",
+        entity_id=message_id,
+        after={"status": status},
+        request_id=getattr(request.state, "request_id", None),
+    )
+    return _redirect(f"/admin/messages?saved={status}")

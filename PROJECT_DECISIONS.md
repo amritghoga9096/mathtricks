@@ -798,7 +798,32 @@ per page type, absolute canonicals, sitemap/robots, draft isolation,
 parsing, seed idempotency and coverage, admin CRUD/validation/delete
 guard/seed endpoint, and the `cms.manage` permission gate over real seed
 data. Full backend suite: **139 passed** (was 100), ruff clean.
-**Not done (deliberately)** — contact form has no handler yet (works by
-email; needs an email/queue decision), no image uploads (og_image is a
-URL), analytics/pixel wiring, and CDN assets are still pinned-CDN
-(self-host in Phase 19, per D-010).
+**Not done (deliberately)** — no image uploads (og_image is a URL),
+analytics/pixel wiring, and CDN assets are still pinned-CDN (self-host in
+Phase 19, per D-010).
+
+### D-061 — CONTACT FORM WIRED (defect closed)
+A live form that silently does nothing is a defect, not a deferral, so it
+was closed in the same phase.
+- **Table** `contact_messages` (migration 0008 now creates it): name,
+  email, subject, message, `status` ∈ new|handled|spam, `source_path`,
+  `ip_hash` (SHA-256 truncated — never the raw IP), `emailed_at`.
+- **Handler** `POST /contact`: validates name/email/message length,
+  re-renders the page with the error **and the user's input** (no retype),
+  commits the row **before** emailing, then mails the team inbox via the
+  existing pluggable sender (`log` in dev, `smtp` in prod). A mail failure
+  is logged and `emailed_at` stays null — the enquiry is never lost.
+- **Anti-abuse**: hidden honeypot field (bots get a fake success and
+  nothing is stored) + `rate_limit("contact", 5/hour)` from the Phase 4
+  limiter.
+- **Success semantics**: 200 re-render (not a redirect), so a refresh
+  cannot silently resubmit.
+- **Admin triage**: `/admin/messages` lists by status with counts, one-click
+  mark handled/spam/reopen (`cms.manage` + CSRF + audit), and a mailto
+  reply link.
+- **Config**: `settings.contact_inbox` (default `hello@mathtricks.local`).
+- **Tests**: 11 new (stored-message assertions, three validation cases with
+  input echo, honeypot silence, rate limiting, admin list + triage, auth
+  gate, mail-outage survival). Suite: **150 passed**, ruff clean.
+- Verified live against the preview server: valid submit → "Message sent",
+  invalid → inline error, honeypot → fake success.

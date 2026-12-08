@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Page not found{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-xl py-16 text-center">
+  <p class="text-6xl font-bold text-indigo-600">404</p>
+  <h1 class="mt-4 text-2xl font-semibold text-slate-900">This page does not exist</h1>
+  <p class="mt-2 text-slate-600">The link may be old, or the page may have moved.</p>
+  <div class="mt-6 flex justify-center gap-3">
+    <a href="/" class="rounded bg-indigo-600 px-5 py-2 text-sm font-medium text-white hover:bg-indigo-700">Go home</a>
+    <a href="/blog" class="rounded border border-slate-300 px-5 py-2 text-sm font-medium hover:border-indigo-400">Read the blog</a>
+  </div>
+</div>
+{% endblock %}

@@ -6,6 +6,7 @@ class AuthUser {
     required this.displayName,
     required this.emailVerified,
     required this.mfaEnabled,
+    this.organizationId,
   });
 
   final String id;
@@ -14,6 +15,9 @@ class AuthUser {
   final bool emailVerified;
   final bool mfaEnabled;
 
+  /// Tenant this session acts in (Phase 17, D-071). Null = platform content.
+  final String? organizationId;
+
   factory AuthUser.fromJson(Map<String, dynamic> json) {
     return AuthUser(
       id: json['id'] as String,
@@ -21,6 +25,7 @@ class AuthUser {
       displayName: json['display_name'] as String? ?? '',
       emailVerified: json['email_verified'] as bool? ?? false,
       mfaEnabled: json['mfa_enabled'] as bool? ?? false,
+      organizationId: json['organization_id'] as String?,
     );
   }
 }

@@ -1400,6 +1400,7 @@ admin editor so copy ships without a deploy.
 | D-070 | Organizations: members, plans, suspension (188 passed) | ✅ Implemented |
 | D-071 | Tenant switcher + default-tenant fix (194 passed) | ✅ Implemented |
 | D-072 | Invite by email (205 passed) | ✅ Implemented |
+| D-073 | App reads organization_id from /me | ✅ Implemented |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

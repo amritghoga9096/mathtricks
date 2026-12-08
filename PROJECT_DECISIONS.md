@@ -1237,3 +1237,15 @@ runs, and the invite suite cleans its `org_invite` mail afterwards.
 **Backend now 205 passed** (was 194), `ruff check .` clean. Live-verified:
 invite → link → landing (org name, password field, noindex) → accept → role
 granted.
+
+### D-073 — APP READS THE TENANT (small, so the API change is not invisible)
+Phase 17 moved authorization to a per-tenant model, and `/auth/me` now
+reports `organization_id` (D-069). The Flutter app ignored the field, which
+would leave a student unable to tell which school's content they are seeing —
+and any future tenant switcher would have no field to switch.
+
+`AuthUser` gained an optional `organizationId` (`null` = platform content).
+Only parsing changes: no new request, no new screen, no new dependency, and
+existing `const AuthUser(...)` call sites stay valid because the parameter is
+optional. App tests remain **72** — nothing to add for a field read, and
+`flutter analyze`/`test` stay on the user's machine (§2.4).

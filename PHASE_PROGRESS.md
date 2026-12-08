@@ -1,6 +1,6 @@
 # PHASE PROGRESS
 
-**Current phase:** Phase 14 — Gamification UI (D-049 selected, D-050 defaults) ✅ completed (scaffold-authored) → ⏳ awaiting user approval + local analyze/test run
+**Current phase:** Phase 14 — Gamification UI (D-049..D-051) ✅ COMPLETED + locally verified (analyze clean, **64/64 tests passed**, D-055) → ⏳ awaiting formal phase approval (D-049 sign-off)
 **Last updated:** 2026-12-08
 
 ---
@@ -1259,7 +1259,7 @@ manual Sync now.
 | D-047 | Phase 13 scope: offline client | ✅ Selected ("continue") |
 | D-048 | MVP defaults (watermark-only apply, SyncTransport seam, no fake XP) | ✅ Approved-by-default |
 
-## Phase 14 — Gamification UI ✅ COMPLETED (scaffold-authored)
+## Phase 14 — Gamification UI ✅ COMPLETED + LOCALLY VERIFIED
 
 ### Objective
 D-049: surface Phase 7/8 rewards in the student app — balances,
@@ -1288,6 +1288,11 @@ student leaderboard endpoint → D-050 added a minimal one.
       rewards_models (3), rewards_cubit (4), rewards_flow widget (3);
       `FakeRewardsRepository` in fakes. Python sanity: **62 Dart
       files ALL PASSED**
+- [x] **Local verification (user machine, D-055):**
+      `flutter analyze` → No issues found;
+      `flutter test` → **64/64 passed** after fixing the widget-test
+      teardown hang (bloc `close()` awaited from `addTearDown` lives
+      outside the fake-async zone). Rules adopted in D-055.
 
 ### Files created/changed
 - `backend/app/modules/gamification/{service,api_router}.py`,
@@ -1305,3 +1310,4 @@ student leaderboard endpoint → D-050 added a minimal one.
 |---|---|---|
 | D-049 | Phase 14 scope: gamification UI | ✅ Selected ("gamification_ui") |
 | D-050 | MVP defaults (leaderboard endpoint shape, fails-soft leaderboard, display-name privacy) | ✅ Approved-by-default |
+| D-055 | Phase 14 local verification results + widget-test teardown rules | ✅ Recorded (automated verification, no product change) |

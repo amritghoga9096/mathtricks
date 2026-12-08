@@ -646,3 +646,33 @@ Approved via "continue" against the Phase 12 report's proposal:
   fails soft (rewards still render if leaderboard errors).
 - Tests: backend endpoint tests (seeded ledgers, window filter,
   auth); app model/cubit/widget tests with in-memory fakes.
+
+### D-055 — PHASE 14 LOCAL VERIFICATION ✅ (user run, 64/64)
+Local `flutter analyze` → **No issues found** (D-052 batch retained).
+Local `flutter test` → **64/64 passed**, three rounds of diagnosis:
+
+- Rounds 1-5 blamed the wrong layer (spinner, `pumpAndSettle`,
+  `scrollUntilVisible`, viewport size). The instruments were the fix:
+  step markers showed **every test body finished ('done') before the
+  timeout**, so the hang was never an assertion.
+- **Root cause:** `addTearDown(cubit.close)` → bloc's `close()`
+  awaits the state controller's futures, which belong to the widget
+  test's fake-async zone. The framework awaits `addTearDown` futures
+  *outside* that zone, so the future never completes and the test
+  blocks until its timeout (10 min by default, then the next test
+  fails with `'!inTest': is not true` because the previous test never
+  released the binding).
+- **Rules adopted:**
+  1. Widget tests dispose inside the body
+     (`pumpWidget(SizedBox.shrink())` + `cubit.close()` + `pump()`),
+     never in `addTearDown`.
+  2. A widget closes only a cubit it constructed itself
+     (`_ownsCubit`); injected cubits belong to the caller (D-046).
+  3. Tests that need off-screen content use one `drag`, not
+     `scrollUntilVisible` or a mutated test viewport.
+  4. Hang triage uses `debugPrintSynchronously` step markers plus a
+     short per-test `Timeout` while investigating; both are removed
+     before merge (debug scaffolding is not shipped).
+- Diagnostic checks recorded: `RefreshIndicator` disposes its
+  controllers cleanly (exonerated); `Cubit.emit` is synchronous and
+  guarded by `_emitted`.

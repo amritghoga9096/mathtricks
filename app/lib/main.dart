@@ -1,0 +1,111 @@
+import 'package:flutter/material.dart';
+
+import 'package:mathtricks_app/app/di/app_scope.dart';
+import 'package:mathtricks_app/app/router/app_router.dart';
+import 'package:mathtricks_app/app/theme/app_theme.dart';
+import 'package:mathtricks_app/core/database/app_database.dart';
+import 'package:mathtricks_app/core/network/api_client.dart';
+import 'package:mathtricks_app/core/storage/token_storage.dart';
+import 'package:mathtricks_app/core/sync/sync_engine.dart';
+import 'package:mathtricks_app/core/sync/sync_transport.dart';
+import 'package:mathtricks_app/features/auth/data/auth_repository_impl.dart';
+import 'package:mathtricks_app/features/auth/presentation/auth_cubit.dart';
+import 'package:mathtricks_app/features/categories/data/content_repository_impl.dart';
+import 'package:mathtricks_app/features/categories/domain/content_repository.dart';
+import 'package:mathtricks_app/features/practice/data/practice_repository_impl.dart';
+import 'package:mathtricks_app/features/practice/domain/practice_repository.dart';
+import 'package:drift_flutter/drift_flutter.dart';
+import 'package:go_router/go_router.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  // Tokens live in platform secure storage only (OFFLINE_SYNC §2).
+  final tokens = TokenStorage();
+
+  final api = ApiClient(
+    baseUrl: const String.fromEnvironment(
+      'API_BASE_URL',
+      defaultValue: 'http://localhost:8000',
+    ),
+    storage: tokens,
+  );
+
+  // Local-first database: Drift over SQLite (D-010).
+  final db = AppDatabase(driftDatabase(name: 'mathtricks'));
+
+  // Auth (Phase 11): repository + cubit + auth-aware router.
+  final auth = AuthCubit(AuthRepositoryImpl(api: api, storage: tokens));
+  final router = buildRouter(auth);
+  auth.bootstrap(); // resolves the splash guard → /login or /
+
+  // Offline (Phase 13): content cache, sync engine, practice repo.
+  final content = ContentRepositoryImpl(api: api, db: db);
+  final engine = SyncEngine(
+    db: db,
+    transport: ApiSyncTransport(api: api),
+  );
+  final practice = PracticeRepositoryImpl(
+    api: api,
+    content: content,
+    db: db,
+    engine: engine,
+  );
+  engine.loadStatus();
+  engine.drain(); // opportunistic first sync (backs off when offline)
+
+  runApp(MathTricksApp(
+    api: api,
+    db: db,
+    tokens: tokens,
+    auth: auth,
+    engine: engine,
+    content: content,
+    practice: practice,
+    router: router,
+  ));
+}
+
+class MathTricksApp extends StatelessWidget {
+  const MathTricksApp({
+    super.key,
+    required this.api,
+    required this.db,
+    required this.tokens,
+    required this.auth,
+    required this.engine,
+    required this.content,
+    required this.practice,
+    required this.router,
+  });
+
+  final ApiClient api;
+  final AppDatabase db;
+  final TokenStorage tokens;
+  final AuthCubit auth;
+  final SyncEngine engine;
+  final ContentRepository content;
+  final PracticeRepository practice;
+  final GoRouter router;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppScope(
+      api: api,
+      db: db,
+      tokens: tokens,
+      auth: auth,
+      engine: engine,
+      content: content,
+      practice: practice,
+      child: MaterialApp.router(
+        title: 'MathTricks',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        themeMode: ThemeMode.system,
+        routerConfig: router,
+      ),
+    );
+  }
+}

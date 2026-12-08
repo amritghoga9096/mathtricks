@@ -1,0 +1,15 @@
+# Flutter/Dart tooling
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.metadata
+
+# IDE
+*.iml
+.idea/
+.vscode/
+
+# Generated code (*.g.dart) is COMMITTED after the local
+# `dart run build_runner build` step (D-039) — do not ignore it.

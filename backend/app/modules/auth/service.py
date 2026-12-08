@@ -1,0 +1,543 @@
+"""Authentication business logic.
+
+Rules enforced here (never in route handlers):
+- Argon2id password checks with timing-similar dummy verify on unknown emails
+- rotating refresh tokens with reuse detection (single-use, family revocation)
+- privileged roles MUST use the admin login flow (MFA path)
+- email enumeration guards on register-adjacent flows
+- audit entries for every security-relevant event (own transaction)
+"""
+
+import logging
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pyotp
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.exceptions import AppError
+from app.core.ids import uuid7
+from app.core.security import (
+    create_access_token,
+    create_mfa_pending_token,
+    decrypt_secret,
+    encrypt_secret,
+    generate_opaque_token,
+    hash_opaque_token,
+    hash_password,
+    verify_password,
+)
+from app.modules.audit.service import write_audit
+from app.modules.auth import repositories as repo
+from app.modules.auth.deps import PRIVILEGED_ROLES, RequestContext, user_out
+from app.modules.auth.google import verify_google_id_token
+from app.modules.email.sender import get_email_sender
+
+logger = logging.getLogger("app.auth")
+
+_dummy_hash: str | None = None
+
+
+def _timing_dummy_verify(password: str) -> None:
+    """Burn similar CPU when the email does not exist (anti-enumeration)."""
+    global _dummy_hash
+    if _dummy_hash is None:
+        _dummy_hash = hash_password("dummy-password-timing-equalizer")
+    verify_password(_dummy_hash, password)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _issue_tokens(db: Session, user, ctx: RequestContext) -> dict:
+    settings = get_settings()
+    family_id = uuid7()
+    raw_refresh = generate_opaque_token()
+    repo.create_refresh_token(
+        db,
+        user_id=user.id,
+        family_id=family_id,
+        token_hash=hash_opaque_token(raw_refresh),
+        expires_at=_now() + timedelta(days=settings.refresh_token_expire_days),
+        device_info=ctx.device_info,
+    )
+    access = create_access_token(str(user.id), str(family_id))
+    db.commit()
+    return {
+        "access_token": access,
+        "refresh_token": raw_refresh,
+        "token_type": "bearer",
+        "expires_in": settings.access_token_expire_minutes * 60,
+        "user": user_out(db, user),
+    }
+
+
+# --- registration & verification -------------------------------------------
+
+def register(db: Session, data: dict, ctx: RequestContext) -> dict:
+    if repo.get_user_by_email(db, data["email"]) is not None:
+        raise AppError(409, "email_exists", "An account with this email already exists")
+    user = repo.create_user(
+        db,
+        email=data["email"],
+        password_hash=hash_password(data["password"]),
+        display_name=data["display_name"],
+    )
+    repo.assign_role(db, user_id=user.id, role_key="student")
+    settings = get_settings()
+    raw = generate_opaque_token()
+    repo.create_auth_token(
+        db,
+        user_id=user.id,
+        purpose="email_verify",
+        token_hash=hash_opaque_token(raw),
+        expires_at=_now() + timedelta(hours=24),
+    )
+    db.commit()
+    get_email_sender().send(
+        to=user.email,
+        subject="Verify your MathTricks account",
+        body=f"Verify your email: {settings.frontend_base_url}/verify-email?token={raw}",
+    )
+    write_audit(
+        action="auth.register",
+        actor_user_id=str(user.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+        entity_type="user",
+        entity_id=str(user.id),
+    )
+    return {"message": "Registration successful. Please verify your email."}
+
+
+def verify_email(db: Session, token: str, ctx: RequestContext) -> dict:
+    row = repo.get_auth_token(db, hash_opaque_token(token), "email_verify")
+    if row is None or not repo.consume_auth_token(db, row):
+        raise AppError(400, "invalid_token", "This verification link is invalid or expired")
+    user = repo.get_user_by_id(db, row.user_id)
+    if user is None:
+        raise AppError(400, "invalid_token", "This verification link is invalid or expired")
+    if user.email_verified_at is None:
+        repo.set_email_verified(db, user)
+    db.commit()
+    write_audit(
+        action="auth.verify_email",
+        actor_user_id=str(user.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+        entity_type="user",
+        entity_id=str(user.id),
+    )
+    return {"message": "Email verified successfully"}
+
+
+def resend_verification(db: Session, email: str, ctx: RequestContext) -> dict:
+    user = repo.get_user_by_email(db, email)
+    if user is not None and user.email_verified_at is None and user.status == "active":
+        settings = get_settings()
+        raw = generate_opaque_token()
+        repo.create_auth_token(
+            db,
+            user_id=user.id,
+            purpose="email_verify",
+            token_hash=hash_opaque_token(raw),
+            expires_at=_now() + timedelta(hours=24),
+        )
+        db.commit()
+        get_email_sender().send(
+            to=user.email,
+            subject="Verify your MathTricks account",
+            body=f"Verify your email: {settings.frontend_base_url}/verify-email?token={raw}",
+        )
+    # Identical response whether or not the account exists (no enumeration).
+    return {"message": "If the account exists, a verification email was sent"}
+
+
+# --- login / tokens ----------------------------------------------------------
+
+def _load_role_keys(db: Session, user) -> set[str]:
+    return set(repo.get_user_role_keys(db, user.id))
+
+
+def login(db: Session, data: dict, ctx: RequestContext) -> dict:
+    user = repo.get_user_by_email(db, data["email"])
+    if user is None:
+        _timing_dummy_verify(data["password"])
+        write_audit(
+            action="auth.login_failed", actor_ip=ctx.ip, request_id=ctx.request_id,
+            after={"email": data["email"]},
+        )
+        raise AppError(401, "unauthorized", "Invalid email or password")
+    if not verify_password(user.password_hash or "", data["password"]):
+        write_audit(
+            action="auth.login_failed",
+            actor_user_id=str(user.id),
+            actor_ip=ctx.ip,
+            request_id=ctx.request_id,
+        )
+        raise AppError(401, "unauthorized", "Invalid email or password")
+    if user.status != "active" or user.deleted_at is not None:
+        raise AppError(403, "account_disabled", "This account is not active")
+    roles = _load_role_keys(db, user)
+    if roles.intersection(PRIVILEGED_ROLES):
+        # Privileged accounts must go through the MFA-capable admin flow.
+        raise AppError(
+            403, "admin_login_required",
+            "Privileged accounts must sign in through the admin login",
+        )
+    tokens = _issue_tokens(db, user, ctx)
+    write_audit(
+        action="auth.login",
+        actor_user_id=str(user.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+    )
+    return tokens
+
+
+def admin_login(db: Session, data: dict, ctx: RequestContext) -> dict:
+    user = repo.get_user_by_email(db, data["email"])
+    if user is None:
+        _timing_dummy_verify(data["password"])
+        write_audit(
+            action="auth.admin_login_failed", actor_ip=ctx.ip,
+            request_id=ctx.request_id, after={"email": data["email"]},
+        )
+        raise AppError(401, "unauthorized", "Invalid email or password")
+    if not verify_password(user.password_hash or "", data["password"]):
+        write_audit(
+            action="auth.admin_login_failed",
+            actor_user_id=str(user.id),
+            actor_ip=ctx.ip,
+            request_id=ctx.request_id,
+        )
+        raise AppError(401, "unauthorized", "Invalid email or password")
+    if user.status != "active" or user.deleted_at is not None:
+        raise AppError(403, "account_disabled", "This account is not active")
+    roles = _load_role_keys(db, user)
+    if not roles.intersection(PRIVILEGED_ROLES):
+        raise AppError(
+            403, "not_privileged", "This account cannot use the admin login"
+        )
+    settings = get_settings()
+    if user.mfa_enabled:
+        mfa_token = create_mfa_pending_token(str(user.id))
+        write_audit(
+            action="auth.admin_login_mfa_required",
+            actor_user_id=str(user.id),
+            actor_ip=ctx.ip,
+            request_id=ctx.request_id,
+        )
+        return {"mfa_required": True, "mfa_token": mfa_token}
+    if settings.require_admin_mfa:
+        raise AppError(
+            403, "mfa_required",
+            "Multi-factor authentication must be enabled for this account",
+        )
+    tokens = _issue_tokens(db, user, ctx)
+    write_audit(
+        action="auth.admin_login",
+        actor_user_id=str(user.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+    )
+    return tokens
+
+
+def mfa_challenge(db: Session, data: dict, ctx: RequestContext) -> dict:
+    from app.core.security import decode_token
+
+    claims = decode_token(data["mfa_token"], expected_type="mfa_pending")
+    user = repo.get_user_by_id(db, uuid.UUID(claims["sub"]))
+    if (
+        user is None
+        or user.status != "active"
+        or not user.mfa_enabled
+        or user.mfa_secret_ciphertext is None
+    ):
+        raise AppError(401, "unauthorized", "Invalid or expired token")
+    roles = _load_role_keys(db, user)
+    if not roles.intersection(PRIVILEGED_ROLES):
+        raise AppError(403, "not_privileged", "This account cannot use the admin login")
+    secret = decrypt_secret(user.mfa_secret_ciphertext, user.mfa_secret_nonce)
+    if not pyotp.TOTP(secret).verify(data["code"], valid_window=1):
+        write_audit(
+            action="auth.mfa_failed",
+            actor_user_id=str(user.id),
+            actor_ip=ctx.ip,
+            request_id=ctx.request_id,
+        )
+        raise AppError(401, "unauthorized", "Invalid email or password")
+    tokens = _issue_tokens(db, user, ctx)
+    write_audit(
+        action="auth.admin_login",
+        actor_user_id=str(user.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+    )
+    return tokens
+
+
+def refresh(db: Session, raw_token: str, ctx: RequestContext) -> dict:
+    token = repo.get_refresh_by_hash(db, hash_opaque_token(raw_token))
+    if token is None:
+        raise AppError(401, "unauthorized", "Invalid or expired token")
+    if token.used_at is not None or token.revoked_at is not None:
+        # REUSE DETECTED — revoke the whole family immediately.
+        repo.revoke_family(db, token.family_id)
+        db.commit()
+        write_audit(
+            action="auth.refresh_reuse_detected",
+            actor_user_id=str(token.user_id),
+            actor_ip=ctx.ip,
+            request_id=ctx.request_id,
+            entity_type="session",
+            entity_id=str(token.family_id),
+        )
+        raise AppError(401, "unauthorized", "Invalid or expired token")
+    if token.expires_at <= _now():
+        repo.revoke_family(db, token.family_id)
+        db.commit()
+        raise AppError(401, "unauthorized", "Invalid or expired token")
+    user = repo.get_user_by_id(db, token.user_id)
+    if user is None or user.status != "active" or user.deleted_at is not None:
+        repo.revoke_family(db, token.family_id)
+        db.commit()
+        raise AppError(401, "unauthorized", "Invalid or expired token")
+
+    # Rotate: consume old, issue new in the SAME family.
+    repo.consume_refresh_token(db, token)
+    settings = get_settings()
+    new_raw = generate_opaque_token()
+    repo.create_refresh_token(
+        db,
+        user_id=user.id,
+        family_id=token.family_id,
+        token_hash=hash_opaque_token(new_raw),
+        expires_at=_now() + timedelta(days=settings.refresh_token_expire_days),
+        device_info=ctx.device_info,
+    )
+    access = create_access_token(str(user.id), str(token.family_id))
+    db.commit()
+    return {
+        "access_token": access,
+        "refresh_token": new_raw,
+        "token_type": "bearer",
+        "expires_in": settings.access_token_expire_minutes * 60,
+        "user": user_out(db, user),
+    }
+
+
+def logout(db: Session, raw_token: str, ctx: RequestContext) -> dict:
+    token = repo.get_refresh_by_hash(db, hash_opaque_token(raw_token))
+    if token is not None:
+        repo.revoke_family(db, token.family_id)
+        db.commit()
+        write_audit(
+            action="auth.logout",
+            actor_user_id=str(token.user_id),
+            actor_ip=ctx.ip,
+            request_id=ctx.request_id,
+            entity_type="session",
+            entity_id=str(token.family_id),
+        )
+    return {"message": "Logged out"}
+
+
+def logout_all(db: Session, user, ctx: RequestContext) -> dict:
+    repo.revoke_all_for_user(db, user.id)
+    db.commit()
+    write_audit(
+        action="auth.logout_all",
+        actor_user_id=str(user.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+    )
+    return {"message": "Logged out from all devices"}
+
+
+def list_sessions(db: Session, user) -> list[dict]:
+    sessions = repo.list_sessions(db, user.id)
+    return [
+        {
+            "family_id": s["family_id"],
+            "created_at": s["created_at"].isoformat(),
+            "last_activity": s["last_activity"].isoformat(),
+            "device_info": s["device_info"],
+            "active": s["active"],
+        }
+        for s in sessions
+    ]
+
+
+def revoke_session(db: Session, user, family_id: str, ctx: RequestContext) -> dict:
+    try:
+        fam = uuid.UUID(family_id)
+    except ValueError:
+        raise AppError(404, "not_found", "Session not found") from None
+    if not repo.family_belongs_to_user(db, fam, user.id):
+        raise AppError(404, "not_found", "Session not found")
+    repo.revoke_family(db, fam)
+    db.commit()
+    write_audit(
+        action="auth.session_revoked",
+        actor_user_id=str(user.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+        entity_type="session",
+        entity_id=family_id,
+    )
+    return {"message": "Session revoked"}
+
+
+# --- password reset ----------------------------------------------------------
+
+def forgot_password(db: Session, email: str, ctx: RequestContext) -> dict:
+    user = repo.get_user_by_email(db, email)
+    if user is not None and user.status == "active" and user.deleted_at is None:
+        settings = get_settings()
+        raw = generate_opaque_token()
+        repo.create_auth_token(
+            db,
+            user_id=user.id,
+            purpose="password_reset",
+            token_hash=hash_opaque_token(raw),
+            expires_at=_now() + timedelta(hours=1),
+        )
+        db.commit()
+        get_email_sender().send(
+            to=user.email,
+            subject="Reset your MathTricks password",
+            body=f"Reset your password: {settings.frontend_base_url}/reset-password?token={raw}",
+        )
+        write_audit(
+            action="auth.password_reset_requested",
+            actor_user_id=str(user.id),
+            actor_ip=ctx.ip,
+            request_id=ctx.request_id,
+        )
+    return {"message": "If the account exists, a reset email was sent"}
+
+
+def reset_password(db: Session, token: str, new_password: str, ctx: RequestContext) -> dict:
+    row = repo.get_auth_token(db, hash_opaque_token(token), "password_reset")
+    if row is None or not repo.consume_auth_token(db, row):
+        raise AppError(400, "invalid_token", "This reset link is invalid or expired")
+    user = repo.get_user_by_id(db, row.user_id)
+    if user is None or user.status != "active":
+        raise AppError(400, "invalid_token", "This reset link is invalid or expired")
+    repo.set_password_hash(db, user, hash_password(new_password))
+    repo.revoke_all_for_user(db, user.id)  # kill all sessions on reset
+    db.commit()
+    write_audit(
+        action="auth.password_reset_completed",
+        actor_user_id=str(user.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+    )
+    return {"message": "Password updated. Please sign in again."}
+
+
+# --- Google sign-in ----------------------------------------------------------
+
+def google_login(db: Session, id_token: str, ctx: RequestContext) -> dict:
+    claims = verify_google_id_token(id_token)
+    subject = claims["sub"]
+    email = claims["email"].lower()
+    identity = repo.get_identity(db, "google", subject)
+    if identity is not None:
+        user = repo.get_user_by_id(db, identity.user_id)
+        if user is None or user.status != "active":
+            raise AppError(401, "unauthorized", "Invalid email or password")
+    else:
+        user = repo.get_user_by_email(db, email)
+        if user is not None:
+            if user.email_verified_at is None:
+                # Don't silently take over an unverified password account.
+                raise AppError(
+                    409, "email_exists",
+                    "An account with this email already exists",
+                )
+            if user.status != "active":
+                raise AppError(403, "account_disabled", "This account is not active")
+            repo.create_identity(
+                db, user_id=user.id, provider="google", subject=subject,
+                provider_email=email, raw_claims={"sub": subject},
+            )
+        else:
+            user = repo.create_user(
+                db,
+                email=email,
+                password_hash=None,
+                display_name=claims.get("name") or email.split("@")[0],
+                email_verified=bool(claims.get("email_verified", True)),
+            )
+            repo.assign_role(db, user_id=user.id, role_key="student")
+            repo.create_identity(
+                db, user_id=user.id, provider="google", subject=subject,
+                provider_email=email, raw_claims={"sub": subject},
+            )
+        db.commit()
+    tokens = _issue_tokens(db, user, ctx)
+    write_audit(
+        action="auth.google_login",
+        actor_user_id=str(user.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+    )
+    return tokens
+
+
+# --- MFA (TOTP) --------------------------------------------------------------
+
+def mfa_setup(db: Session, user, ctx: RequestContext) -> dict:
+    roles = _load_role_keys(db, user)
+    if not roles.intersection(PRIVILEGED_ROLES):
+        raise AppError(403, "forbidden", "Insufficient permissions")
+    secret = pyotp.random_base32()
+    ciphertext, nonce = encrypt_secret(secret)
+    repo.set_mfa_pending(db, user, ciphertext, nonce)
+    db.commit()
+    totp = pyotp.TOTP(secret)
+    return {
+        "secret": secret,
+        "provisioning_uri": totp.provisioning_uri(
+            name=user.email, issuer_name="MathTricks"
+        ),
+    }
+
+
+def mfa_enable(db: Session, user, code: str, ctx: RequestContext) -> dict:
+    if user.mfa_secret_ciphertext is None:
+        raise AppError(400, "mfa_not_setup", "MFA setup has not been started")
+    secret = decrypt_secret(user.mfa_secret_ciphertext, user.mfa_secret_nonce)
+    if not pyotp.TOTP(secret).verify(code, valid_window=1):
+        raise AppError(400, "invalid_code", "Invalid authentication code")
+    repo.set_mfa_enabled(db, user, True)
+    db.commit()
+    write_audit(
+        action="auth.mfa_enabled",
+        actor_user_id=str(user.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+    )
+    return {"message": "Multi-factor authentication enabled"}
+
+
+def mfa_disable(db: Session, user, code: str, ctx: RequestContext) -> dict:
+    if not user.mfa_enabled or user.mfa_secret_ciphertext is None:
+        raise AppError(400, "mfa_not_enabled", "MFA is not enabled")
+    secret = decrypt_secret(user.mfa_secret_ciphertext, user.mfa_secret_nonce)
+    if not pyotp.TOTP(secret).verify(code, valid_window=1):
+        raise AppError(400, "invalid_code", "Invalid authentication code")
+    repo.set_mfa_enabled(db, user, False)
+    db.commit()
+    write_audit(
+        action="auth.mfa_disabled",
+        actor_user_id=str(user.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+    )
+    return {"message": "Multi-factor authentication disabled"}

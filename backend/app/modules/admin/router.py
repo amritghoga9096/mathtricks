@@ -1,0 +1,721 @@
+"""Admin SaaS routes — server-rendered Jinja2 pages under /admin (D-024).
+
+Handlers stay thin: permission dependency + query + template context.
+Business writes go through repositories with audit entries.
+"""
+
+import json
+import uuid
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+from starlette.templating import Jinja2Templates
+
+from app.core.config import get_settings
+from app.core.exceptions import AppError
+from app.core.ids import uuid7
+from app.core.ratelimit import rate_limit_dependency
+from app.core.security import (
+    create_mfa_pending_token,
+    decode_token,
+    encrypt_secret,
+    hash_password,
+    verify_password,
+)
+from app.db.models.admin import FeatureFlag, IntegrationSecret, SystemSetting
+from app.db.models.auth import AuditLog, Permission, Role, RolePermission
+from app.db.models.user import User
+from app.db.session import SessionLocal, get_db
+from app.modules.admin.deps import (
+    csrf_origin_check,
+    get_admin_user,
+    require_admin_permission,
+)
+from app.modules.admin.sessions import (
+    ADMIN_COOKIE_NAME,
+    issue_admin_session,
+    revoke_admin_session,
+)
+from app.modules.audit.service import write_audit
+from app.modules.auth import repositories as repo
+from app.modules.auth.deps import PRIVILEGED_ROLES, get_request_context
+
+router = APIRouter(tags=["admin"])
+
+TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "admin"
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+admin_login_limiter = rate_limit_dependency("admin_ui_login", limit=5, window_seconds=60)
+
+NAV = [
+    ("dashboard", "/admin/", "Dashboard"),
+    ("users", "/admin/users", "Users"),
+    ("content", "/admin/content", "Content"),
+    ("questions", "/admin/questions", "Questions"),
+    ("levels", "/admin/levels", "Levels"),
+    ("badges", "/admin/badges", "Rewards"),
+    ("roles", "/admin/roles", "Roles"),
+    ("audit", "/admin/audit", "Audit log"),
+    ("settings", "/admin/settings", "Settings"),
+    ("secrets", "/admin/secrets", "Secrets vault"),
+    ("flags", "/admin/flags", "Feature flags"),
+]
+
+
+def _page(
+    request: Request,
+    name: str,
+    ctx: dict,
+    status: int = 200,
+) -> HTMLResponse:
+    ctx = {**ctx, "request": request, "nav": NAV, "active": name}
+    return templates.TemplateResponse(request, name, ctx, status_code=status)
+
+
+def _redirect(location: str) -> RedirectResponse:
+    return RedirectResponse(location, status_code=303)
+
+
+def _admin_cookie(value: str) -> dict:
+    settings = get_settings()
+    return {
+        "key": ADMIN_COOKIE_NAME,
+        "value": value,
+        "httponly": True,
+        "samesite": "lax",
+        "secure": settings.is_production,
+        "path": "/admin",
+        "max_age": 12 * 3600,
+    }
+
+
+# --------------------------------------------------------------------------
+# Login / logout
+# --------------------------------------------------------------------------
+
+@router.get("/admin/login")
+def login_form(request: Request):
+    cookie = request.cookies.get(ADMIN_COOKIE_NAME)
+    if cookie:
+        try:
+            decode_token(cookie, expected_type="admin_web")
+            return _redirect("/admin/")
+        except AppError:
+            pass
+    return _page(request, "login.html", {"error": None, "mfa_required": False})
+
+
+@router.post("/admin/login")
+def login_submit(
+    request: Request,
+    email: str = Form(...),
+    # Optional: the MFA second step posts an empty password (some HTTP
+    # clients omit empty form values entirely).
+    password: str | None = Form(default=None),
+    mfa_token: str | None = Form(None),
+    code: str | None = Form(None),
+    db: Session = Depends(get_db),
+    _limit: None = Depends(admin_login_limiter),
+):
+    ctx = get_request_context(request)
+    password = password or ""
+    try:
+        if mfa_token:
+            claims = decode_token(mfa_token, expected_type="mfa_pending")
+            user = repo.get_user_by_id(db, uuid.UUID(claims["sub"]))
+            if user is None or user.status != "active":
+                raise AppError(401, "unauthorized", "Invalid email or password")
+            if not set(repo.get_user_role_keys(db, user.id)).intersection(PRIVILEGED_ROLES):
+                raise AppError(403, "forbidden", "Not an admin account")
+            from app.modules.admin.sessions import verify_mfa_and_issue
+
+            cookie_value, family_id = verify_mfa_and_issue(user, code or "")
+        else:
+            user = repo.get_user_by_email(db, email)
+            if user is None:
+                _dummy = hash_password("timing-equalizer-dummy-pw")
+                verify_password(_dummy, password)
+                raise AppError(401, "unauthorized", "Invalid email or password")
+            if not verify_password(user.password_hash or "", password):
+                raise AppError(401, "unauthorized", "Invalid email or password")
+            if user.status != "active" or user.deleted_at is not None:
+                raise AppError(403, "account_disabled", "This account is not active")
+            if not set(repo.get_user_role_keys(db, user.id)).intersection(PRIVILEGED_ROLES):
+                raise AppError(403, "forbidden", "Not an admin account")
+            if user.mfa_enabled:
+                return _page(
+                    request,
+                    "login.html",
+                    {
+                        "error": None,
+                        "mfa_required": True,
+                        "mfa_token": create_mfa_pending_token(str(user.id)),
+                        "email": email,
+                    },
+                    status=200,
+                )
+            cookie_value, family_id = issue_admin_session(user)
+
+        write_audit(
+            action="admin_ui_login",
+            actor_user_id=str(user.id),
+            actor_ip=ctx.ip,
+            request_id=ctx.request_id,
+        )
+        resp = _redirect("/admin/")
+        resp.set_cookie(**_admin_cookie(cookie_value))
+        return resp
+    except AppError as exc:
+        return _page(
+            request,
+            "login.html",
+            {"error": exc.message, "mfa_required": False},
+            status=exc.status_code,
+        )
+
+
+@router.post("/admin/logout")
+def logout(request: Request):
+    cookie = request.cookies.get(ADMIN_COOKIE_NAME)
+    if cookie:
+        try:
+            claims = decode_token(cookie, expected_type="admin_web")
+            revoke_admin_session(str(claims.get("sid", "")))
+        except AppError:
+            pass
+        write_audit(action="admin_ui_logout", request_id=getattr(request.state, "request_id", None))
+    resp = _redirect("/admin/login")
+    resp.delete_cookie(ADMIN_COOKIE_NAME, path="/admin")
+    return resp
+
+
+# --------------------------------------------------------------------------
+# Dashboard
+# --------------------------------------------------------------------------
+
+@router.get("/admin/", dependencies=[Depends(get_admin_user)])
+def dashboard(request: Request):
+    db = SessionLocal()
+    try:
+        counts = {
+            "users_total": db.execute(select(func.count(User.id))).scalar() or 0,
+            "users_active": db.execute(
+                select(func.count(User.id)).where(User.status == "active")
+            ).scalar()
+            or 0,
+            "users_suspended": db.execute(
+                select(func.count(User.id)).where(User.status == "suspended")
+            ).scalar()
+            or 0,
+            "flags_enabled": db.execute(
+                select(func.count(FeatureFlag.id)).where(FeatureFlag.enabled.is_(True))
+            ).scalar()
+            or 0,
+            "flags_total": db.execute(select(func.count(FeatureFlag.id))).scalar() or 0,
+            "secrets_configured": db.execute(
+                select(func.count(IntegrationSecret.id)).where(
+                    IntegrationSecret.status == "configured"
+                )
+            ).scalar()
+            or 0,
+        }
+        recent_users = db.execute(
+            select(User).order_by(User.created_at.desc()).limit(8)
+        ).scalars().all()
+        recent_audit = db.execute(
+            select(AuditLog).order_by(AuditLog.created_at.desc()).limit(8)
+        ).scalars().all()
+        return _page(
+            request,
+            "dashboard.html",
+            {"counts": counts, "recent_users": recent_users, "recent_audit": recent_audit},
+        )
+    finally:
+        db.close()
+
+
+# --------------------------------------------------------------------------
+# Users
+# --------------------------------------------------------------------------
+
+@router.get("/admin/users", dependencies=[Depends(require_admin_permission("users.view"))])
+def users_list(
+    request: Request,
+    q: str | None = None,
+    status: str | None = None,
+    offset: int = 0,
+):
+    db = SessionLocal()
+    try:
+        stmt = select(User)
+        if q:
+            stmt = stmt.where(
+                or_(User.email.ilike(f"%{q}%"), User.display_name.ilike(f"%{q}%"))
+            )
+        if status in ("active", "suspended"):
+            stmt = stmt.where(User.status == status)
+        total = db.execute(
+            select(func.count()).select_from(stmt.subquery())
+        ).scalar() or 0
+        users = db.execute(
+            stmt.order_by(User.created_at.desc()).offset(max(offset, 0)).limit(50)
+        ).scalars().all()
+        return _page(
+            request,
+            "users_list.html",
+            {"users": users, "q": q or "", "status": status or "",
+             "offset": offset, "total": total},
+        )
+    finally:
+        db.close()
+
+
+@router.get(
+    "/admin/users/{user_id}",
+    dependencies=[Depends(require_admin_permission("users.view"))],
+)
+def user_detail(request: Request, user_id: str):
+    db = SessionLocal()
+    try:
+        try:
+            uid = uuid.UUID(user_id)
+        except ValueError:
+            raise AppError(404, "not_found", "User not found") from None
+        user = repo.get_user_by_id(db, uid)
+        if user is None:
+            raise AppError(404, "not_found", "User not found")
+        roles = repo.get_user_role_keys(db, uid)
+        permissions = repo.get_user_permission_keys(db, uid)
+        from app.modules.auth.repositories import list_sessions
+
+        sessions = [s for s in list_sessions(db, uid) if s["active"]]
+        audit_rows = db.execute(
+            select(AuditLog)
+            .where(AuditLog.actor_user_id == str(uid))
+            .order_by(AuditLog.created_at.desc())
+            .limit(15)
+        ).scalars().all()
+        return _page(
+            request,
+            "user_detail.html",
+            {"u": user, "roles": roles, "permissions": permissions,
+             "active_sessions": len(sessions), "audit_rows": audit_rows},
+        )
+    finally:
+        db.close()
+
+
+@router.post(
+    "/admin/users/{user_id}/suspend",
+    dependencies=[Depends(require_admin_permission("users.manage")), Depends(csrf_origin_check)],
+)
+def user_suspend(request: Request, user_id: str, admin=Depends(get_admin_user)):
+    ctx = get_request_context(request)
+    db = SessionLocal()
+    try:
+        uid = uuid.UUID(user_id)
+        user = repo.get_user_by_id(db, uid)
+        if user is None:
+            raise AppError(404, "not_found", "User not found")
+        user.status = "suspended"
+        repo.revoke_all_for_user(db, uid)
+        db.commit()
+    finally:
+        db.close()
+    write_audit(
+        action="admin_user_suspended",
+        actor_user_id=str(admin.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+        entity_type="user",
+        entity_id=user_id,
+    )
+    return _redirect(f"/admin/users/{user_id}")
+
+
+@router.post(
+    "/admin/users/{user_id}/reactivate",
+    dependencies=[Depends(require_admin_permission("users.manage")), Depends(csrf_origin_check)],
+)
+def user_reactivate(request: Request, user_id: str, admin=Depends(get_admin_user)):
+    ctx = get_request_context(request)
+    db = SessionLocal()
+    try:
+        uid = uuid.UUID(user_id)
+        user = repo.get_user_by_id(db, uid)
+        if user is None:
+            raise AppError(404, "not_found", "User not found")
+        user.status = "active"
+        db.commit()
+    finally:
+        db.close()
+    write_audit(
+        action="admin_user_reactivated",
+        actor_user_id=str(admin.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+        entity_type="user",
+        entity_id=user_id,
+    )
+    return _redirect(f"/admin/users/{user_id}")
+
+
+# --------------------------------------------------------------------------
+# Roles matrix
+# --------------------------------------------------------------------------
+
+@router.get("/admin/roles", dependencies=[Depends(require_admin_permission("settings.manage"))])
+def roles_page(request: Request, error: str | None = None):
+    db = SessionLocal()
+    try:
+        roles = db.execute(select(Role).order_by(Role.key)).scalars().all()
+        all_perms = db.execute(select(Permission).order_by(Permission.key)).scalars().all()
+        mapping: dict[str, set[str]] = {
+            role.id: _role_perms(db, role.id) for role in roles
+        }
+        return _page(
+            request,
+            "roles.html",
+            {"roles": roles, "permissions": all_perms, "mapping": mapping, "error": error},
+        )
+    finally:
+        db.close()
+
+
+def _role_perms(db: Session, role_id) -> set[str]:
+    rows = db.execute(
+        select(Permission.key)
+        .join(RolePermission, RolePermission.permission_id == Permission.id)
+        .where(RolePermission.role_id == role_id)
+    ).all()
+    return {r[0] for r in rows}
+
+
+@router.post(
+    "/admin/roles/{role_id}/permissions",
+    dependencies=[
+        Depends(require_admin_permission("settings.manage")),
+        Depends(csrf_origin_check),
+    ],
+)
+def role_update_permissions(
+    request: Request,
+    role_id: str,
+    permissions: list[str] = Form(default=[]),
+    admin=Depends(get_admin_user),
+):
+    ctx = get_request_context(request)
+    db = SessionLocal()
+    try:
+        try:
+            rid = uuid.UUID(role_id)
+        except ValueError:
+            raise AppError(404, "not_found", "Role not found") from None
+        role = db.execute(select(Role).where(Role.id == rid)).scalar_one_or_none()
+        if role is None:
+            raise AppError(404, "not_found", "Role not found")
+        wanted = set(permissions)
+        valid_ids = {
+            p.id: p.key for p in db.execute(select(Permission)).scalars().all()
+        }
+        # replace full set for this role
+        from sqlalchemy import delete
+
+        db.execute(delete(RolePermission).where(RolePermission.role_id == rid))
+        for pid, pkey in valid_ids.items():
+            if pkey in wanted:
+                db.add(RolePermission(role_id=rid, permission_id=pid))
+        db.commit()
+    finally:
+        db.close()
+    write_audit(
+        action="admin_role_permissions_updated",
+        actor_user_id=str(admin.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+        entity_type="role",
+        entity_id=role_id,
+        after={"permissions": sorted(wanted)},
+    )
+    return _redirect("/admin/roles")
+
+
+# --------------------------------------------------------------------------
+# Audit log
+# --------------------------------------------------------------------------
+
+@router.get("/admin/audit", dependencies=[Depends(require_admin_permission("audit.view"))])
+def audit_page(request: Request, action: str | None = None, offset: int = 0):
+    db = SessionLocal()
+    try:
+        stmt = select(AuditLog)
+        if action:
+            stmt = stmt.where(AuditLog.action == action)
+        total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar() or 0
+        rows = db.execute(
+            stmt.order_by(AuditLog.created_at.desc()).offset(max(offset, 0)).limit(50)
+        ).scalars().all()
+        actions = [
+            r[0]
+            for r in db.execute(
+                select(AuditLog.action).distinct().order_by(AuditLog.action)
+            ).all()
+        ]
+        return _page(
+            request,
+            "audit.html",
+            {"rows": rows, "actions": actions, "action": action or "",
+             "offset": offset, "total": total},
+        )
+    finally:
+        db.close()
+
+
+# --------------------------------------------------------------------------
+# Settings
+# --------------------------------------------------------------------------
+
+@router.get("/admin/settings", dependencies=[Depends(require_admin_permission("settings.manage"))])
+def settings_page(request: Request, error: str | None = None, saved: str | None = None):
+    db = SessionLocal()
+    try:
+        rows = db.execute(
+            select(SystemSetting).order_by(SystemSetting.key)
+        ).scalars().all()
+        return _page(
+            request,
+            "settings.html",
+            {"rows": rows, "error": error, "saved": saved},
+        )
+    finally:
+        db.close()
+
+
+@router.post(
+    "/admin/settings",
+    dependencies=[
+        Depends(require_admin_permission("settings.manage")),
+        Depends(csrf_origin_check),
+    ],
+)
+def settings_save(
+    request: Request,
+    key: str = Form(...),
+    value: str = Form(...),
+    admin=Depends(get_admin_user),
+):
+    ctx = get_request_context(request)
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        return _page(
+            request,
+            "settings.html",
+            {"rows": [], "error": "Value must be valid JSON", "saved": None},
+            status=400,
+        )
+    db = SessionLocal()
+    try:
+        row = db.execute(
+            select(SystemSetting).where(SystemSetting.key == key.strip())
+        ).scalar_one_or_none()
+        if row is None:
+            row = SystemSetting(key=key.strip(), value=parsed)
+            db.add(row)
+        else:
+            row.value = parsed
+        row.updated_by = admin.id
+        db.commit()
+    finally:
+        db.close()
+    write_audit(
+        action="admin_setting_updated",
+        actor_user_id=str(admin.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+        entity_type="system_setting",
+        entity_id=key.strip(),
+        after={"value": parsed},
+    )
+    return _redirect(f"/admin/settings?saved={key.strip()}")
+
+
+# --------------------------------------------------------------------------
+# Secrets vault (write-only — values never rendered)
+# --------------------------------------------------------------------------
+
+@router.get("/admin/secrets", dependencies=[Depends(require_admin_permission("secrets.manage"))])
+def secrets_page(request: Request, error: str | None = None, saved: str | None = None):
+    db = SessionLocal()
+    try:
+        rows = db.execute(
+            select(IntegrationSecret).order_by(IntegrationSecret.key)
+        ).scalars().all()
+        return _page(
+            request,
+            "secrets.html",
+            {"rows": rows, "error": error, "saved": saved},
+        )
+    finally:
+        db.close()
+
+
+@router.post(
+    "/admin/secrets",
+    dependencies=[
+        Depends(require_admin_permission("secrets.manage")),
+        Depends(csrf_origin_check),
+    ],
+)
+def secrets_write(
+    request: Request,
+    key: str = Form(...),
+    value: str = Form(...),
+    admin=Depends(get_admin_user),
+):
+    from datetime import datetime, timezone
+
+    ctx = get_request_context(request)
+    key = key.strip()
+    if not key or not value:
+        return _page(
+            request,
+            "secrets.html",
+            {"rows": [], "error": "Key and value are required", "saved": None},
+            status=400,
+        )
+    ciphertext, nonce = encrypt_secret(value)
+    db = SessionLocal()
+    try:
+        row = db.execute(
+            select(IntegrationSecret).where(IntegrationSecret.key == key)
+        ).scalar_one_or_none()
+        replacing = row is not None
+        if row is None:
+            row = IntegrationSecret(id=uuid7(), key=key)
+            db.add(row)
+        row.ciphertext = ciphertext
+        row.nonce = nonce
+        row.status = "configured"
+        row.rotated_at = datetime.now(timezone.utc)
+        row.updated_by = admin.id
+        db.commit()
+    finally:
+        db.close()
+    # Audit records ONLY the key + operation — never the value.
+    write_audit(
+        action="admin_secret_rotated" if replacing else "admin_secret_created",
+        actor_user_id=str(admin.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+        entity_type="integration_secret",
+        entity_id=key,
+    )
+    return _redirect(f"/admin/secrets?saved={key}")
+
+
+# --------------------------------------------------------------------------
+# Feature flags
+# --------------------------------------------------------------------------
+
+@router.get("/admin/flags", dependencies=[Depends(require_admin_permission("feature_flags.manage"))])
+def flags_page(request: Request, error: str | None = None):
+    db = SessionLocal()
+    try:
+        rows = db.execute(
+            select(FeatureFlag).order_by(FeatureFlag.key)
+        ).scalars().all()
+        return _page(request, "flags.html", {"rows": rows, "error": error})
+    finally:
+        db.close()
+
+
+@router.post(
+    "/admin/flags/toggle",
+    dependencies=[
+        Depends(require_admin_permission("feature_flags.manage")),
+        Depends(csrf_origin_check),
+    ],
+)
+def flag_toggle(
+    request: Request,
+    key: str = Form(...),
+    admin=Depends(get_admin_user),
+):
+    ctx = get_request_context(request)
+    db = SessionLocal()
+    try:
+        flag = db.execute(select(FeatureFlag).where(FeatureFlag.key == key)).scalar_one_or_none()
+        if flag is None:
+            raise AppError(404, "not_found", "Flag not found")
+        flag.enabled = not flag.enabled
+        flag.updated_by = admin.id
+        db.commit()
+        new_state = flag.enabled
+    finally:
+        db.close()
+    write_audit(
+        action="admin_flag_toggled",
+        actor_user_id=str(admin.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+        entity_type="feature_flag",
+        entity_id=key,
+        after={"enabled": new_state},
+    )
+    return _redirect("/admin/flags")
+
+
+@router.post(
+    "/admin/flags/create",
+    dependencies=[
+        Depends(require_admin_permission("feature_flags.manage")),
+        Depends(csrf_origin_check),
+    ],
+)
+def flag_create(
+    request: Request,
+    key: str = Form(...),
+    description: str = Form(""),
+    admin=Depends(get_admin_user),
+):
+    ctx = get_request_context(request)
+    key = key.strip()
+    if not key:
+        return _page(
+            request, "flags.html", {"rows": [], "error": "Key is required"}, status=400
+        )
+    db = SessionLocal()
+    try:
+        existing = db.execute(
+            select(FeatureFlag).where(FeatureFlag.key == key)
+        ).scalar_one_or_none()
+        if existing is not None:
+            db.close()
+            return _page(
+                request,
+                "flags.html",
+                {"rows": [], "error": f"Flag '{key}' already exists"},
+                status=400,
+            )
+        db.add(
+            FeatureFlag(
+                id=uuid7(), key=key, description=description.strip() or None,
+                enabled=False, updated_by=admin.id,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    write_audit(
+        action="admin_flag_created",
+        actor_user_id=str(admin.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+        entity_type="feature_flag",
+        entity_id=key,
+    )
+    return _redirect("/admin/flags")

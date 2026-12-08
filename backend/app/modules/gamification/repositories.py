@@ -1,0 +1,121 @@
+"""Gamification data access."""
+
+import uuid
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.db.models.gamification import (
+    Achievement,
+    Badge,
+    UserAchievement,
+    UserBadge,
+    UserStreak,
+)
+from app.db.models.progress import UserLevelProgress
+
+
+def last_balance(db: Session, model, user_id: uuid.UUID) -> int:
+    row = db.execute(
+        select(model.balance_after)
+        .where(model.user_id == user_id)
+        .order_by(model.created_at.desc(), model.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return int(row or 0)
+
+
+def find_ledger_by_event(db: Session, model, event_id: uuid.UUID):
+    return db.execute(
+        select(model).where(model.event_id == event_id)
+    ).scalar_one_or_none()
+
+
+def get_streak(db: Session, user_id: uuid.UUID) -> UserStreak | None:
+    return db.execute(
+        select(UserStreak).where(UserStreak.user_id == user_id)
+    ).scalar_one_or_none()
+
+
+def list_badges(db: Session, status: str | None = None) -> list[Badge]:
+    stmt = select(Badge)
+    if status:
+        stmt = stmt.where(Badge.status == status)
+    stmt = stmt.order_by(Badge.display_order, Badge.name)
+    return list(db.execute(stmt).scalars().all())
+
+
+def list_achievements(
+    db: Session, status: str | None = None
+) -> list[Achievement]:
+    stmt = select(Achievement)
+    if status:
+        stmt = stmt.where(Achievement.status == status)
+    stmt = stmt.order_by(Achievement.display_order, Achievement.name)
+    return list(db.execute(stmt).scalars().all())
+
+
+def get_badge(db: Session, badge_id: uuid.UUID) -> Badge | None:
+    return db.execute(
+        select(Badge).where(Badge.id == badge_id)
+    ).scalar_one_or_none()
+
+
+def get_achievement(
+    db: Session, achievement_id: uuid.UUID
+) -> Achievement | None:
+    return db.execute(
+        select(Achievement).where(Achievement.id == achievement_id)
+    ).scalar_one_or_none()
+
+
+def granted_badge_ids(db: Session, user_id: uuid.UUID) -> set[uuid.UUID]:
+    rows = db.execute(
+        select(UserBadge.badge_id).where(UserBadge.user_id == user_id)
+    ).scalars().all()
+    return set(rows)
+
+
+def granted_achievement_ids(
+    db: Session, user_id: uuid.UUID
+) -> set[uuid.UUID]:
+    rows = db.execute(
+        select(UserAchievement.achievement_id).where(
+            UserAchievement.user_id == user_id
+        )
+    ).scalars().all()
+    return set(rows)
+
+
+def user_badges(db: Session, user_id: uuid.UUID) -> list[tuple]:
+    rows = db.execute(
+        select(Badge, UserBadge)
+        .join(UserBadge, UserBadge.badge_id == Badge.id)
+        .where(UserBadge.user_id == user_id)
+        .order_by(UserBadge.awarded_at)
+    ).all()
+    return list(rows)
+
+
+def user_achievements(db: Session, user_id: uuid.UUID) -> list[tuple]:
+    rows = db.execute(
+        select(Achievement, UserAchievement)
+        .join(UserAchievement, UserAchievement.achievement_id == Achievement.id)
+        .where(UserAchievement.user_id == user_id)
+        .order_by(UserAchievement.awarded_at)
+    ).all()
+    return list(rows)
+
+
+def completed_levels_count(db: Session, user_id: uuid.UUID) -> int:
+    return int(
+        db.execute(
+            select(func.count())
+            .select_from(UserLevelProgress)
+            .where(
+                UserLevelProgress.user_id == user_id,
+                UserLevelProgress.status == "completed",
+            )
+        ).scalar()
+        or 0
+    )

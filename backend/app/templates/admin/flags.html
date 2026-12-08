@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Feature flags{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-2">Feature flags</h1>
+<p class="text-sm text-slate-500 mb-6">
+  Enable or disable product features without an app release. Flags are
+  evaluated server-side — clients receive state, never make the decision.
+</p>
+
+<section class="rounded-lg bg-white shadow p-4 mb-6">
+  <div class="font-medium mb-3">Create flag</div>
+  <form method="post" action="/admin/flags/create" class="flex flex-wrap gap-2 items-end">
+    <div>
+      <label class="block text-xs text-slate-500">Key</label>
+      <input name="key" required placeholder="e.g. daily_challenge_v2"
+             class="mt-1 rounded border border-slate-300 px-3 py-2 text-sm font-mono">
+    </div>
+    <div class="flex-1 min-w-64">
+      <label class="block text-xs text-slate-500">Description</label>
+      <input name="description" placeholder="What does it toggle?"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm">
+    </div>
+    <button class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">Create</button>
+  </form>
+</section>
+
+<div class="rounded-lg bg-white shadow overflow-x-auto">
+  <table class="w-full text-sm">
+    <thead class="bg-slate-50 text-left text-xs uppercase text-slate-500">
+      <tr><th class="px-4 py-3">Key</th><th class="px-4 py-3">Description</th>
+          <th class="px-4 py-3">State</th><th class="px-4 py-3">Rollout</th>
+          <th class="px-4 py-3"></th></tr>
+    </thead>
+    <tbody>
+    {% for row in rows %}
+      <tr class="border-t border-slate-100">
+        <td class="px-4 py-2 font-mono text-xs">{{ row.key }}</td>
+        <td class="px-4 py-2 text-xs text-slate-500">{{ row.description or '—' }}</td>
+        <td class="px-4 py-2">
+          {% if row.enabled %}
+            <span class="rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-700">enabled</span>
+          {% else %}
+            <span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">disabled</span>
+          {% endif %}
+        </td>
+        <td class="px-4 py-2 text-xs text-slate-500">{{ row.rollout_pct }}%</td>
+        <td class="px-4 py-2 text-right">
+          <form method="post" action="/admin/flags/toggle" class="inline">
+            <input type="hidden" name="key" value="{{ row.key }}">
+            <button class="rounded border border-slate-300 px-3 py-1 text-xs hover:bg-slate-50">
+              {{ 'Disable' if row.enabled else 'Enable' }}
+            </button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="px-4 py-6 text-center text-slate-500">No flags yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

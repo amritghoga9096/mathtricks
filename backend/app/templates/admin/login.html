@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin sign in · MathTricks</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+</head>
+<body class="bg-slate-900 flex items-center justify-center min-h-screen">
+  <div class="w-full max-w-sm rounded-xl bg-white p-8 shadow-2xl">
+    <div class="mb-6 text-center">
+      <div class="text-xl font-semibold text-slate-900">MathTricks Admin</div>
+      <div class="text-sm text-slate-500">Sign in to continue</div>
+    </div>
+
+    {% if error %}
+      <div class="mb-4 rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{{ error }}</div>
+    {% endif %}
+
+    {% if mfa_required %}
+    <form method="post" action="/admin/login" class="space-y-4">
+      <input type="hidden" name="mfa_token" value="{{ mfa_token }}">
+      <input type="hidden" name="email" value="{{ email }}">
+      <input type="hidden" name="password" value="">
+      <div>
+        <label class="block text-sm font-medium text-slate-700">Authentication code</label>
+        <input name="code" required maxlength="6" inputmode="numeric" autocomplete="one-time-code"
+               class="mt-1 w-full rounded border border-slate-300 px-3 py-2 tracking-widest text-center">
+      </div>
+      <button class="w-full rounded bg-indigo-600 px-4 py-2 text-white font-medium hover:bg-indigo-500">
+        Verify &amp; sign in
+      </button>
+    </form>
+    {% else %}
+    <form method="post" action="/admin/login" class="space-y-4">
+      <div>
+        <label class="block text-sm font-medium text-slate-700">Email</label>
+        <input name="email" type="email" required autocomplete="username"
+               class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700">Password</label>
+        <input name="password" type="password" required autocomplete="current-password"
+               class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+      </div>
+      <button class="w-full rounded bg-indigo-600 px-4 py-2 text-white font-medium hover:bg-indigo-500">
+        Sign in
+      </button>
+    </form>
+    {% endif %}
+  </div>
+</body>
+</html>

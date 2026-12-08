@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}{{ u.display_name }}{% endblock %}
+{% block content %}
+<div class="flex items-start justify-between mb-6">
+  <div>
+    <h1 class="text-2xl font-semibold">{{ u.display_name }}</h1>
+    <div class="text-slate-500 text-sm">{{ u.email }}</div>
+  </div>
+  <div class="flex gap-2">
+    {% if u.status == 'active' %}
+    <form method="post" action="/admin/users/{{ u.id }}/suspend">
+      <button class="rounded bg-red-600 px-4 py-2 text-sm text-white hover:bg-red-500"
+              onclick="return confirm('Suspend this user? All sessions will be revoked.')">
+        Suspend
+      </button>
+    </form>
+    {% else %}
+    <form method="post" action="/admin/users/{{ u.id }}/reactivate">
+      <button class="rounded bg-green-600 px-4 py-2 text-sm text-white hover:bg-green-500">
+        Reactivate
+      </button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="grid lg:grid-cols-3 gap-6">
+  <section class="rounded-lg bg-white shadow p-4 text-sm">
+    <div class="font-medium mb-3">Profile</div>
+    <dl class="space-y-2">
+      <div class="flex justify-between"><dt class="text-slate-500">Status</dt>
+        <dd>{% if u.status == 'active' %}<span class="text-green-700">active</span>{% else %}<span class="text-red-700">{{ u.status }}</span>{% endif %}</dd></div>
+      <div class="flex justify-between"><dt class="text-slate-500">Email verified</dt>
+        <dd>{{ 'yes' if u.email_verified_at else 'no' }}</dd></div>
+      <div class="flex justify-between"><dt class="text-slate-500">MFA</dt>
+        <dd>{{ 'enabled' if u.mfa_enabled else 'off' }}</dd></div>
+      <div class="flex justify-between"><dt class="text-slate-500">Joined</dt>
+        <dd>{{ u.created_at.strftime('%Y-%m-%d %H:%M') }} UTC</dd></div>
+      <div class="flex justify-between"><dt class="text-slate-500">Active sessions</dt>
+        <dd>{{ active_sessions }}</dd></div>
+    </dl>
+  </section>
+
+  <section class="rounded-lg bg-white shadow p-4 text-sm">
+    <div class="font-medium mb-3">Roles</div>
+    <div class="flex flex-wrap gap-1.5 mb-4">
+      {% for r in roles %}
+        <span class="rounded-full bg-indigo-100 px-2 py-0.5 text-xs text-indigo-700">{{ r }}</span>
+      {% else %}<span class="text-slate-500">none</span>{% endfor %}
+    </div>
+    <div class="font-medium mb-2">Permissions</div>
+    <div class="flex flex-wrap gap-1.5">
+      {% for p in permissions %}
+        <span class="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{{ p }}</span>
+      {% else %}<span class="text-slate-500">none</span>{% endfor %}
+    </div>
+  </section>
+
+  <section class="rounded-lg bg-white shadow p-4 text-sm">
+    <div class="font-medium mb-3">Recent activity</div>
+    <table class="w-full">
+      <tbody>
+      {% for a in audit_rows %}
+        <tr class="border-b border-slate-100">
+          <td class="py-1.5 font-mono text-xs">{{ a.action }}</td>
+          <td class="py-1.5 text-right text-xs text-slate-500">{{ a.created_at.strftime('%m-%d %H:%M') }}</td>
+        </tr>
+      {% else %}
+        <tr><td class="py-2 text-slate-500">No events.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+{% endblock %}

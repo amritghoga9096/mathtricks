@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}{{ node.title }}{% endblock %}
+{% block content %}
+<div class="flex items-start justify-between mb-6">
+  <div>
+    <h1 class="text-2xl font-semibold">
+      <span class="rounded bg-slate-100 px-2 py-0.5 text-xs uppercase text-slate-500 mr-2">{{ node.type }}</span>
+      {{ node.title }}
+    </h1>
+    <p class="text-sm text-slate-500 mt-1">
+      /{{ node.slug }} ·
+      {% if node.status == 'published' %}
+        <span class="text-green-700">published v{{ node.content_version }}</span>
+      {% else %}
+        <span class="text-slate-500">{{ node.status }}</span>
+      {% endif %}
+    </p>
+  </div>
+  <div class="flex gap-2">
+    {% if node.status != 'published' %}
+    <form method="post" action="/admin/content/{{ node.id }}/publish">
+      <button class="rounded bg-green-600 px-4 py-2 text-sm text-white hover:bg-green-500">Publish</button>
+    </form>
+    {% else %}
+    <form method="post" action="/admin/content/{{ node.id }}/unpublish">
+      <button class="rounded bg-slate-600 px-4 py-2 text-sm text-white hover:bg-slate-500">Unpublish</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/admin/content/{{ node.id }}/delete"
+          onsubmit="return confirm('Delete this node? Only allowed when it has no children or questions.')">
+      <button class="rounded border border-red-300 px-4 py-2 text-sm text-red-600 hover:bg-red-50">Delete</button>
+    </form>
+  </div>
+</div>
+
+<div class="grid lg:grid-cols-3 gap-6">
+  <section class="lg:col-span-2 rounded-lg bg-white shadow p-5">
+    <div class="font-medium mb-3">Edit</div>
+    <form method="post" action="/admin/content/{{ node.id }}" class="space-y-3">
+      <div>
+        <label class="block text-sm font-medium">Title *</label>
+        <input name="title" value="{{ node.title }}" required
+               class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-sm font-medium">Slug</label>
+          <input name="slug" value="{{ node.slug }}"
+                 class="mt-1 w-full rounded border border-slate-300 px-3 py-2 font-mono text-sm">
+        </div>
+        <div>
+          <label class="block text-sm font-medium">Display order</label>
+          <input name="display_order" type="number" value="{{ node.display_order }}"
+                 class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+        </div>
+      </div>
+      <div>
+        <label class="block text-sm font-medium">Description</label>
+        <textarea name="description" rows="3"
+                  class="mt-1 w-full rounded border border-slate-300 px-3 py-2">{{ node.description or '' }}</textarea>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-sm font-medium">Difficulty</label>
+          <select name="difficulty" class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+            <option value="">—</option>
+            {% for d in difficulties %}
+              <option value="{{ d }}" {% if node.difficulty == d %}selected{% endif %}>{{ d }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-sm font-medium">Est. minutes</label>
+          <input name="estimated_minutes" type="number" min="1" value="{{ node.estimated_minutes or '' }}"
+                 class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+        </div>
+      </div>
+      <button class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">Save changes</button>
+      <span class="text-xs text-slate-400">Editing a published node bumps its content version.</span>
+    </form>
+  </section>
+
+  <div class="space-y-6">
+    <section class="rounded-lg bg-white shadow p-4">
+      <div class="flex items-center justify-between mb-2">
+        <div class="font-medium text-sm">Children</div>
+        {% if next_type %}
+          <a class="text-xs text-indigo-600 hover:underline"
+             href="/admin/content/new?parent={{ node.id }}">+ {{ next_type }}</a>
+        {% else %}
+          <span class="text-xs text-slate-400">leaf node</span>
+        {% endif %}
+      </div>
+      <ul class="text-sm space-y-1">
+        {% for c in children %}
+          <li><a class="text-indigo-600 hover:underline" href="/admin/content/{{ c.id }}">{{ c.title }}</a>
+              <span class="text-xs text-slate-400">{{ c.status }}</span></li>
+        {% else %}
+          <li class="text-slate-400">none</li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    <section class="rounded-lg bg-white shadow p-4">
+      <div class="flex items-center justify-between mb-2">
+        <div class="font-medium text-sm">Questions ({{ questions|length }})</div>
+        <a class="text-xs text-indigo-600 hover:underline"
+           href="/admin/questions/new?node={{ node.id }}">+ add</a>
+      </div>
+      <ul class="text-sm space-y-1">
+        {% for q in questions %}
+          <li>
+            <a class="text-indigo-600 hover:underline truncate block"
+               href="/admin/questions/{{ q.id }}">{{ q.statement[:70] }}{% if q.statement|length > 70 %}…{% endif %}</a>
+            <span class="text-xs text-slate-400">{{ q.type }} · {{ q.status }}</span>
+          </li>
+        {% else %}
+          <li class="text-slate-400">none yet</li>
+        {% endfor %}
+      </ul>
+    </section>
+  </div>
+</div>
+{% endblock %}

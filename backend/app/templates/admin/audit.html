@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Audit log{% endblock %}
+{% block content %}
+<div class="flex items-center justify-between mb-6">
+  <h1 class="text-2xl font-semibold">Audit log <span class="text-sm font-normal text-slate-500">({{ total }})</span></h1>
+</div>
+
+<form method="get" action="/admin/audit" class="mb-4 flex gap-2">
+  <select name="action" class="rounded border border-slate-300 px-3 py-2 text-sm">
+    <option value="">All actions</option>
+    {% for a in actions %}
+      <option value="{{ a }}" {% if action == a %}selected{% endif %}>{{ a }}</option>
+    {% endfor %}
+  </select>
+  <button class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">Filter</button>
+</form>
+
+<div class="rounded-lg bg-white shadow overflow-x-auto">
+  <table class="w-full text-sm">
+    <thead class="bg-slate-50 text-left text-xs uppercase text-slate-500">
+      <tr>
+        <th class="px-4 py-3">Time (UTC)</th><th class="px-4 py-3">Action</th>
+        <th class="px-4 py-3">Actor</th><th class="px-4 py-3">Entity</th>
+        <th class="px-4 py-3">IP</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for r in rows %}
+      <tr class="border-t border-slate-100">
+        <td class="px-4 py-2 text-xs text-slate-500">{{ r.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+        <td class="px-4 py-2 font-mono text-xs">{{ r.action }}</td>
+        <td class="px-4 py-2 text-xs">{{ r.actor_user_id or '—' }}</td>
+        <td class="px-4 py-2 text-xs">{{ (r.entity_type ~ ':' ~ r.entity_id) if r.entity_type else '—' }}</td>
+        <td class="px-4 py-2 text-xs text-slate-500">{{ r.actor_ip or '—' }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="px-4 py-6 text-center text-slate-500">No events.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if offset > 0 or offset + rows|length < total %}
+<div class="mt-4 flex gap-2">
+  {% if offset > 0 %}
+    <a class="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm"
+       href="/admin/audit?action={{ action }}&offset={{ [offset - 50, 0] | max }}">← Previous</a>
+  {% endif %}
+  {% if offset + rows|length < total %}
+    <a class="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm"
+       href="/admin/audit?action={{ action }}&offset={{ offset + 50 }}">Next →</a>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

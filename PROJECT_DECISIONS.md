@@ -566,6 +566,18 @@ Approved via "continue" against the Phase 12 report's proposal:
 - Gamification UI: show Phase 7/8 rewards in the app — balances,
   streaks, badges, achievements + a learner leaderboard.
 
+### D-051 — SQLITE3_FLUTTER_LIBS PIN CORRECTION (local pub get)
+- Local `flutter pub get` failed: drift_flutter ^0.3.1 depends on
+  sqlite3_flutter_libs ^0.6.0+eol (conflict with the D-040 pin
+  ^0.5.42). Verified from GitHub pubspecs (pub.dev unreachable):
+  drift_flutter 0.3.1 forces ^0.6.0+eol — "sqlite3 package migrated
+  to hooks; 0.5.x must not be used"; sqlite3_flutter_libs 0.6.0+eol
+  is an intentional EOL stub ("not used anymore — update to
+  package:sqlite3 3.x"). D-040 verified tags existed but could not
+  cross-check inter-package constraints (pub.dev blocked); local pub
+  resolution (§2.4) is the authority, as documented.
+- Fix: pubspec `sqlite3_flutter_libs: ^0.6.0+eol`.
+
 ### D-050 — GAMIFICATION UI MVP DEFAULTS (approved-by-default)
 - Rewards screen on the existing `GET /api/v1/me/rewards` contract
   (xp_balance, coin_balance, streak{current/longest/weekly/

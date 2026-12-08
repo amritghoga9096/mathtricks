@@ -23,7 +23,10 @@ dependencies:
   # --- offline-first storage (D-010: Drift 2.35.4 exact) ---
   drift: 2.35.4
   drift_flutter: ^0.3.1
-  sqlite3_flutter_libs: ^0.5.42
+  # D-051: drift_flutter 0.3.1 requires ^0.6.0+eol (verified from its
+  # GitHub pubspec — sqlite3 moved to hooks; 0.6.0+eol is the EOL stub).
+  # The earlier ^0.5.42 pin (D-040) failed local `flutter pub get`.
+  sqlite3_flutter_libs: ^0.6.0+eol
   # --- navigation ---
   go_router: ^2.5.2
   # --- auth ---

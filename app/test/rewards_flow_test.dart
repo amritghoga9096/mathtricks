@@ -50,8 +50,9 @@ void main() {
     expect(find.text('Asha'), findsOneWidget);
     expect(find.text('300 XP'), findsOneWidget);
 
-    // badges + achievements
+    // badges + achievements (achievements sit below the fold)
     expect(find.text('First Steps'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('On Fire'), 300);
     expect(find.text('On Fire'), findsOneWidget);
   });
 

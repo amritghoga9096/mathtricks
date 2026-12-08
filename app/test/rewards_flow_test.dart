@@ -32,7 +32,7 @@ void main() {
     addTearDown(cubit.close);
 
     await tester.pumpWidget(
-      MaterialApp.router(routerConfig: _testRouter(cubit: cubit)),
+      _app(_testRouter(cubit: cubit)),
     );
     await tester.pumpAndSettle();
 
@@ -61,7 +61,7 @@ void main() {
     addTearDown(cubit.close);
 
     await tester.pumpWidget(
-      MaterialApp.router(routerConfig: _testRouter(cubit: cubit)),
+      _app(_testRouter(cubit: cubit)),
     );
     await tester.pumpAndSettle();
 
@@ -80,7 +80,7 @@ void main() {
     addTearDown(cubit.close);
 
     await tester.pumpWidget(
-      MaterialApp.router(routerConfig: _testRouter(cubit: cubit)),
+      _app(_testRouter(cubit: cubit)),
     );
     await tester.pumpAndSettle();
 
@@ -90,3 +90,10 @@ void main() {
     expect(find.text('250'), findsOneWidget);
   });
 }
+
+/// go_router 2.5.x exposes delegate + parser (no RouterConfig) — wire
+/// MaterialApp.router the way go_router's own example does.
+Widget _app(GoRouter router) => MaterialApp.router(
+      routerDelegate: router.routerDelegate,
+      routeInformationParser: router.routeInformationParser,
+    );

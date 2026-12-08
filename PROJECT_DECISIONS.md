@@ -566,6 +566,29 @@ Approved via "continue" against the Phase 12 report's proposal:
 - Gamification UI: show Phase 7/8 rewards in the app — balances,
   streaks, badges, achievements + a learner leaderboard.
 
+### D-052 — ANALYZE ROUND-1 FIXES (local flutter analyze, 40 issues)
+- go_router 2.5.x API corrections: `redirect` takes a single
+  `GoRouterState` (typedef `GoRouterRedirect = String? Function(
+  GoRouterState)`); `GoRouter` is not a `RouterConfig` → wire
+  `MaterialApp.router` with `routerDelegate` + `routeInformationParser`
+  (go_router's own example pattern) — applied in main + all widget
+  tests via a local `_app()` helper.
+- `auth_interceptor`: single-flight refresh field typed
+  `Future<_TokenPair>?` (was `Future<String?>?`).
+- `sync_queue.client_timestamp` is a DateTime column → enqueue parses
+  the ISO string instead of inserting a String.
+- `rewards_repository_impl`: dropped nonexistent `ApiPaths.base`,
+  explicit `get<dynamic>` (strict-inference), direct entries parse.
+- practice cubit: `await begin()` (unawaited Future in try block);
+  removed unused test import.
+- DEFERRED (D-052b): `package:flutter/material.dart` is deprecated in
+  Flutter ≥3.47 in favor of `package:material_ui/material_ui.dart`
+  (15 non-fatal info-level notices). The `material_ui` package's
+  origin could not be verified from this sandbox (pub.dev blocked,
+  no matching GitHub org repo) — migrate after a local
+  `flutter pub add material_ui` trial. Infos are non-fatal for
+  `flutter analyze` (only errors/warnings are).
+
 ### D-051 — SQLITE3_FLUTTER_LIBS PIN CORRECTION (local pub get)
 - Local `flutter pub get` failed: drift_flutter ^0.3.1 depends on
   sqlite3_flutter_libs ^0.6.0+eol (conflict with the D-040 pin

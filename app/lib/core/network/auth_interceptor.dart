@@ -28,7 +28,7 @@ class AuthInterceptor extends Interceptor {
   static const _header = 'Authorization';
   static const _retriedKey = 'auth_retried';
 
-  Future<String?>? _inFlightRefresh;
+  Future<_TokenPair>? _inFlightRefresh;
 
   @override
   void onRequest(

@@ -51,7 +51,7 @@ GoRouter buildRouter(AuthCubit auth) {
   return GoRouter(
     initialLocation: '/splash',
     refreshListenable: AuthRouterRefresh(auth),
-    redirect: (context, state) => authRedirect(auth.state.status, state.location),
+    redirect: (state) => authRedirect(auth.state.status, state.location),
     routes: [
       GoRoute(
         path: '/splash',

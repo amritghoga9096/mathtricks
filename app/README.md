@@ -25,7 +25,7 @@ flutter create --platforms=android,ios,web --org com.mathtricks \
                                      #  git checkout -- lib/)
 flutter pub get                   # resolves constraints → pubspec.lock
                                   # COMMIT the lock file (pinning policy)
-dart run build_runner build --delete-conflicting-outputs
+dart run build_runner build
                                   # generates lib/core/database/app_database.g.dart
 flutter analyze
 flutter test                      # auth/content/practice/offline/sync/rewards tests (test/)

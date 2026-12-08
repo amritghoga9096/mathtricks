@@ -38,7 +38,8 @@ class PracticeCubit extends Cubit<PracticeState> {
           try {
             _recoveredSlot = true;
             await _repository.abandon(existing);
-            return begin();
+            await begin();
+            return;
           } catch (_) {
             // fall through to failure below
           }

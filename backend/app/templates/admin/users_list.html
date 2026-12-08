@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Users{% endblock %}
+{% block content %}
+<div class="flex items-center justify-between mb-6">
+  <h1 class="text-2xl font-semibold">Users <span class="text-sm font-normal text-slate-500">({{ total }})</span></h1>
+</div>
+
+<form method="get" action="/admin/users" class="mb-4 flex gap-2">
+  <input name="q" value="{{ q }}" placeholder="Search email or name…"
+         class="w-72 rounded border border-slate-300 px-3 py-2 text-sm">
+  <select name="status" class="rounded border border-slate-300 px-3 py-2 text-sm">
+    <option value="" {% if not status %}selected{% endif %}>Any status</option>
+    <option value="active" {% if status == 'active' %}selected{% endif %}>Active</option>
+    <option value="suspended" {% if status == 'suspended' %}selected{% endif %}>Suspended</option>
+  </select>
+  <button class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">Filter</button>
+</form>
+
+<div class="rounded-lg bg-white shadow overflow-x-auto">
+  <table class="w-full text-sm">
+    <thead class="bg-slate-50 text-left text-xs uppercase text-slate-500">
+      <tr><th class="px-4 py-3">User</th><th class="px-4 py-3">Status</th>
+          <th class="px-4 py-3">Joined</th><th class="px-4 py-3"></th></tr>
+    </thead>
+    <tbody>
+    {% for u in users %}
+      <tr class="border-t border-slate-100 hover:bg-slate-50">
+        <td class="px-4 py-3">
+          <div class="font-medium">{{ u.display_name }}</div>
+          <div class="text-xs text-slate-500">{{ u.email }}</div>
+        </td>
+        <td class="px-4 py-3">
+          {% if u.status == 'active' %}
+            <span class="rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-700">active</span>
+          {% else %}
+            <span class="rounded-full bg-red-100 px-2 py-0.5 text-xs text-red-700">{{ u.status }}</span>
+          {% endif %}
+        </td>
+        <td class="px-4 py-3 text-slate-500">{{ u.created_at.strftime('%Y-%m-%d') }}</td>
+        <td class="px-4 py-3 text-right">
+          <a class="text-indigo-600 hover:underline" href="/admin/users/{{ u.id }}">View</a>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="px-4 py-6 text-center text-slate-500">No users match.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if offset > 0 or offset + users|length < total %}
+<div class="mt-4 flex gap-2">
+  {% if offset > 0 %}
+    <a class="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm"
+       href="/admin/users?q={{ q }}&status={{ status }}&offset={{ [offset - 50, 0] | max }}">← Previous</a>
+  {% endif %}
+  {% if offset + users|length < total %}
+    <a class="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm"
+       href="/admin/users?q={{ q }}&status={{ status }}&offset={{ offset + 50 }}">Next →</a>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

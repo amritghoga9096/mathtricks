@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit' if (badge or achievement) else 'New' }} reward{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-1">
+  {% if badge %}Edit badge{% elif achievement %}Edit achievement{% else %}New badge / achievement{% endif %}
+</h1>
+{% if error %}
+  <div class="mb-4 rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{{ error }}</div>
+{% endif %}
+{% if saved %}
+  <div class="mb-4 rounded border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-700">Saved: {{ saved }}</div>
+{% endif %}
+
+{% set obj = badge if badge else achievement %}
+{% set action = '/admin/badges/' ~ badge.id if badge else ('/admin/achievements/' ~ achievement.id if achievement else '/admin/badges/new') %}
+{% set target = 'badge' if badge else ('achievement' if achievement else 'badge') %}
+
+<form method="post" action="{{ action }}" class="max-w-xl rounded-lg bg-white shadow p-5 space-y-4">
+  {% if not obj %}
+  <div>
+    <label class="block text-sm font-medium">Create as</label>
+    <select name="_target" class="mt-1 w-full rounded border border-slate-300 px-3 py-2"
+            onchange="this.form.action = this.value === 'achievement' ? '/admin/achievements/new' : '/admin/badges/new';">
+      <option value="badge">Badge</option>
+      <option value="achievement">Achievement</option>
+    </select>
+  </div>
+  {% endif %}
+
+  <div class="grid grid-cols-2 gap-3">
+    <div>
+      <label class="block text-sm font-medium">Key * <span class="text-xs font-normal text-slate-400">(unique, machine name)</span></label>
+      <input name="key" required value="{{ obj.key if obj else '' }}" placeholder="streak_7"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2 font-mono text-sm">
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Name *</label>
+      <input name="name" required value="{{ obj.name if obj else '' }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+  </div>
+
+  <div>
+    <label class="block text-sm font-medium">Description</label>
+    <textarea name="description" rows="2"
+              class="mt-1 w-full rounded border border-slate-300 px-3 py-2">{{ obj.description if obj and obj.description else '' }}</textarea>
+  </div>
+
+  <div class="grid grid-cols-3 gap-3">
+    <div>
+      <label class="block text-sm font-medium">Icon URL</label>
+      <input name="icon_url" value="{{ obj.icon_url if obj and obj.icon_url else '' }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm">
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Tier</label>
+      <input name="tier" type="number" min="1" value="{{ obj.tier if obj else 1 }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Display order</label>
+      <input name="display_order" type="number" value="{{ obj.display_order if obj else 0 }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+  </div>
+
+  <div>
+    <label class="block text-sm font-medium">Condition (JSON)</label>
+    <textarea name="condition" rows="3" id="condition"
+              class="mt-1 w-full rounded border border-slate-300 px-3 py-2 font-mono text-sm">{{ condition_text }}</textarea>
+    <div class="mt-1 flex gap-2 text-xs">
+      <span class="text-slate-400">Quick fill:</span>
+      {% for t in condition_types %}
+        <button type="button" class="text-indigo-600 hover:underline"
+                onclick="document.getElementById('condition').value = '{&quot;type&quot;: &quot;{{ t }}&quot;, &quot;value&quot;: 7}';">
+          {{ t }}
+        </button>
+      {% endfor %}
+      <button type="button" class="text-slate-500 hover:underline"
+              onclick="document.getElementById('condition').value = '{}';">none</button>
+    </div>
+  </div>
+
+  <div>
+    <label class="block text-sm font-medium">Status</label>
+    <select name="status" class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+      {% for s in statuses %}
+        <option value="{{ s }}" {% if obj and obj.status == s %}selected{% endif %}>{{ s }}</option>
+      {% endfor %}
+    </select>
+    <p class="mt-1 text-xs text-slate-400">Only <strong>published</strong> definitions are auto-awarded.</p>
+  </div>
+
+  <div class="flex gap-2 border-t border-slate-100 pt-4">
+    <button class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">
+      {{ 'Save changes' if obj else 'Create' }}
+    </button>
+    <a href="/admin/badges" class="rounded border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50">Back</a>
+    {% if obj %}
+      <button type="submit"
+              formaction="{{ '/admin/badges/' ~ badge.id ~ '/delete' if badge else '/admin/achievements/' ~ achievement.id ~ '/delete' }}"
+              onclick="return confirm('Delete? Refused once users own it.')"
+              class="rounded border border-red-300 px-4 py-2 text-sm text-red-600 hover:bg-red-50">Delete</button>
+    {% endif %}
+  </div>
+</form>
+{% endblock %}

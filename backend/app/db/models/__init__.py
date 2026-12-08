@@ -1,0 +1,72 @@
+"""ORM models — imported by alembic env via app.db.models.*."""
+
+from app.db.models.admin import FeatureFlag, IntegrationSecret, SystemSetting
+from app.db.models.auth import (
+    AuditLog,
+    AuthToken,
+    Permission,
+    RefreshToken,
+    Role,
+    RolePermission,
+    UserIdentity,
+    UserRole,
+)
+from app.db.models.content import (
+    ContentNode,
+    ContentNodeVersion,
+    Question,
+    QuestionVersion,
+)
+from app.db.models.gamification import (
+    Achievement,
+    Badge,
+    CoinLedger,
+    UserAchievement,
+    UserBadge,
+    UserStreak,
+    XpLedger,
+)
+from app.db.models.organization import Organization
+from app.db.models.progress import (
+    Attempt,
+    Level,
+    LevelPrerequisite,
+    PracticeSession,
+    UserLevelProgress,
+)
+from app.db.models.sync import SyncEvent, SyncState
+from app.db.models.user import User
+
+__all__ = [
+    "Achievement",
+    "Attempt",
+    "Badge",
+    "CoinLedger",
+    "Level",
+    "LevelPrerequisite",
+    "PracticeSession",
+    "UserAchievement",
+    "UserBadge",
+    "UserLevelProgress",
+    "UserStreak",
+    "XpLedger",
+    "AuditLog",
+    "AuthToken",
+    "ContentNode",
+    "ContentNodeVersion",
+    "FeatureFlag",
+    "IntegrationSecret",
+    "Organization",
+    "Permission",
+    "Question",
+    "QuestionVersion",
+    "RefreshToken",
+    "Role",
+    "RolePermission",
+    "SyncEvent",
+    "SyncState",
+    "SystemSetting",
+    "User",
+    "UserIdentity",
+    "UserRole",
+]

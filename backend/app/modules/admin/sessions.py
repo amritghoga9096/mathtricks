@@ -1,0 +1,135 @@
+"""Admin web sessions — HttpOnly cookie bound to a revocable session family.
+
+Credential = signed JWT (typ=admin_web, 12h) in a cookie scoped to /admin.
+The session family row enables instant revocation (logout, suspend) — the
+same mechanism as API refresh families.
+"""
+
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import jwt
+
+from app.core.config import get_settings
+from app.core.exceptions import AppError
+from app.core.ids import uuid7
+from app.core.security import (
+    AUDIENCE,
+    ISSUER,
+    create_mfa_pending_token,
+    decode_token,
+    generate_opaque_token,
+    hash_opaque_token,
+)
+from app.db.models.user import User
+from app.db.session import SessionLocal
+from app.modules.auth import repositories as repo
+
+ADMIN_COOKIE_NAME = "admin_session"
+ADMIN_SESSION_HOURS = 12
+
+
+def issue_admin_session(user: User) -> tuple[str, str]:
+    """Create session family + cookie value. Returns (cookie_value, family_id)."""
+    settings = get_settings()
+    family_id = uuid7()
+    db = SessionLocal()
+    try:
+        # Marker row: never issued to the client; enables revocation/active check.
+        repo.create_refresh_token(
+            db,
+            user_id=user.id,
+            family_id=family_id,
+            token_hash=hash_opaque_token("admin-marker:" + generate_opaque_token()),
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=ADMIN_SESSION_HOURS),
+            device_info={"channel": "admin_web"},
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    now = datetime.now(timezone.utc)
+    claims = {
+        "sub": str(user.id),
+        "sid": str(family_id),
+        "typ": "admin_web",
+        "iss": ISSUER,
+        "aud": AUDIENCE,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(hours=ADMIN_SESSION_HOURS)).timestamp()),
+    }
+    cookie_value = jwt.encode(claims, settings.secret_key, algorithm="HS256")
+    return cookie_value, str(family_id)
+
+
+def revoke_admin_session(family_id: str) -> None:
+    try:
+        fam = uuid.UUID(family_id)
+    except ValueError:
+        return
+    db = SessionLocal()
+    try:
+        repo.revoke_family(db, fam)
+        db.commit()
+    finally:
+        db.close()
+
+
+def resolve_admin_session(cookie_value: str) -> User:
+    """Validate cookie → user (active, privileged, live family)."""
+    claims = decode_token(cookie_value, expected_type="admin_web")
+    try:
+        user_id = uuid.UUID(claims["sub"])
+        family_id = uuid.UUID(str(claims.get("sid")))
+    except (KeyError, ValueError):
+        raise AppError(401, "unauthorized", "Invalid session") from None
+
+    db = SessionLocal()
+    try:
+        user = repo.get_user_by_id(db, user_id)
+        if user is None or user.status != "active" or user.deleted_at is not None:
+            raise AppError(401, "unauthorized", "Invalid session")
+        if not repo.family_has_active_token(db, family_id, user.id):
+            raise AppError(401, "unauthorized", "Session revoked")
+        roles = set(repo.get_user_role_keys(db, user.id))
+        if not roles.intersection(
+            {
+                "platform_super_admin",
+                "platform_admin",
+                "org_owner",
+                "org_admin",
+                "teacher",
+                "manager",
+            }
+        ):
+            raise AppError(403, "forbidden", "Not an admin account")
+        # Detach: load plain attribute state before closing session
+        db.expunge(user)
+        return user
+    finally:
+        db.close()
+
+
+def verify_mfa_and_issue(user: User, code: str) -> tuple[str, str]:
+    """Verify TOTP for an admin mid-login, then issue the session cookie."""
+    import pyotp
+
+    from app.core.security import decrypt_secret
+
+    if not user.mfa_enabled or user.mfa_secret_ciphertext is None:
+        raise AppError(400, "mfa_not_enabled", "MFA is not enabled")
+    secret = decrypt_secret(user.mfa_secret_ciphertext, user.mfa_secret_nonce)
+    if not pyotp.TOTP(secret).verify(code, valid_window=1):
+        raise AppError(401, "unauthorized", "Invalid email or password")
+    return issue_admin_session(user)
+
+
+__all__ = [
+    "ADMIN_COOKIE_NAME",
+    "create_mfa_pending_token",
+    "decode_token",
+    "issue_admin_session",
+    "revoke_admin_session",
+    "resolve_admin_session",
+    "verify_mfa_and_issue",
+]

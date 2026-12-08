@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-2">System settings</h1>
+<p class="text-sm text-slate-500 mb-6">
+  Key/value configuration — values are JSON. Changes take effect without deploys.
+</p>
+
+<section class="rounded-lg bg-white shadow p-4 mb-6">
+  <div class="font-medium mb-3">Add or update</div>
+  <form method="post" action="/admin/settings" class="flex flex-wrap gap-2 items-end">
+    <div>
+      <label class="block text-xs text-slate-500">Key</label>
+      <input name="key" required placeholder="e.g. daily_xp_limit"
+             class="mt-1 rounded border border-slate-300 px-3 py-2 text-sm font-mono">
+    </div>
+    <div class="flex-1 min-w-64">
+      <label class="block text-xs text-slate-500">Value (JSON)</label>
+      <input name="value" required placeholder='{"value": 500}'
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm font-mono">
+    </div>
+    <button class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">Save</button>
+  </form>
+</section>
+
+<div class="rounded-lg bg-white shadow overflow-x-auto">
+  <table class="w-full text-sm">
+    <thead class="bg-slate-50 text-left text-xs uppercase text-slate-500">
+      <tr><th class="px-4 py-3">Key</th><th class="px-4 py-3">Value</th>
+          <th class="px-4 py-3">Updated</th><th class="px-4 py-3"></th></tr>
+    </thead>
+    <tbody>
+    {% for row in rows %}
+      <tr class="border-t border-slate-100">
+        <td class="px-4 py-2 font-mono text-xs">{{ row.key }}</td>
+        <td class="px-4 py-2 font-mono text-xs text-slate-600">{{ row.value | tojson }}</td>
+        <td class="px-4 py-2 text-xs text-slate-500">{{ row.updated_at.strftime('%Y-%m-%d %H:%M') }}</td>
+        <td class="px-4 py-2 text-right">
+          <form method="post" action="/admin/settings" class="inline-flex gap-1">
+            <input type="hidden" name="key" value="{{ row.key }}">
+            {# single-quoted attr: tojson escapes single quotes safely #}
+            <input name="value" value='{{ row.value | tojson }}'
+                   class="rounded border border-slate-300 px-2 py-1 text-xs font-mono w-56">
+            <button class="rounded bg-slate-800 px-2 py-1 text-xs text-white">Update</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="px-4 py-6 text-center text-slate-500">No settings yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

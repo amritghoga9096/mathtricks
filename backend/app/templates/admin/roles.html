@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Roles{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-2">Roles &amp; permissions</h1>
+<p class="text-sm text-slate-500 mb-6">
+  Least-privilege by design — <code>secrets.manage</code> is held only by
+  <code>platform_super_admin</code>. Changes are audited.
+</p>
+
+<div class="space-y-6">
+  {% for role in roles %}
+  <section class="rounded-lg bg-white shadow p-4">
+    <div class="flex items-center justify-between mb-3">
+      <div>
+        <span class="font-medium">{{ role.name }}</span>
+        <code class="ml-2 text-xs text-slate-500">{{ role.key }}</code>
+        <span class="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{{ role.scope }}</span>
+      </div>
+    </div>
+    <form method="post" action="/admin/roles/{{ role.id }}/permissions">
+      <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
+        {% for perm in permissions %}
+        <label class="flex items-center gap-2 rounded border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-50">
+          <input type="checkbox" name="permissions" value="{{ perm.key }}"
+                 {% if perm.key in mapping[role.id] %}checked{% endif %}
+                 class="rounded text-indigo-600">
+          <span class="font-mono text-xs">{{ perm.key }}</span>
+        </label>
+        {% endfor %}
+      </div>
+      <div class="mt-3">
+        <button class="rounded bg-indigo-600 px-4 py-1.5 text-sm text-white hover:bg-indigo-500">Save {{ role.name }}</button>
+      </div>
+    </form>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

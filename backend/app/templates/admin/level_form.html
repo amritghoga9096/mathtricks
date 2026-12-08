@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit' if level else 'New' }} level{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-1">{{ 'Edit' if level else 'New' }} level</h1>
+{% if error %}
+  <div class="mb-4 rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{{ error }}</div>
+{% endif %}
+{% if saved %}
+  <div class="mb-4 rounded border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-700">Saved: {{ saved }}</div>
+{% endif %}
+
+{% set rule = (level.unlock_rule if level else {}) or {} %}
+{% set mode = rule.get('mode', 'always') %}
+
+<form method="post" action="{{ '/admin/levels/' ~ level.id if level else '/admin/levels/new' }}"
+      class="max-w-3xl rounded-lg bg-white shadow p-5 space-y-4">
+  <div class="grid grid-cols-2 gap-3">
+    <div>
+      <label class="block text-sm font-medium">Name *</label>
+      <input name="name" required value="{{ level.name if level else '' }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Topic node *</label>
+      <select name="node_id" required class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+        <option value="">— choose —</option>
+        {% for n in nodes %}
+          <option value="{{ n.id }}"
+            {% if (level and level.node_id == n.id) or (preselect_node == n.id|string) %}selected{% endif %}>
+            {{ n.title }} ({{ n.type }})
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+
+  <div>
+    <label class="block text-sm font-medium">Description</label>
+    <textarea name="description" rows="2"
+              class="mt-1 w-full rounded border border-slate-300 px-3 py-2">{{ level.description if level and level.description else '' }}</textarea>
+  </div>
+
+  <div class="grid grid-cols-4 gap-3">
+    <div>
+      <label class="block text-sm font-medium">Questions</label>
+      <input name="question_count" type="number" min="1"
+             value="{{ level.question_count if level else 10 }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Time limit (s)</label>
+      <input name="time_limit_seconds" type="number" min="10"
+             value="{{ level.time_limit_seconds if level and level.time_limit_seconds else '' }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Min accuracy %</label>
+      <input name="min_accuracy_pct" type="number" min="0" max="100"
+             value="{{ level.min_accuracy_pct if level else 70 }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Min score</label>
+      <input name="min_passing_score" type="number" min="0"
+             value="{{ level.min_passing_score if level else 1 }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+  </div>
+
+  <div class="grid grid-cols-4 gap-3">
+    <div>
+      <label class="block text-sm font-medium">Required attempts</label>
+      <input name="required_attempts" type="number" min="1"
+             value="{{ level.required_attempts if level else 1 }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Max retries</label>
+      <input name="max_retries" type="number" min="1"
+             value="{{ level.max_retries if level and level.max_retries else '' }}"
+             placeholder="unlimited"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+    <div>
+      <label class="block text-sm font-medium">XP reward</label>
+      <input name="xp_reward" type="number" min="0" value="{{ level.xp_reward if level else 0 }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Coin reward</label>
+      <input name="coin_reward" type="number" min="0" value="{{ level.coin_reward if level else 0 }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+  </div>
+
+  <div class="grid grid-cols-3 gap-3">
+    <div>
+      <label class="block text-sm font-medium">Display order</label>
+      <input name="display_order" type="number" value="{{ level.display_order if level else 0 }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Availability</label>
+      <select name="availability" class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+        <option value="always" {% if not level or level.availability == 'always' %}selected{% endif %}>always</option>
+        <option value="scheduled" {% if level and level.availability == 'scheduled' %}selected{% endif %}>scheduled</option>
+      </select>
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Unlock mode</label>
+      <select name="unlock_mode" id="unlock_mode"
+              class="mt-1 w-full rounded border border-slate-300 px-3 py-2"
+              onchange="document.getElementById('prereq_box').style.display = this.value === 'prerequisites' ? 'block' : 'none';
+                        document.getElementById('score_box').style.display = this.value === 'score' ? 'block' : 'none';">
+        {% for m in unlock_modes %}
+          <option value="{{ m }}" {% if mode == m %}selected{% endif %}>{{ m }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+
+  <div id="prereq_box" class="rounded border border-amber-200 bg-amber-50 p-3"
+       style="display: {{ 'block' if mode == 'prerequisites' else 'none' }}">
+    <div class="text-sm font-medium text-amber-800 mb-2">Prerequisites (all must be completed)</div>
+    <div class="grid grid-cols-2 gap-1 text-sm">
+      {% for l in levels %}
+      <label class="flex items-center gap-2">
+        <input type="checkbox" name="prereq_levels" value="{{ l.id }}"
+               {% if level and l.id in prereq_ids %}checked{% endif %}>
+        {{ l.name }}
+      </label>
+      {% else %}
+      <span class="text-slate-500">No other levels to choose yet.</span>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div id="score_box" class="rounded border border-sky-200 bg-sky-50 p-3"
+       style="display: {{ 'block' if mode == 'score' else 'none' }}">
+    <div class="text-sm font-medium text-sky-800 mb-2">Unlocks when another level's best score is reached</div>
+    <div class="flex gap-3">
+      <select name="score_level" class="rounded border border-slate-300 px-3 py-2 text-sm flex-1">
+        <option value="">— source level —</option>
+        {% for l in levels %}
+          <option value="{{ l.id }}"
+            {% if rule.get('level_id') == l.id|string %}selected{% endif %}>{{ l.name }}</option>
+        {% endfor %}
+      </select>
+      <input name="min_score" type="number" min="0" placeholder="min score"
+             value="{{ rule.get('min_score', '') }}"
+             class="w-32 rounded border border-slate-300 px-3 py-2 text-sm">
+    </div>
+  </div>
+
+  <div class="flex gap-2 border-t border-slate-100 pt-4">
+    <button class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">
+      {{ 'Save changes' if level else 'Create draft' }}
+    </button>
+    <a href="/admin/levels" class="rounded border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50">Back</a>
+    {% if level %}
+      {% if level.status != 'published' %}
+        <button type="submit" formaction="/admin/levels/{{ level.id }}/publish"
+                class="rounded bg-green-600 px-4 py-2 text-sm text-white hover:bg-green-500">Publish</button>
+      {% else %}
+        <button type="submit" formaction="/admin/levels/{{ level.id }}/unpublish"
+                class="rounded bg-slate-600 px-4 py-2 text-sm text-white hover:bg-slate-500">Unpublish</button>
+      {% endif %}
+      <button type="submit" formaction="/admin/levels/{{ level.id }}/delete"
+              onclick="return confirm('Delete this level? Refused when users have progress on it.')"
+              class="rounded border border-red-300 px-4 py-2 text-sm text-red-600 hover:bg-red-50">Delete</button>
+    {% endif %}
+  </div>
+</form>
+{% endblock %}

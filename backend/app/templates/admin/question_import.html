@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Import questions{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-1">Bulk import questions</h1>
+<p class="text-sm text-slate-500 mb-6">
+  Shared validation engine — CSV and Excel use the exact same rules. All-or-nothing:
+  if any row fails, nothing is imported and you get a row-by-row error report.
+</p>
+
+<div class="rounded-lg bg-white shadow p-5 max-w-3xl">
+  <form method="post" action="/admin/questions/import" enctype="multipart/form-data"
+        class="flex flex-wrap items-end gap-4">
+    <div>
+      <label class="block text-sm font-medium">File (.csv or .xlsx) *</label>
+      <input type="file" name="file" accept=".csv,.xlsx" required
+             class="mt-1 block text-sm file:mr-3 file:rounded file:border-0 file:bg-indigo-50 file:px-3 file:py-1.5 file:text-indigo-700">
+    </div>
+    <div class="w-72">
+      <label class="block text-sm font-medium">Node path <span class="text-xs font-normal text-slate-400">(optional default)</span></label>
+      <input name="node_path" placeholder="algebra/linear-equations"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2 font-mono text-sm">
+    </div>
+    <button class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">Validate &amp; import</button>
+  </form>
+
+  <div class="mt-6 border-t border-slate-100 pt-4">
+    <div class="font-medium text-sm mb-2">CSV / Excel columns</div>
+    <ul class="text-xs text-slate-600 space-y-1 list-disc pl-5">
+      <li><code>node_path</code> — slash-separated slugs, e.g. <code>algebra/linear-equations</code> (optional if default node_path given)</li>
+      <li><code>type</code> — mcq | numeric | true_false | missing_number | calc_challenge</li>
+      <li><code>statement</code> — required</li>
+      <li><code>answer</code> — required; mcq/missing_number answer = exact option text (case-insensitive) or letter</li>
+      <li><code>options</code> — mcq/missing_number, <code>||</code>-separated (in Excel: one cell)</li>
+      <li><code>explanation</code>, <code>hint</code>, <code>difficulty</code> (beginner|intermediate|advanced),
+          <code>time_limit_seconds</code>, <code>marks</code> — optional</li>
+    </ul>
+    <div class="mt-3 rounded bg-slate-50 p-3 text-xs text-slate-600 font-mono whitespace-pre">
+node_path,type,statement,options,answer,explanation,difficulty
+algebra/linear-equations,mcq,Solve: 2x + 3 = 11,x = 4 | x = 5 | x = 6 | x = 7,x = 4,Subtract 3 then divide by 2.,beginner
+algebra/linear-equations,numeric,What is 15% of 240?,,36,0.15 × 240.,beginner
+    </div>
+  </div>
+
+  {% if inserted %}
+    <div class="mt-6 rounded-lg border border-green-200 bg-green-50 p-4">
+      <div class="font-medium text-green-800">Imported {{ inserted }} questions ✓</div>
+    </div>
+  {% endif %}
+
+  {% if report %}
+    <div class="mt-6 rounded-lg border border-red-200 bg-red-50 p-4">
+      <div class="font-medium text-red-800 mb-2">
+        Import failed — {{ report|length }} row error(s), nothing was inserted:
+      </div>
+      <ul class="text-sm text-red-700 space-y-1">
+        {% for e in report %}
+          <li class="font-mono">{{ e }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+  {% if error %}
+    <div class="mt-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{{ error }}</div>
+  {% endif %}
+</div>
+{% endblock %}

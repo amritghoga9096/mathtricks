@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Admin{% endblock %} · MathTricks</title>
+  {# Pinned CDN assets (D-010) — self-host in Phase 19 #}
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.11"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.17.6/dist/cdn.min.js"></script>
+  <style>
+    :root { --brand: #4f46e5; }
+    body { font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800">
+<div class="flex min-h-screen">
+  <aside class="w-60 shrink-0 bg-slate-900 text-slate-200 flex flex-col">
+    <div class="px-4 py-5 border-b border-slate-800">
+      <div class="text-white font-semibold">MathTricks</div>
+      <div class="text-xs text-slate-400">Admin SaaS</div>
+    </div>
+    <nav class="flex-1 px-2 py-3 space-y-1">
+      {% for id, href, label in nav %}
+      <a href="{{ href }}"
+         class="block rounded px-3 py-2 text-sm {% if active == id %}bg-indigo-600 text-white{% else %}hover:bg-slate-800{% endif %}">{{ label }}</a>
+      {% endfor %}
+    </nav>
+    <form method="post" action="/admin/logout" class="p-3 border-t border-slate-800">
+      <button class="w-full rounded bg-slate-800 px-3 py-2 text-sm hover:bg-slate-700">Sign out</button>
+    </form>
+  </aside>
+
+  <main class="flex-1 min-w-0 p-6">
+    {% if error %}
+      <div class="mb-4 rounded border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">{{ error }}</div>
+    {% endif %}
+    {% if saved %}
+      <div class="mb-4 rounded border border-green-300 bg-green-50 px-4 py-3 text-sm text-green-700">Saved: {{ saved }}</div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
+</body>
+</html>

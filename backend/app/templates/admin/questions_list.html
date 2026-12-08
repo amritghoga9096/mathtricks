@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Questions{% endblock %}
+{% block content %}
+<div class="flex items-center justify-between mb-6">
+  <h1 class="text-2xl font-semibold">Question bank <span class="text-sm font-normal text-slate-500">({{ total }})</span></h1>
+  <div class="flex gap-2">
+    <a href="/admin/questions/import"
+       class="rounded border border-slate-300 bg-white px-4 py-2 text-sm hover:bg-slate-50">Import CSV/Excel</a>
+    <a href="/admin/questions/new"
+       class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">New question</a>
+  </div>
+</div>
+
+<form method="get" action="/admin/questions" class="mb-4 flex flex-wrap gap-2">
+  <input name="q" value="{{ q }}" placeholder="Search statement…"
+         class="w-64 rounded border border-slate-300 px-3 py-2 text-sm">
+  <select name="status" class="rounded border border-slate-300 px-3 py-2 text-sm">
+    <option value="">Any status</option>
+    {% for s in ['draft', 'published', 'archived'] %}
+      <option value="{{ s }}" {% if status == s %}selected{% endif %}>{{ s }}</option>
+    {% endfor %}
+  </select>
+  <select name="qtype" class="rounded border border-slate-300 px-3 py-2 text-sm">
+    <option value="">Any type</option>
+    {% for t in types %}
+      <option value="{{ t }}" {% if qtype == t %}selected{% endif %}>{{ t }}</option>
+    {% endfor %}
+  </select>
+  <button class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">Filter</button>
+</form>
+
+<div class="rounded-lg bg-white shadow overflow-x-auto">
+  <table class="w-full text-sm">
+    <thead class="bg-slate-50 text-left text-xs uppercase text-slate-500">
+      <tr>
+        <th class="px-4 py-3">Statement</th><th class="px-4 py-3">Node</th>
+        <th class="px-4 py-3">Type</th><th class="px-4 py-3">Status</th>
+        <th class="px-4 py-3">Ver.</th><th class="px-4 py-3"></th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for r in rows %}
+      <tr class="border-t border-slate-100 hover:bg-slate-50">
+        <td class="px-4 py-2 max-w-md">
+          <a class="text-indigo-600 hover:underline" href="/admin/questions/{{ r.id }}">
+            {{ r.statement[:80] }}{% if r.statement|length > 80 %}…{% endif %}
+          </a>
+        </td>
+        <td class="px-4 py-2 text-xs text-slate-500">
+          {{ node_map[r.node_id].title if r.node_id in node_map else '—' }}
+        </td>
+        <td class="px-4 py-2 text-xs">{{ r.type }}</td>
+        <td class="px-4 py-2">
+          {% if r.status == 'published' %}
+            <span class="rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-700">published</span>
+          {% else %}
+            <span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{{ r.status }}</span>
+          {% endif %}
+        </td>
+        <td class="px-4 py-2 text-xs text-slate-500">v{{ r.content_version }}</td>
+        <td class="px-4 py-2 text-right">
+          <a class="text-indigo-600 text-xs hover:underline" href="/admin/questions/{{ r.id }}">Edit</a>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="px-4 py-6 text-center text-slate-500">No questions match.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if offset > 0 or offset + rows|length < total %}
+<div class="mt-4 flex gap-2">
+  {% if offset > 0 %}
+    <a class="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm"
+       href="/admin/questions?q={{ q }}&status={{ status }}&qtype={{ qtype }}&node={{ node }}&offset={{ offset - 50 if offset > 50 else 0 }}">← Previous</a>
+  {% endif %}
+  {% if offset + rows|length < total %}
+    <a class="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm"
+       href="/admin/questions?q={{ q }}&status={{ status }}&qtype={{ qtype }}&node={{ node }}&offset={{ offset + 50 }}">Next →</a>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

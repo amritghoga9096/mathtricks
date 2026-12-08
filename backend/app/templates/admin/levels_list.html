@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Levels{% endblock %}
+{% block content %}
+{% if error %}
+  <div class="mb-4 rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{{ error }}</div>
+{% endif %}
+<div class="flex items-center justify-between mb-6">
+  <div>
+    <h1 class="text-2xl font-semibold">Levels</h1>
+    <p class="text-sm text-slate-500">Unlock rules decide which levels a student can play</p>
+  </div>
+  <a href="/admin/levels/new"
+     class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">New level</a>
+</div>
+
+<div class="rounded-lg bg-white shadow overflow-x-auto">
+  <table class="w-full text-sm">
+    <thead class="bg-slate-50 text-left text-xs uppercase text-slate-500">
+      <tr>
+        <th class="px-4 py-3">Name</th>
+        <th class="px-4 py-3">Node</th>
+        <th class="px-4 py-3">Unlock rule</th>
+        <th class="px-4 py-3">Qs</th>
+        <th class="px-4 py-3">Pass</th>
+        <th class="px-4 py-3">Status</th>
+        <th class="px-4 py-3"></th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for l in levels %}
+      <tr class="border-t border-slate-100 hover:bg-slate-50">
+        <td class="px-4 py-2">
+          <a class="text-indigo-600 hover:underline font-medium"
+             href="/admin/levels/{{ l.id }}">{{ l.name }}</a>
+          <span class="text-xs text-slate-400 ml-1">v{{ l.content_version }}</span>
+        </td>
+        <td class="px-4 py-2 text-xs text-slate-500">
+          {{ node_map[l.node_id].title if l.node_id in node_map else '—' }}
+        </td>
+        <td class="px-4 py-2 text-xs">
+          {% set mode = (l.unlock_rule or {}).get('mode', 'always') %}
+          {% if mode == 'prerequisites' %}
+            <span class="rounded bg-amber-100 px-2 py-0.5 text-amber-700">prereq ×{{ (l.unlock_rule.levels or [])|length }}</span>
+          {% elif mode == 'score' %}
+            <span class="rounded bg-sky-100 px-2 py-0.5 text-sky-700">score ≥ {{ l.unlock_rule.min_score }}</span>
+          {% else %}
+            <span class="rounded bg-slate-100 px-2 py-0.5 text-slate-600">always</span>
+          {% endif %}
+        </td>
+        <td class="px-4 py-2 text-xs">{{ l.question_count }}</td>
+        <td class="px-4 py-2 text-xs">{{ l.min_accuracy_pct }}% / {{ l.min_passing_score }}</td>
+        <td class="px-4 py-2">
+          {% if l.status == 'published' %}
+            <span class="rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-700">published</span>
+          {% else %}
+            <span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">draft</span>
+          {% endif %}
+        </td>
+        <td class="px-4 py-2 text-right">
+          <a class="text-indigo-600 text-xs hover:underline" href="/admin/levels/{{ l.id }}">Edit</a>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="px-4 py-6 text-center text-slate-500">No levels yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

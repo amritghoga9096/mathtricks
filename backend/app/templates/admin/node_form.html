@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}New node{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-1">Create content node</h1>
+{% if error %}
+  <div class="mb-4 rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{{ error }}</div>
+{% endif %}
+<p class="text-sm text-slate-500 mb-6">
+  {% if parent %}
+    Parent: <a class="text-indigo-600" href="/admin/content/{{ parent.id }}">{{ parent.title }}</a>
+    → type will be <strong>{{ suggested_type }}</strong>
+  {% else %}
+    Root level → type will be <strong>category</strong>
+  {% endif %}
+</p>
+
+<form method="post" action="/admin/content/new" class="max-w-xl rounded-lg bg-white shadow p-5 space-y-4">
+  {% if parent %}<input type="hidden" name="parent" value="{{ parent.id }}">{% endif %}
+  <div>
+    <label class="block text-sm font-medium">Title *</label>
+    <input name="title" required class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+  </div>
+  <div>
+    <label class="block text-sm font-medium">Slug</label>
+    <input name="slug" placeholder="auto from title"
+           class="mt-1 w-full rounded border border-slate-300 px-3 py-2 font-mono text-sm">
+  </div>
+  <div>
+    <label class="block text-sm font-medium">Description</label>
+    <textarea name="description" rows="3"
+              class="mt-1 w-full rounded border border-slate-300 px-3 py-2"></textarea>
+  </div>
+  <div class="grid grid-cols-3 gap-3">
+    <div>
+      <label class="block text-sm font-medium">Difficulty</label>
+      <select name="difficulty" class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+        <option value="">—</option>
+        {% for d in difficulties %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Est. minutes</label>
+      <input name="estimated_minutes" type="number" min="1"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Display order</label>
+      <input name="display_order" type="number" value="0"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+  </div>
+  <button class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">Create</button>
+  <a href="/admin/content" class="ml-3 text-sm text-slate-500 hover:underline">Cancel</a>
+</form>
+{% endblock %}

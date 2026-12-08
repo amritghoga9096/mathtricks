@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Content{% endblock %}
+{% macro render_nodes(nodes, depth) %}
+<ul class="{% if depth > 0 %}ml-5 border-l border-slate-200 pl-3{% endif %}">
+  {% for n in nodes %}
+  <li class="py-1">
+    <a href="/admin/content/{{ n.id }}" class="hover:text-indigo-600">
+      <span class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] uppercase text-slate-500 mr-1">{{ n.type[:4] }}</span>
+      <span class="font-medium">{{ n.title }}</span>
+      <span class="text-xs text-slate-400">/{{ n.slug }}</span>
+    </a>
+    {% if n.status == 'published' %}
+      <span class="rounded-full bg-green-100 px-2 py-0.5 text-[10px] text-green-700 ml-1">v{{ n.content_version }}</span>
+    {% else %}
+      <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-500 ml-1">draft</span>
+    {% endif %}
+    {% if n.children %}
+      {{ render_nodes(n.children, depth + 1) }}
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+{% block content %}
+{% if error %}
+  <div class="mb-4 rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{{ error }}</div>
+{% endif %}
+<div class="flex items-center justify-between mb-6">
+  <div>
+    <h1 class="text-2xl font-semibold">Mathematics content</h1>
+    <p class="text-sm text-slate-500">Flexible tree: category → subcategory → topic → subtopic</p>
+  </div>
+  <a href="/admin/content/new"
+     class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">New category</a>
+</div>
+
+<div class="rounded-lg bg-white shadow p-4">
+  {% if tree %}
+    {{ render_nodes(tree, 0) }}
+  {% else %}
+    <p class="text-slate-500 text-sm">No content yet — create your first category.</p>
+  {% endif %}
+</div>
+{% endblock %}

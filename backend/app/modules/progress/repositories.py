@@ -1,0 +1,141 @@
+"""Progress data access — levels, prerequisites, sessions, attempts."""
+
+import uuid
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db.models.content import ContentNode, Question
+from app.db.models.progress import (
+    Attempt,
+    Level,
+    LevelPrerequisite,
+    PracticeSession,
+    UserLevelProgress,
+)
+
+
+def get_level(db: Session, level_id: uuid.UUID) -> Level | None:
+    return db.execute(
+        select(Level).where(Level.id == level_id)
+    ).scalar_one_or_none()
+
+
+def list_levels(
+    db: Session,
+    status: str | None = None,
+    node_id: uuid.UUID | None = None,
+) -> list[Level]:
+    stmt = select(Level)
+    if status:
+        stmt = stmt.where(Level.status == status)
+    if node_id:
+        stmt = stmt.where(Level.node_id == node_id)
+    stmt = stmt.order_by(Level.display_order, Level.name)
+    return list(db.execute(stmt).scalars().all())
+
+
+def get_prereq_ids(db: Session, level_id: uuid.UUID) -> list[uuid.UUID]:
+    rows = db.execute(
+        select(LevelPrerequisite.prereq_level_id).where(
+            LevelPrerequisite.level_id == level_id
+        )
+    ).scalars().all()
+    return list(rows)
+
+
+def all_prereq_edges(db: Session) -> dict[uuid.UUID, list[uuid.UUID]]:
+    rows = db.execute(select(LevelPrerequisite)).scalars().all()
+    edges: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for row in rows:
+        edges.setdefault(row.level_id, []).append(row.prereq_level_id)
+    return edges
+
+
+def get_progress(
+    db: Session, user_id: uuid.UUID, level_id: uuid.UUID
+) -> UserLevelProgress | None:
+    return db.execute(
+        select(UserLevelProgress).where(
+            UserLevelProgress.user_id == user_id,
+            UserLevelProgress.level_id == level_id,
+        )
+    ).scalar_one_or_none()
+
+
+def progress_map(db: Session, user_id: uuid.UUID) -> dict[uuid.UUID, UserLevelProgress]:
+    rows = db.execute(
+        select(UserLevelProgress).where(UserLevelProgress.user_id == user_id)
+    ).scalars().all()
+    return {row.level_id: row for row in rows}
+
+
+def get_session(db: Session, session_id: uuid.UUID) -> PracticeSession | None:
+    return db.execute(
+        select(PracticeSession).where(PracticeSession.id == session_id)
+    ).scalar_one_or_none()
+
+
+def active_session(db: Session, user_id: uuid.UUID) -> PracticeSession | None:
+    return db.execute(
+        select(PracticeSession).where(
+            PracticeSession.user_id == user_id,
+            PracticeSession.status == "in_progress",
+        )
+        .order_by(PracticeSession.started_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def find_attempt_by_event(
+    db: Session, user_id: uuid.UUID, event_id: uuid.UUID
+) -> Attempt | None:
+    return db.execute(
+        select(Attempt).where(
+            Attempt.user_id == user_id, Attempt.event_id == event_id
+        )
+    ).scalar_one_or_none()
+
+
+def session_attempts(db: Session, session_id: uuid.UUID) -> list[Attempt]:
+    return list(
+        db.execute(
+            select(Attempt)
+            .where(Attempt.session_id == session_id)
+            .order_by(Attempt.answered_at)
+        ).scalars().all()
+    )
+
+
+def descendant_node_ids(db: Session, root_id: uuid.UUID) -> set[uuid.UUID]:
+    """root + all descendants (iterative BFS over the content tree)."""
+    seen: set[uuid.UUID] = {root_id}
+    frontier = [root_id]
+    while frontier:
+        children = list(
+            db.execute(
+                select(ContentNode.id).where(
+                    ContentNode.parent_id.in_(frontier),
+                    ContentNode.deleted_at.is_(None),
+                )
+            ).scalars().all()
+        )
+        frontier = [c for c in children if c not in seen]
+        seen.update(frontier)
+    return seen
+
+
+def published_questions_in(
+    db: Session, node_ids: set[uuid.UUID]
+) -> list[Question]:
+    if not node_ids:
+        return []
+    return list(
+        db.execute(
+            select(Question).where(
+                Question.node_id.in_(node_ids),
+                Question.status == "published",
+                Question.deleted_at.is_(None),
+            )
+        ).scalars().all()
+    )

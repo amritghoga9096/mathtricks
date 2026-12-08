@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}Question{% endblock %}
+{% macro text_input(label, name, value, attrs='') %}
+  <div>
+    <label class="block text-sm font-medium">{{ label }}</label>
+    <textarea name="{{ name }}" rows="3" {{ attrs }}
+              class="mt-1 w-full rounded border border-slate-300 px-3 py-2">{{ value or '' }}</textarea>
+  </div>
+{% endmacro %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-1">{{ 'Edit' if question else 'New' }} question</h1>
+{% if error %}
+  <div class="mb-4 rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{{ error }}</div>
+{% endif %}
+{% if saved %}
+  <div class="mb-4 rounded border border-green-200 bg-green-50 px-4 py-2 text-sm text-green-700">Saved: {{ saved }}</div>
+{% endif %}
+<p class="text-sm text-slate-500 mb-6">
+  Type-specific fields: <strong>mcq / missing_number</strong> → newline options, answer = exact option
+  text or letter; <strong>numeric/calc_challenge</strong> → answer = number, optional tolerance;
+  <strong>true_false</strong> → answer true/false.
+</p>
+
+<form method="post" action="{{ '/admin/questions/' ~ question.id if question else '/admin/questions/new' }}"
+      class="max-w-2xl rounded-lg bg-white shadow p-5 space-y-4">
+  <div>
+    <label class="block text-sm font-medium">Node (topic/subtopic) *</label>
+    <select name="node_id" required class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+      <option value="">— choose —</option>
+      {% for o in node_options %}
+        <option value="{{ o.id }}" {% if (question and question.node_id|string == o.id) or (preselected_node == o.id) %}selected{% endif %}>
+          {{ '· ' * o.depth }}{{ o.title }} ({{ o.type }})
+        </option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div class="grid grid-cols-2 gap-3">
+    <div>
+      <label class="block text-sm font-medium">Type *</label>
+      <select name="type" required id="qtype"
+              class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+        {% for t in types %}
+          <option value="{{ t }}" {% if question and question.type == t %}selected{% endif %}>{{ t }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Difficulty</label>
+      <select name="difficulty" class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+        <option value="">—</option>
+        {% for d in difficulties %}
+          <option value="{{ d }}" {% if question and question.difficulty == d %}selected{% endif %}>{{ d }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+
+  <div>
+    <label class="block text-sm font-medium">Statement * <span class="text-xs font-normal text-slate-400">(use ____ for missing_number)</span></label>
+    <textarea name="statement" rows="3" required
+              class="mt-1 w-full rounded border border-slate-300 px-3 py-2">{{ question.statement if question else '' }}</textarea>
+  </div>
+
+  <div>
+    <label class="block text-sm font-medium">Options <span class="text-xs font-normal text-slate-400">(mcq only — one per line)</span></label>
+    <textarea name="options" rows="4"
+              class="mt-1 w-full rounded border border-slate-300 px-3 py-2 font-mono text-sm">{{ options_text }}</textarea>
+  </div>
+
+  <div class="grid grid-cols-2 gap-3">
+    <div>
+      <label class="block text-sm font-medium">Answer *</label>
+      <input name="answer" required value="{{ answer_raw }}"
+             placeholder="mcq: exact option or letter · numeric: 12.5 · tf: true"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Tolerance <span class="text-xs font-normal text-slate-400">(numeric/calc)</span></label>
+      <input name="tolerance" type="number" step="any" min="0" value="{{ tolerance }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+  </div>
+
+  {{ text_input('Explanation (shown after answering)', 'explanation', question.explanation if question else '') }}
+  {{ text_input('Hint (optional)', 'hint', question.hint if question else '') }}
+
+  <div class="grid grid-cols-3 gap-3">
+    <div>
+      <label class="block text-sm font-medium">Time limit (s)</label>
+      <input name="time_limit_seconds" type="number" min="10" value="{{ question.time_limit_seconds if question else 60 }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Marks</label>
+      <input name="marks" type="number" step="any" min="1" value="{{ question.marks if question else 1 }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Language</label>
+      <input name="language" value="{{ question.language if question else 'hi' }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    </div>
+  </div>
+
+  <div class="flex gap-2">
+    <button class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">
+      {{ 'Save changes' if question else 'Create draft' }}
+    </button>
+    {% if question %}
+      <a href="/admin/questions" class="rounded border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50">Cancel</a>
+    {% else %}
+      <a href="/admin/questions" class="rounded border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50">Back</a>
+    {% endif %}
+  </div>
+  {% if question %}
+  <p class="border-t border-slate-100 pt-4 text-xs text-slate-500">
+    version v{{ question.content_version }} ·
+    <button type="submit" formaction="/admin/questions/{{ question.id }}/duplicate" name="save_type" value="duplicate"
+            class="text-indigo-600 hover:underline">Duplicate as draft</button> ·
+    {% if question.status != 'published' %}
+      <button type="submit" formaction="/admin/questions/{{ question.id }}/publish"
+              class="text-green-700 hover:underline">Publish</button>
+    {% else %}
+      <button type="submit" formaction="/admin/questions/{{ question.id }}/unpublish"
+              class="text-slate-600 hover:underline">Unpublish</button>
+    {% endif %}
+    <button type="submit" formaction="/admin/questions/{{ question.id }}/delete"
+            onclick="return confirm('Delete this question?')"
+            class="text-red-600 hover:underline">Delete</button>
+  </p>
+  {% endif %}
+</form>
+{% endblock %}

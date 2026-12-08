@@ -1,0 +1,581 @@
+# PROJECT DECISIONS
+
+Append-only decision log. Previous decisions are never silently overwritten;
+changes are recorded as new entries with reasons.
+
+**Status:** Phase 0 — Product Discovery (Approved)
+
+---
+
+## D-001 — Primary Target Audience
+
+- **Date:** 2026-12-08
+- **Decision:** Primary audience = competitive exam aspirants. Platform usable
+  by everyone (school students, general learners).
+- **Reason:** Largest paying segment for calculation-speed products; secondary
+  audiences keep long-term retention and content reuse high.
+- **Impact:** UX prioritises speed/accuracy; content prioritises calculation
+  topics; branding is "exam-friendly", not "exam-only".
+- **Approved by:** User (custom response: "specially for aspirants but use
+  everywhere").
+
+## D-002 — Core Loop
+
+- **Date:** 2026-12-08
+- **Decision:** Hybrid core loop — level-based progression (primary backbone)
+  + free practice/timed sprints (secondary), sharing one attempt/reward
+  pipeline.
+- **Reason:** Levels give retention; free practice lets aspirants jump to weak
+  topics. A single pipeline avoids a second fraud surface.
+- **Impact:** Phases 7, 8, 11 slightly larger; offline design must handle both
+  modes.
+- **Approved by:** User (selected "hybrid").
+
+## D-003 — Monetization Priority
+
+- **Date:** 2026-12-08
+- **Decision:**
+  1. MVP: ads (banner + session-boundary interstitials, frequency-capped)
+  2. v1.x: subscriptions ("ad-free + premium" hook; Play Billing/StoreKit)
+  3. v2.x: digital products
+- **Additional rules:** No interstitials mid-practice; rewarded-ad rewards
+  server-verified only; offline practice never requires ads; payment
+  verification backend-only.
+- **Reason:** Ads monetise from day one with lowest friction and technical
+  risk; subscriptions need trust and content depth; digital products need a
+  content factory.
+- **Approved by:** User ("jo tumhe sahi lagta hai... add krdo").
+
+## D-004 — Multi-Tenancy Sequencing
+
+- **Date:** 2026-12-08
+- **Decision:** Tenant scoping (`organization_id`, permission model) designed
+  into the schema from Phase 2. Org-facing features ship in Phase 17, not MVP.
+- **Reason:** Retrofitting tenant isolation after launch requires painful
+  migrations across every table; shipping org features in MVP delays launch
+  30–40%.
+- **Approved by:** User ("jo sahi lgtaa hai voh add krdo").
+
+## D-005 — Launch Platform Sequence
+
+- **Date:** 2026-12-08
+- **Decision:** v1.0 = Android + Flutter Web. iOS = v1.x, after Apple
+  Developer account and Mac build availability. Codebase supports all three
+  from day one.
+- **Reason:** Play Store approval is fast; Web needs no approval; iOS needs
+  $99/year account, Mac builder and 1–7 day review.
+- **Approved by:** User ("android and web, ios baad main").
+
+## D-006 — MVP Scope
+
+- **Date:** 2026-12-08
+- **Decision:** Lean MVP (see PROJECT_VISION.md §7). In: auth, offline
+  download/practice, hybrid loop, XP/coins/badges, basic leaderboard, ads,
+  CMS-lite, admin foundation. Out: subscriptions, digital products, push
+  notifications, full CMS/blog, org SaaS, advanced analytics, store listing
+  management, iOS release.
+- **Reason:** Full spec at launch delays release beyond the market window and
+  inflates Phase 18 testing.
+- **Approved by:** User (selected "lean_mvp").
+
+## D-007 — Phase 0 Approval
+
+- **Date:** 2026-12-08
+- **Decision:** Phase 0 (Product Discovery) completed and approved; Phase 1
+  (System Architecture and Technical Planning) may begin.
+- **Approved by:** User ("continue").
+
+## D-008 — Deployment Context
+
+- **Date:** 2026-12-08
+- **Decision:** Single VPS + Docker Compose for MVP (FastAPI, PostgreSQL,
+  Redis, Nginx, Celery worker/beat on one host; S3-compatible object
+  storage). Vertical scaling first; managed DB migration later is a config
+  change, not a rewrite. Provider/runbook finalised in Phase 19.
+- **Reason:** Most economical option consistent with modular monolith and
+  the "economical without sacrificing security" rule; ~$10–20/maah to start.
+- **Approved by:** User deferred recommendation ("tumhe jo thik lgtaa hai").
+
+## D-009 — Language Scope (MVP)
+
+- **Date:** 2026-12-08
+- **Decision:** English only for MVP (UI + content). Schema carries a
+  `language` field from Phase 2 (translation-ready design); Hindi
+  translation deferred until the content pipeline is stable.
+- **Reason:** 2× content and QA cost otherwise; launch speed.
+- **Approved by:** User (selected "english_only").
+
+## D-010 — Pinned Technology Stack (Verified 2026-12-08)
+
+- **Date:** 2026-12-08
+- **Decision:** Full stack pinned in SYSTEM_ARCHITECTURE.md §2:
+  Python 3.14 · FastAPI 0.165.2 · Uvicorn 0.56.0 · Pydantic 2.14.4 ·
+  SQLAlchemy 2.1.10 · Alembic 1.20.1 · psycopg 3.3.9 · redis-py 8.2.0 ·
+  Celery 5.7.0 · argon2-cffi 25.1.0 · PyJWT 2.15.1 · Jinja2 3.1.6 ·
+  HTMX 2.0.11 · Tailwind 4.3.5 · Alpine 3.17.6 · Chart.js 4.6.3 ·
+  Flutter 3.50.2 · Drift 2.35.4. Dart packages pinned at Phase 10 via pub
+  resolution against the pinned SDK (no invented versions).
+- **Reason:** All versions verified against PyPI/npm/GitHub on 2026-12-08;
+  Python 3.14 support confirmed via package classifiers.
+- **Approved by:** User ("tuhme jo thik lgtaa hai voh kardo").
+
+## D-011 — Background Job System
+
+- **Date:** 2026-12-08
+- **Decision:** Celery 5.7.0 with Redis broker. **arq rejected.**
+- **Reason:** arq's PyPI page states "In maintenance only mode" — unsuitable
+  for a platform intended to run for many years. Celery is actively
+  maintained (5.7.0) and battle-tested; extra weight acceptable on a single
+  VPS.
+- **Approved by:** User (as part of D-010 stack approval).
+
+## D-012 — PostgreSQL Major Version
+
+- **Date:** 2026-12-08
+- **Decision:** PostgreSQL **18** (current minor 18.7), not 19.
+- **Reason:** PG 19 was released 2026-11-19 (19 days before this decision) —
+  too fresh for a production foundation. PG 18 is ~1 year mature, supported
+  to 2030, and standard `pg_upgrade` to 19 remains available later.
+- **Approved by:** User (as part of D-010 stack approval).
+
+## D-013 — Offline Local Database
+
+- **Date:** 2026-12-08
+- **Decision:** Drift (SQLite) for Flutter offline storage.
+- **Reason:** Actively maintained (2.35.4, Nov 2026), typed queries,
+  first-class migrations, and works on Android/iOS **and** Flutter Web
+  (IndexedDB/WASM). `sqflite` lacks Web support and is rejected.
+- **Approved by:** User (as part of D-010 stack approval).
+
+## D-014 — Phase 1 Approval
+
+- **Date:** 2026-12-08
+- **Decision:** Phase 1 (System Architecture and Technical Planning)
+  completed; SYSTEM_ARCHITECTURE.md and OFFLINE_SYNC_DESIGN.md approved;
+  Phase 2 (Database Design) may begin.
+- **Approved by:** User ("continue").
+
+## D-015 — Content Hierarchy Model
+
+- **Date:** 2026-12-08
+- **Decision:** Flexible tree — single `content_nodes` table with
+  `parent_id` + `type` (`category`/`subcategory`/`topic`/`subtopic`).
+  Spec's four levels are type values, not separate tables/columns.
+- **Reason:** Admin can add deeper or new level types later without schema
+  migration; matches spec's "categories are suggested, not fixed".
+- **Approved by:** User (selected "flexible_tree").
+
+## D-016 — Phase 2 Approval
+
+- **Date:** 2026-12-08
+- **Decision:** Phase 2 (Database Design) completed — DATABASE_SCHEMA.md
+  with ER diagrams, all spec entities, indexes/constraints, RLS strategy
+  and Alembic migration plan; approved; Phase 3 may begin.
+- **Approved by:** User ("continue").
+
+## D-017 — Repository Structure
+
+- **Date:** 2026-12-08
+- **Decision:** **Monorepo** — `backend/`, `app/` (Flutter, Phase 10),
+  `nginx/`, docs and docker-compose in one repository. Independent CI jobs
+  per folder.
+- **Reason:** One CI pipeline, one PR for cross-cutting changes, API
+  contract always in sync — practical for a small team.
+- **Approved by:** User (selected "monorepo").
+
+## D-018 — Phase 3 Implementation Notes
+
+- **Date:** 2026-12-08
+- **Decisions:**
+  1. **Incremental migrations:** migration `0001` creates `users` +
+     `organizations` only; remaining Phase 2 tables arrive with their
+     owning phases (auth → Phase 4, content → Phase 6, …). Keeps each
+     migration reviewable.
+  2. **Email uniqueness:** implemented as `TEXT` + unique index on
+     `lower(email)` instead of the `citext` extension — functionally
+     identical, zero extension dependency (documented deviation from
+     DATABASE_SCHEMA §2.1).
+  3. **UUIDv7:** generated in application code (`app/core/ids.py`, RFC 9562)
+     — works on the Python 3.11 test floor; stdlib `uuid.uuid7` can replace
+     it when runtime is 3.14-only.
+  4. **Sandbox verification limits:** the planning sandbox has no Docker/
+     PostgreSQL/Redis (package mirrors blocked). Executed here: ruff,
+     14 unit tests (1 DB test skipped by design), alembic history + offline
+     SQL generation, app import/boot via TestClient. Full-stack verification
+     (`docker compose up`, `alembic upgrade head` against PG, readyz=200)
+     runs on the dev machine per ENVIRONMENT_SETUP.md — reported honestly,
+     not claimed.
+- **Approved by:** User ("continue" — phase approval pending, see D-019).
+
+## D-019 — Phase 3 Approval
+
+- **Date:** 2026-12-08
+- **Decision:** Phase 3 (Development Environment and Backend Foundation)
+  completed and approved; Phase 4 (Authentication and Security Foundation)
+  may begin.
+- **Approved by:** User ("continue").
+
+## D-020 — Apple Sign-In Timing
+
+- **Date:** 2026-12-08
+- **Decision:** Apple Sign-In is **deferred to the iOS release phase (v1.x)**.
+  Phase 4 implements Google Sign-In only (server-side JWKS/RS256
+  verification, fully tested).
+- **Reason:** Apple Sign-In requires an Apple Developer account and app
+  capability that only exist with the iOS build (D-005). Implementing it
+  earlier would ship untestable code — forbidden by the no-fake-integrations
+  rule.
+- **Approved by:** User (selected "apple_later").
+
+## D-021 — Authentication Policy Details (Phase 4)
+
+- **Date:** 2026-12-08
+- **Decisions:**
+  1. Users may log in **before** email verification; `email_verified` is
+     exposed on the profile and will gate monetization features later.
+  2. Privileged roles (all except `student`) **must** use
+     `/api/v1/auth/admin/login`; the student login rejects them with 403.
+  3. TOTP MFA is implemented and enforced-capable via
+     `REQUIRE_ADMIN_MFA` (default false until admins enroll; flip in
+     Phase 5). TOTP secrets stored AES-256-GCM encrypted (ciphertext +
+     nonce columns), master key = env-derived, never in DB.
+  4. Refresh tokens: opaque, SHA-256 at rest, single-use rotation, reuse
+     detection revokes the whole family; access tokens die immediately
+     with their family (checked per request).
+  5. Password reset revokes all sessions. Rate limits: login 5/min,
+     register 5/hr, forgot 3/5min per IP (memory fallback if Redis down;
+     documented fail-open).
+
+## D-022 — Test Infrastructure for Services
+
+- **Date:** 2026-12-08
+- **Decision:** Full test suite runs against a **real PostgreSQL** started
+  embedded via the `pgserver` PyPI package (bundles PostgreSQL 16.2) when
+  `TEST_DATABASE_URL` is not provided. Production remains PostgreSQL 18
+  (D-012); schema uses only features present in both (no pg18-only DDL;
+  app-side UUIDv7).
+- **Also:** email tests capture the `log` backend (dev transport, labelled
+  as such — SMTP is the real transport); Google tests use real RS256 with
+  injected test keys (real crypto, injected JWKS — not a mocked
+  verification path).
+- **Approved by:** User (recorded with Phase 4 execution).
+
+## D-023 — Phase 4 Approval
+
+- **Date:** 2026-12-08
+- **Decision:** Phase 4 (Authentication and Security Foundation) completed
+  and approved; Phase 5 (Admin SaaS Foundation) may begin.
+- **Approved by:** User ("continue").
+
+## D-024 — Admin Hosting Path
+
+- **Date:** 2026-12-08
+- **Decision:** Admin SaaS served on the **same domain under `/admin/`**
+  (path-based). Single TLS cert, single Nginx, no CORS, same-origin
+  cookies. Subdomain migration later = config change only.
+- **Approved by:** User (selected "path_based").
+
+## D-025 — Admin Session Design (Phase 5)
+
+- **Date:** 2026-12-08
+- **Decisions:**
+  1. Admin web session = HttpOnly cookie (`Path=/admin`, `SameSite=Lax`,
+     `Secure` in production) containing a signed JWT (`typ=admin_web`,
+     12h) bound to a revocable session-family row — logout/suspend revoke
+     instantly (same mechanism as API refresh families).
+  2. CSRF protection = Origin-header check on all admin POSTs (must match
+     request origin; absent Origin allowed for non-browser clients).
+     Forms are plain HTML — work without JavaScript.
+  3. MFA second step renders inside the login form (hidden `mfa_token`).
+  4. UI assets (Tailwind browser v4, HTMX 2.0.11, Alpine 3.17.6) load from
+     pinned CDN URLs — self-host in Phase 19. Admin is authenticated,
+     non-SEO, so CDN use does not violate the server-rendered rule.
+  5. Secrets vault is write-only end to end: form field, encrypted at
+     rest (AES-256-GCM), audit records key + operation only.
+
+## D-026 — Phase 5 Approval
+
+- **Date:** 2026-12-08
+- **Decision:** Phase 5 (Admin SaaS Foundation) completed. Approval to
+  proceed to Phase 6 (Mathematics Content Engine).
+- **Status:** ✅ approved (user replied "continue")
+
+## D-027 — Bulk Import Format (Phase 6)
+
+- **Date:** 2026-12-08
+- **Decision:**
+  1. Bulk question import supports **both CSV and Excel (.xlsx)** —
+     chosen via user selection (`csv_and_excel`).
+  2. Both formats flow through **one shared validation engine**
+     (`app/modules/content/validators.py`): identical rules for manual
+     forms and imports — type-specific answers, option matching,
+     difficulty/time/marks parsing, node-path resolution.
+  3. Excel support via **openpyxl 3.1.5** (verified on PyPI; requires
+     Python ≥3.8) — pinned in `backend/requirements.txt`.
+  4. Import is **all-or-nothing**: any invalid row rejects the whole
+     file with a row-numbered error report (`row N: …`); valid imports
+     insert questions as `draft` with `source="import"`.
+  5. Required columns: `node_path`, `type`, `statement`, `answer`;
+     optional: `options` (`||`-separated), `explanation`, `hint`,
+     `difficulty`, `time_limit_seconds`, `marks`, `tolerance`.
+
+## D-028 — Phase 6 Approval
+
+- **Date:** 2026-12-08
+- **Decision:** Phase 6 (Mathematics Content Engine) completed — tree
+  CRUD, question bank, CSV+Excel import via shared engine (D-027),
+  publishing + versioning, published-only APIs, `content.manage` gates.
+  Approval to proceed to Phase 7.
+- **Status:** ✅ approved (user replied "continue")
+
+## D-029 — Phase 7 Scope: Progress & Level Unlock Engine
+
+- **Date:** 2026-12-08
+- **Decision:** Phase 7 = Progress & Level Unlock Engine:
+  1. User progress tracking — practice sessions, immutable per-question
+     attempts, level progress rows (best score/accuracy, attempts).
+  2. Level unlock rules from `levels.unlock_rule` JSONB —
+     `{"mode":"prerequisites","levels":[…]}` and
+     `{"mode":"score","level_id":…,"min_score":…}`; no rule = always
+     unlocked. Locked state is **derived on read** (never stored).
+  3. Server-authoritative unlocks: client can never mark completion —
+     offline provisional/confirm flow stays per OFFLINE_SYNC_DESIGN
+     (Phase 9).
+  4. Free-practice attempt logging (`mode=free` sessions).
+  5. Unlock-bypass tests are the phase gate (TESTING_GUIDE).
+- **Status:** ✅ approved (ask_user selection: progress_unlock)
+
+## D-030 — Attempt Flow & Level Admin (Phase 7)
+
+- **Date:** 2026-12-08
+- **Decision:** Approved by default (user: "jo tumhee sahi lgtaa hai"):
+  1. **Session-based flow:** `POST /sessions` (mode `level` | `free`) →
+     per-question `POST /sessions/{id}/answer` — server validates the
+     answer itself against `questions.answer` (client never submits
+     `is_correct`; that is the bypass protection) → immutable `attempts`
+     row + session counters → `POST /sessions/{id}/complete` derives
+     completion from `min_passing_score` + `min_accuracy_pct` and
+     returns newly unlocked levels. Modes `sprint`/`daily_challenge`
+     come in later phases.
+  2. **Idempotency:** `UNIQUE(user_id, event_id)` on attempts — repeated
+     answer submissions return the stored attempt, no double counting.
+  3. **Admin levels CRUD** ships in this phase, gated `content.manage`
+     (+ CSRF, audited) — consistent with Phase 6 content governance.
+  4. `level_prerequisites` table is authoritative for prerequisite
+     edges; `unlock_rule.mode` decides how unlock is evaluated (edges
+     are written from the rule on save). Cycles rejected at service
+     layer.
+  5. XP/coin rewards are stored on level config now but **dispensed in
+     Phase 8** (gamification ledgers); streaks also Phase 8.
+- **Status:** ✅ approved-by-default
+
+## D-031 — Phase 7 Approval
+
+- **Date:** 2026-12-08
+- **Decision:** Phase 7 (Progress & Level Unlock Engine) completed —
+  session flow, server-validated immutable attempts, derived
+  completion + unlocks (prerequisites/score), unlock-bypass gate
+  passed, admin levels CRUD. Approval to proceed to Phase 8
+  (Rewards & Achievements).
+- **Status:** ✅ approved (user replied "continue")
+
+## D-032 — Phase 8 Scope: Core Rewards (Gamification)
+
+- **Date:** 2026-12-08
+- **Decision:** Phase 8 = Core Rewards, schema §5 subset:
+  1. `xp_ledger` / `coin_ledger` — append-only, `balance_after`
+     running balance, `UNIQUE(event_id)` partial index = double rewards
+     impossible (the phase gate: duplicate-reward tests).
+  2. Phase 7 level `xp_reward` / `coin_reward` actually credited on
+     level completion (`reason='level_complete'`, `source_type=
+     'session'`, deterministic event_id per session).
+  3. `user_streaks` — daily + weekly, updated on session completion
+     using **server date only** (`processed_at`/UTC — conflict rules
+     per OFFLINE_SYNC_DESIGN).
+  4. `badges` / `achievements` definition tables with machine-readable
+     `condition` JSONB (supported: `streak_days`, `xp_total`,
+     `levels_completed`), granted server-side with idempotent
+     `event_id`; unknown condition types are skipped, never awarded.
+  5. Missions, challenges, leaderboards are **out of scope** (need
+     scheduling/Celery — later phase).
+- **Status:** ✅ approved (ask_user selection: core_rewards)
+
+## D-033 — Phase 8 Implementation Defaults
+
+- **Date:** 2026-12-08
+- **Decision:** Approved-by-default implementation choices (user
+  deferred): streak trigger = session completion (level + free);
+  badge/achievement admin CRUD at `/admin/badges` and
+  `/admin/achievements` gated `content.manage` + CSRF + audited;
+  app endpoint `GET /api/v1/me/rewards` (balances, streak, granted
+  badges/achievements); server UTC date for streak boundaries;
+  XP is earn-only (CHECK delta > 0); coin spends arrive with the shop
+  (reason allowlist already in schema CHECK).
+- **Status:** ✅ approved-by-default
+
+### D-034 — PHASE 8 APPROVED (user explicit: "continue")
+Core rewards shipped: ledgers + duplicate-reward gate + level reward
+crediting + streaks + badges/achievements + admin CRUD + /me/rewards
+API. pytest 88 passed, ruff clean, commit `537e8bc`. → Phase 9 open.
+
+### D-035 — PHASE 9 SCOPE: Offline Sync Foundation (recommended, see user prompt)
+Sync contracts from OFFLINE_SYNC_DESIGN.md: provisional→confirmed flow,
+idempotent event ingest, conflict rules. Confirm with user before build.
+
+### D-036 — PHASE 9 SCOPE: Offline Sync Foundation — contracts + ATTEMPT ingest
+(user answer: "jo tuhje sahi lagta hai voh kardo" → approved-by-default
+of recommended option). sync_events table (idempotent), POST
+/api/v1/sync/events batch with per-event results (ATTEMPT → server
+session+attempt+completion+rewards via existing engines; PREFERENCE
+applied; PROGRESS/ANALYTIC ack+store), GET /sync/status, GET
+/sync/changes full-state snapshot (progress/unlocks/rewards/content
+versions). Download-ticket (object storage) + Flutter sync engine =
+later phases.
+
+### D-037 — PHASE 9 DEFAULTS (approved-by-default)
+Changes endpoint returns FULL per-user state (not deltas — payload is
+tiny; `since` accepted as client watermark, documented). seq stored per
+event, ordering enforced by client batching (no server-side seq
+rejection in MVP; device_id stored for future). Rejected events kept in
+table as quarantine record (status=rejected + reason), never retried
+blindly. PREFERENCE allowlist: timezone (IANA validated), preferred_
+language (pattern validated), settings (shallow JSON merge).
+
+### D-038 — PHASE 10 SCOPE: Flutter Foundation (user selected "full_scaffold")
+Full app/ foundation per SYSTEM_ARCHITECTURE §4.1: pubspec with
+GitHub-verified version constraints (Drift 2.35.4 exact per D-010),
+analysis_options, main.dart, router/theme/DI skeleton, core/network
+(Dio + auth interceptor), core/database (Drift + sync_queue table),
+secure-storage wrapper, connectivity service, README with exact local
+commands + smoke test. Sandbox has no Flutter SDK and pub.dev is not
+reachable → `flutter pub get` / `build_runner` / `flutter analyze` /
+`flutter test` run on the USER'S machine; that pub resolution against
+Flutter 3.50.2 IS the approved compatibility check (SYSTEM_ARCHITECTURE
+§2.4 pinning policy). Nothing will be claimed as executed here.
+
+### D-039 — PHASE 10 DEFAULTS (approved-by-default)
+No codegen output committed (build_runner runs locally; README step).
+DI = constructor injection + InheritedWidget (no get_it/provider — not
+in approved package list). Base URL via --dart-define=API_BASE_URL
+(default http://localhost:8000). Token refresh interceptor is a
+callback hook, full refresh flow lands with the auth feature (later
+phase). Feature folders created as documented placeholders (.gitkeep).
+
+### D-040 — PHASE 10 DART PACKAGE CONSTRAINTS (verified via GitHub 2026-12-08)
+pub.dev unreachable → every direct dep verified against GitHub
+releases/tags (host allowed), constraints use the verified version as
+the minimum (pubspec.lock will carry exact resolved pins after the
+user's local `flutter pub get`, per SYSTEM_ARCHITECTURE §2.4):
+- bloc ^9.2.3 · flutter_bloc ^9.1.3 · hydrated_bloc ^11.0.2
+  (felangel/bloc releases)
+- dio ^5.11.1 (cfug/dio release dio_v5.11.1)
+- drift 2.35.4 (exact, D-010) · drift_dev ^2.35.3 (latest tag;
+  no 2.35.4 tag exists) · drift_flutter ^0.3.1 · sqlite3_flutter_libs
+  ^0.5.42 (simolus3 repos)
+- go_router ^2.5.2 (csells/go_router — the go_router repo in this
+  GitHub view; highest tag v2.5.2)
+- flutter_secure_storage ^11.2.0 (mogol/flutter_secure_storage)
+- json_annotation ^4.12.0 · json_serializable ^6.15.2 ·
+  build_runner ^2.17.1 (google/json_serializable.dart,
+  dart-lang/build tags)
+Deferred: freezed (highest tag v2.1.0 — too stale to risk the
+resolution; add with the first codegen feature), flutter_lints
+(repo unverifiable → analysis rules written explicitly), and
+connectivity_plus (not found in this GitHub view; not in the approved
+§2.4 list) — connectivity arrives with the sync-engine feature.
+
+### D-041 — PHASE 10 APPROVED (user explicit: "continue")
+Flutter foundation scaffold committed (`2874b27`): verified pins
+(D-040), structure per §4.1, DI/theme/network/Drift+SyncQueue, smoke
+test authored. Local pub/analyze/test run remains the user's machine
+step (README sequence). → Phase 11 open.
+
+### D-042 — PHASE 11 SCOPE: Flutter Auth feature (user selected "auth")
+Login/Register against Phase 4 contracts (POST /auth/login,
+/auth/register, /auth/me session bootstrap), AuthCubit (approved bloc
+stack), token persistence, route guard (unknown → splash, unauth →
+/login, auth → /), logout, and the D-039-pending refresh-token flow
+(401 → single-flight refresh → retry once). No new backend endpoints.
+
+### D-043 — PHASE 11 DEFAULTS (approved-by-default)
+- No MFA screens in the student app: the backend forces privileged
+  accounts to the admin login (admin_login_required), so student
+  accounts never hit mfa_required in this flow.
+- Forgot/reset password stays web-only for now (token arrives by
+  email link to frontend_base_url; deep-link handling later).
+- Register success shows the server message + "Go to sign in" (no
+  auto-login; email verification is encouraged but login does not
+  require it — verified server-side).
+- Session restore: GET /auth/me with the stored access token; the
+  interceptor's refresh handles expiry transparently.
+
+### D-044 — PHASE 11 APPROVED (user explicit: "continue")
+Auth feature committed (`c844577`): contracts wired, refresh flow
+(D-039) delivered, auth-aware guard, 15 tests authored (local run
+pending). → Phase 12 open.
+
+### D-045 — PHASE 12 SCOPE: Core Loop online (user selected "core_loop")
+Content browsing (GET /math/tree, /math/nodes/{id}) + free practice
+session UI (Phase 7: start/answer/complete/abandon) + completion
+rewards display (XP/coin/streak/badges via /me/rewards). Blocs +
+datasources + injected-cubit testability. Offline (Drift content
+cache + sync engine + provisional UI) = next phase, when the loop
+exists to feed it. Levels UI stays out (later phase).
+
+### D-046 — PHASE 12 DEFAULTS (approved-by-default)
+UUIDv4 event ids generated in Dart (no uuid package — local helper).
+Answer feedback comes from the SERVER response (online loop); local
+answer checking arrives with the offline phase. Widget tests use
+minimal test routers + injected fake cubits (AppScope/codegen avoided
+in tests).
+
+### D-047 — PHASE 13 SCOPE: Offline (client half of OFFLINE_SYNC_DESIGN)
+Approved via "continue" against the Phase 12 report's proposal:
+1. Content cache (Drift): cached nodes/questions, cache-aside browsing
+   — browse + practice questions work offline once visited/fetched.
+2. Sync engine (core/sync): SyncQueue drain → POST /sync/events in
+   batches with per-event results (acked/duplicate → delete, rejected →
+   quarantine with reason), exponential backoff + jitter, single-flight,
+   triggers = app start / resume / after-practice / manual (no
+   connectivity package — D-040), GET /sync/changes → apply watermark +
+   last_sync_at.
+3. Offline practice: local session (client uuid) + local verdicts
+   (answer schema checked client-side — the D-046 deferred piece),
+   ATTEMPT events enqueued per answer (complete flag on the last),
+   provisional result with "will sync" banner; server confirms on the
+   next successful drain.
+4. Sync status surface (§9): pending count + last-synced on Home,
+   manual "Sync now".
+
+### D-048 — PHASE 13 DEFAULTS (approved-by-default)
+- Drift schemaVersion 2: + cached_nodes, cached_questions,
+  local_sessions, app_prefs (KV: device_id, last_watermark,
+  last_sync_at) + sync_queue.last_error.
+- Changes "apply" MVP = watermark + last_sync_at only (content
+  staleness badges come with the download-packages phase).
+- Provenance: no fake XP offline — free practice awards no XP online
+  either (server truth), so provisional results show real accuracy and
+  hide badges until synced.
+- Connectivity detection = last-drain outcome (documented
+  approximation until connectivity_plus is verifiable).
+- SyncTransport abstraction so the engine is unit-testable with a
+  fake; Drift-backed tests use NativeDatabase.memory() and run after
+  local build_runner (D-038 boundary unchanged).
+
+### D-049 — PHASE 14 SCOPE (selected)
+- Gamification UI: show Phase 7/8 rewards in the app — balances,
+  streaks, badges, achievements + a learner leaderboard.
+
+### D-050 — GAMIFICATION UI MVP DEFAULTS (approved-by-default)
+- Rewards screen on the existing `GET /api/v1/me/rewards` contract
+  (xp_balance, coin_balance, streak{current/longest/weekly/
+  last_activity_date}, badges[], achievements[]).
+- Backend gap filled minimally: `GET /api/v1/leaderboard` (auth
+  required) — XP earned in the last N days (default 7, cap 30),
+  top N (default 10, cap 50), response `{days, entries:[{rank,
+  name, xp}]}`, **display names only** (no emails/ids).
+- App: `features/rewards/` (models, repository, cubit, page),
+  `/rewards` route, Home entry "My rewards"; leaderboard section
+  fails soft (rewards still render if leaderboard errors).
+- Tests: backend endpoint tests (seeded ledgers, window filter,
+  auth); app model/cubit/widget tests with in-memory fakes.

@@ -1,0 +1,1307 @@
+# PHASE PROGRESS
+
+**Current phase:** Phase 14 — Gamification UI (D-049 selected, D-050 defaults) ✅ completed (scaffold-authored) → ⏳ awaiting user approval + local analyze/test run
+**Last updated:** 2026-12-08
+
+---
+
+## Phase 0 — Product Discovery ✅ COMPLETED
+
+### Objective
+Understand target audience, core experience, progression, gamification,
+offline requirements, monetization, multi-tenancy and launch requirements —
+without writing application code.
+
+### Completed tasks
+- [x] Repository inspected — greenfield project (empty repo + README only)
+- [x] Primary target audience confirmed (D-001)
+- [x] Core loop decided: hybrid levels + free practice (D-002)
+- [x] Monetization priority decided: ads → subscriptions → products (D-003)
+- [x] Multi-tenancy sequencing decided: schema-first, features in Phase 17 (D-004)
+- [x] Launch platform sequence decided: Android + Web first, iOS later (D-005)
+- [x] MVP scope decided: Lean MVP (D-006)
+- [x] PROJECT_VISION.md created
+- [x] PROJECT_DECISIONS.md created
+- [x] PHASE_PROGRESS.md created
+
+### Files created
+- `README.md` (pre-existing)
+- `PROJECT_VISION.md`
+- `PROJECT_DECISIONS.md`
+- `PHASE_PROGRESS.md`
+
+### Files modified
+- (none)
+
+### Database changes
+- None (Phase 0 only)
+
+### API changes
+- None (Phase 0 only)
+
+### Tests performed
+- N/A — no application code in Phase 0
+
+### Security considerations
+- None yet (documented requirements only)
+
+### Known issues
+- None
+
+### Pending work
+- Remaining Phase 0 outputs to finalise during Phase 1 handoff:
+  - Detailed user journey mapping
+  - Open-questions list (any late discoveries appended to decisions)
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-001 | Primary audience: exam aspirants, usable by all | ✅ Approved |
+| D-002 | Hybrid core loop (levels + free practice) | ✅ Approved |
+| D-003 | Monetization: ads → subscriptions → products | ✅ Approved |
+| D-004 | Multi-tenancy: schema first, features Phase 17 | ✅ Approved |
+| D-005 | Launch: Android + Web first, iOS later | ✅ Approved |
+| D-006 | Lean MVP scope | ✅ Approved |
+| D-007 | Phase 0 completion → proceed to Phase 1 | ✅ Approved |
+
+---
+
+## Next proposed phase
+
+### Phase 1 — System Architecture and Technical Planning
+Prepare: system architecture, Flutter architecture, FastAPI architecture,
+admin architecture, website architecture, database strategy, offline-first
+architecture, sync architecture, auth design, security design, multi-tenant
+design, deployment architecture.
+
+**Output:** architecture documents, technology decisions (version-verified,
+pinned), approved project structure. No application code.
+
+---
+
+## Phase 1 — System Architecture and Technical Planning ✅ COMPLETED
+
+### Objective
+Produce the full architecture: system, Flutter, FastAPI, admin, website,
+database strategy, offline/sync design, auth, security, multi-tenancy,
+deployment — with verified, pinned technology versions.
+
+### Completed tasks
+- [x] Deployment context decided — single VPS + Docker Compose (D-008)
+- [x] Language scope decided — English only MVP, translation-ready schema (D-009)
+- [x] All backend/infra versions verified against PyPI/GitHub/npm (2026-12-08) and pinned (D-010)
+- [x] Background job evaluation — arq rejected (maintenance-only), Celery 5.7.0 chosen (D-011)
+- [x] PostgreSQL major version chosen — 18, not 19 (D-012)
+- [x] Offline local DB chosen — Drift 2.35.4 (D-013)
+- [x] Flutter stable verified — 3.50.2; Dart package pinning policy documented
+- [x] `SYSTEM_ARCHITECTURE.md` created (overview, stack, backend/Flutter/admin
+      architecture, DB strategy, auth, security, multi-tenant, deployment,
+      observability, approved project structure)
+- [x] `OFFLINE_SYNC_DESIGN.md` created (local stores, download packages,
+      event model, sync engine, conflict rules, provisional vs confirmed,
+      reward security, testing matrix)
+- [x] `PROJECT_DECISIONS.md` appended (D-008 … D-014)
+- [x] `PHASE_PROGRESS.md` updated
+
+### Files created
+- `SYSTEM_ARCHITECTURE.md`
+- `OFFLINE_SYNC_DESIGN.md`
+
+### Files modified
+- `PROJECT_DECISIONS.md` (D-008 … D-014 appended)
+- `PHASE_PROGRESS.md`
+
+### Database changes
+- None (design only; ER design is Phase 2)
+
+### API changes
+- Sync endpoint *sketches* documented in OFFLINE_SYNC_DESIGN.md §4 —
+  contracts finalised in Phase 9. No implementation.
+
+### Tests performed
+- N/A — documentation phase, no application code.
+- Verification performed: version checks against PyPI JSON API, npm
+  registry, GitHub tags/releases (recorded in D-010 with dates).
+
+### Security considerations
+- Security architecture defined (SYSTEM_ARCHITECTURE.md §8): Argon2id,
+  rotating refresh tokens with reuse detection, TOTP MFA for admin,
+  idempotency on critical POSTs, signed download URLs, AES-256-GCM vault,
+  tenant RLS as defense-in-depth, threat model gate before production.
+
+### Known issues
+- Dart package exact versions not yet pinned (by design — Phase 10 pub
+  resolution; documented policy, no invented numbers).
+- PG 19 / provider selection deferred to Phase 19 (documented).
+
+### Pending work
+- Phase 1 approval → Phase 2.
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-008 | Single VPS + Docker Compose | ✅ Approved (deferred to recommendation) |
+| D-009 | English only for MVP | ✅ Approved |
+| D-010 | Pinned verified technology stack | ✅ Approved |
+| D-011 | Celery 5.7.0 (arq rejected) | ✅ Approved (with stack) |
+| D-012 | PostgreSQL 18 | ✅ Approved (with stack) |
+| D-013 | Drift for offline SQLite | ✅ Approved (with stack) |
+| D-014 | Phase 1 completion → proceed to Phase 2 | ⏳ Awaiting approval |
+
+---
+
+## Next proposed phase
+
+### Phase 2 — Database Design
+Design: ER diagram; users, roles, permissions, organizations, categories,
+topics, questions, levels, attempts, progress, rewards, XP/coin ledgers,
+achievements, missions, subscriptions, purchases, products, ads, CMS, SEO,
+notifications, analytics, audit logs, offline sync events, content versions,
+tenant relationships — with indexes, constraints, relationships and
+Alembic migration strategy.
+
+**Gate:** no backend implementation in this phase; design documents only
+(`DATABASE_SCHEMA.md` + ER diagram), approved before Phase 3.
+
+---
+
+## Phase 2 — Database Design ✅ COMPLETED
+
+### Objective
+Design the complete data model — ER diagrams, all spec entities, indexes,
+constraints, tenant columns, sync/idempotency tables and the Alembic
+migration strategy — without implementing the backend.
+
+### Completed tasks
+- [x] Content hierarchy decided — flexible `content_nodes` tree (D-015)
+- [x] Global conventions fixed (UUID v7 PKs, timestamptz, money in minor
+      units, JSONB configs, append-only ledgers, Alembic-only DDL)
+- [x] `DATABASE_SCHEMA.md` created covering:
+  - identity/access (users, OAuth identities, hashed rotating refresh
+    tokens, roles/permissions RBAC)
+  - organizations + org_members (schema-first tenancy, D-004)
+  - content engine (flexible tree, questions, versions, download packages)
+  - levels, prerequisites, sessions, attempts, level progress
+  - gamification (XP/coin ledgers with `UNIQUE(event_id)` no-double-reward
+    guard, badges, achievements, streaks, missions, challenges, leaderboards)
+  - monetization schema (plans, subscriptions, products, purchases, ad
+    placements/events with server verification — features still phased per
+    D-006)
+  - CMS/SEO/blog/FAQ/nav/redirects, media assets
+  - notifications, analytics events, audit logs
+  - offline sync (`sync_events` UNIQUE(user_id, event_id), `sync_state`)
+  - platform admin (feature flags, AES-256-GCM secrets vault, settings,
+    store listings/assets)
+- [x] 3 mermaid ER diagrams included
+- [x] Indexing strategy, RLS defense-in-depth plan, Alembic
+      expand→contract migration strategy documented
+- [x] `PROJECT_DECISIONS.md` appended (D-015, D-016)
+- [x] `PHASE_PROGRESS.md` updated
+
+### Files created
+- `DATABASE_SCHEMA.md`
+
+### Files modified
+- `PROJECT_DECISIONS.md` (D-015, D-016 appended)
+- `PHASE_PROGRESS.md`
+
+### Database changes
+- Design-only. No SQL executed, no migrations created (Phase 3 implements
+  `alembic init` + first revision).
+
+### API changes
+- None.
+
+### Tests performed
+- N/A — documentation phase.
+- Verification: schema coverage checked against spec §12.4–12.6, §7, §9,
+  §13; idempotency unique constraints cross-referenced with
+  OFFLINE_SYNC_DESIGN.md.
+
+### Security considerations
+- Refresh tokens stored hashed with family revocation; Argon2id hashes;
+  secrets vault stores ciphertext only with external master key; audit and
+  analytics append-only; RLS for tenant defense-in-depth; money as BIGINT.
+
+### Known issues
+- pg_trgm extension + RLS policies are planned (Phase 3/17) — not yet
+  executable.
+- Analytics monthly partitioning deferred until volume requires it
+  (documented in schema §8).
+
+### Pending work
+- Phase 2 approval (D-016) → Phase 3.
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-015 | Flexible content tree (`parent_id` + `type`) | ✅ Approved |
+| D-016 | Phase 2 completion → proceed to Phase 3 | ⏳ Awaiting approval |
+
+---
+
+## Next proposed phase
+
+### Phase 3 — Development Environment and Backend Foundation
+Set up: Git repository hygiene, Python environment, FastAPI project
+skeleton, PostgreSQL, Redis, Docker Compose, environment configuration
+(`.env.example`), Nginx dev config, logging, health checks, API
+documentation, first Alembic migration, base test setup — all verified
+locally. **First phase that writes application code (with approval).**
+
+---
+
+## Phase 3 — Development Environment and Backend Foundation ✅ COMPLETED
+
+### Objective
+First code phase: runnable backend foundation — FastAPI skeleton,
+config/logging/errors, DB+Redis clients, health checks, Alembic +
+first migration, Docker Compose stack, lint/test baseline.
+
+### Completed tasks
+- [x] Monorepo structure decided (D-017); implementation notes recorded (D-018)
+- [x] `.gitignore` (secrets/build artifacts excluded; lockfiles committed)
+- [x] `.env.example` — all safe placeholders, no real secrets
+- [x] `backend/requirements.txt` — all Phase 1 verified versions pinned
+- [x] `backend/requirements-dev.txt` (pytest 9.2.0, ruff 0.17.6)
+- [x] `backend/pyproject.toml` — ruff + pytest config, `db` marker
+- [x] App package: config (pydantic-settings), structured logging,
+      error envelope (404/422/500, no internal leakage), UUIDv7 helper,
+      SQLAlchemy engine/session, Redis client, Celery app, app factory
+      with request-id middleware + CORS
+- [x] Health endpoints: `/healthz` (liveness), `/readyz` (DB+Redis, 503 on
+      failure), `/api/v1/ping`
+- [x] Alembic wired (env.py from settings) + migration `0001`
+      (organizations + users, lower(email) unique index)
+- [x] `backend/Dockerfile` (python:3.14-slim, non-root, healthcheck)
+- [x] `docker-compose.yml` (postgres:18, redis:8-alpine, minio, api,
+      worker, beat, nginx) + `nginx/dev.conf`
+- [x] Docs: `ENVIRONMENT_SETUP.md`, `TESTING_GUIDE.md`, `README.md` rewritten
+- [x] `PROJECT_DECISIONS.md` (D-017…D-019), `PHASE_PROGRESS.md` updated
+
+### Files created
+`.gitignore`, `.env.example`, `docker-compose.yml`, `nginx/dev.conf`,
+`backend/Dockerfile`, `backend/requirements.txt`,
+`backend/requirements-dev.txt`, `backend/pyproject.toml`,
+`backend/alembic.ini`, `backend/alembic/env.py`,
+`backend/alembic/script.py.mako`,
+`backend/alembic/versions/0001_create_users_and_organizations.py`,
+`backend/app/{main.py, __init__.py}`,
+`backend/app/core/{config,logging,errors,ids,__init__}.py`,
+`backend/app/db/{base,session,redis,__init__}.py`,
+`backend/app/db/models/{user,organization,__init__}.py`,
+`backend/app/api/{health,router,__init__}.py`,
+`backend/app/workers/{celery_app,__init__}.py`,
+`backend/tests/{conftest,test_health,test_errors,test_ids_and_config,__init__}.py`,
+`ENVIRONMENT_SETUP.md`, `TESTING_GUIDE.md`, `README.md` (rewritten)
+
+### Files modified
+- `PROJECT_DECISIONS.md`, `PHASE_PROGRESS.md`
+
+### Database changes
+- Migration `0001`: `organizations` + `users` tables (Phase 2 §2.1/§2.5).
+  Remaining tables arrive incrementally with their phases (D-018).
+
+### API changes
+- `GET /healthz`, `GET /readyz`, `GET /api/v1/ping` implemented with the
+  standard error envelope and `X-Request-ID` propagation.
+
+### Tests performed (executed 2026-12-08)
+1. `ruff check .` → **All checks passed** (2 auto-fixed import orders)
+2. `pytest` → **14 passed, 1 skipped** (skip = `db`-marked readiness test,
+   requires `TEST_DATABASE_URL` — by design)
+3. `alembic history` → `<base> -> 0001 (head)`
+4. `alembic upgrade head --sql` (offline) → valid PostgreSQL DDL emitted
+5. `from app.main import app` → boot OK, 5 routes
+
+**Not executed here (sandbox has no Docker/PostgreSQL/Redis; apt mirrors
+blocked):** `docker compose up`, live `alembic upgrade head`, readyz=200.
+These run on the dev machine per `ENVIRONMENT_SETUP.md` §2 — not claimed
+as passed.
+
+### Security considerations
+- `.env` git-ignored; `.env.example` placeholders only; non-root Docker
+  user; error handler verified to not leak tracebacks/secrets (test
+  `test_unhandled_error_does_not_leak_internals`); CORS from config;
+  request-id audit trail.
+
+### Known issues
+- Deprecation warning from fastapi TestClient (`httpx2` note from
+  upstream) — harmless, revisit on next FastAPI bump.
+- `minio/minio:latest` unpinned (Docker Hub unreachable from sandbox) —
+  pin exact RELEASE tag on first local pull (noted in compose file).
+- Sandbox Python is 3.11 (floor) while production image is 3.14 — both
+  within pinned dependency support range.
+
+### Pending work
+- Phase 3 approval (D-019) → Phase 4.
+- Dev-machine verification of the Docker stack (ENVIRONMENT_SETUP.md §2).
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-017 | Monorepo | ✅ Approved |
+| D-018 | Implementation notes (incremental migrations, email index, uuid7, sandbox limits) | ✅ Recorded with phase |
+| D-019 | Phase 3 completion → proceed to Phase 4 | ⏳ Awaiting approval |
+
+---
+
+## Next proposed phase
+
+### Phase 4 — Authentication and Security Foundation
+Implement: email/password auth, Google/Apple sign-in (server-side
+verification), email verification, password reset, access + rotating
+refresh tokens with reuse detection, session management, admin auth,
+RBAC, TOTP MFA, audit logging, rate limiting — each flow verified with
+tests before approval.
+
+---
+
+## Phase 4 — Authentication and Security Foundation ✅ COMPLETED
+
+### Objective
+Security core: full auth flows, token lifecycle with reuse detection,
+admin auth + TOTP MFA, RBAC with seeded roles/permissions, audit logging,
+rate limiting — all verified with executed tests.
+
+### Completed tasks
+- [x] Apple Sign-In deferred to iOS phase (D-020); Google implemented
+      with real RS256/JWKS verification (fetcher injectable for tests)
+- [x] Email/password register, login, email verification (single-use
+      tokens, 24h), resend with enumeration guard
+- [x] Password reset (1h tokens) — resets revoke ALL sessions
+- [x] Argon2id hashing + timing-similar dummy verify on unknown emails
+- [x] JWT access tokens (15 min, iss/aud/typ validated) + opaque rotating
+      refresh tokens (SHA-256 at rest, 30d, family reuse detection →
+      whole-family revocation; access tokens checked against live family
+      per request — instant revocation)
+- [x] Session management: list sessions, revoke one, logout, logout-all
+- [x] Admin login flow — privileged roles blocked from student login;
+      MFA challenge (TOTP) with pending token; `REQUIRE_ADMIN_MFA` flag
+- [x] MFA setup/enable/disable — TOTP secrets AES-256-GCM encrypted
+- [x] RBAC: roles/permissions/role_permissions/user_roles tables + idempotent
+      seed (7 roles, 13 permissions, least-privilege mappings);
+      `require_roles` / `require_privileged` / `require_permission` deps
+- [x] Audit logging — append-only, independent transaction (survives
+      request rollback); 15+ security actions recorded
+- [x] Rate limiting — Redis-backed with in-memory fallback, per-IP buckets
+- [x] Pluggable email: `log` (dev) / `smtp` (real transport)
+- [x] `scripts/create_admin.py` — interactive password, never argv
+- [x] Migration `0002` (auth tables, RBAC, audit, MFA columns + seeds)
+- [x] `.env.example` extended (auth + email settings)
+- [x] Test infrastructure: embedded real PostgreSQL via `pgserver` (D-022)
+- [x] Docs updated: decisions, progress, TESTING_GUIDE, README
+
+### Files created
+- `backend/app/core/{security.py, ratelimit.py, exceptions.py}`
+- `backend/app/modules/{auth/{schemas,repositories,service,router,deps,google}.py, email/sender.py, audit/service.py}`
+- `backend/app/db/models/auth.py` (refresh tokens, identities, auth tokens, RBAC, audit)
+- `backend/alembic/versions/0002_auth_rbac_audit.py`
+- `backend/scripts/create_admin.py`
+- `backend/tests/{test_security, test_ratelimit, test_google_oauth, test_auth_flows, test_mfa_rbac}.py`
+
+### Files modified
+- `backend/app/core/{config,errors}.py` (auth settings, AppError handler)
+- `backend/app/db/models/{user,__init__}.py` (MFA columns, model registry)
+- `backend/app/api/router.py` (auth router mounted)
+- `backend/requirements{,-dev}.txt` (cryptography 51.0.1, pyotp 2.12.4, pgserver 0.1.4)
+- `.env.example`, `TESTING_GUIDE.md`, `README.md`, `PROJECT_DECISIONS.md`, `PHASE_PROGRESS.md`
+
+### Database changes
+- Migration `0002`: `refresh_tokens`, `user_identities`, `auth_tokens`,
+  `roles`, `permissions`, `role_permissions`, `user_roles`, `audit_logs`,
+  `users.mfa_enabled/mfa_secret_ciphertext/mfa_secret_nonce`,
+  + idempotent seed of 7 roles / 13 permissions / least-privilege mappings.
+
+### API changes
+19 auth endpoints under `/api/v1/auth/`:
+register, verify-email, resend-verification, login, refresh, logout,
+logout-all, password/forgot, password/reset, google, admin/login,
+admin/mfa/{challenge,setup,enable,disable}, me, sessions (GET/DELETE).
+
+### Tests performed (executed 2026-12-08)
+1. `ruff check .` → **All checks passed**
+2. `pytest` → **45 passed, 0 failed** — including:
+   - end-to-end auth flows on **real PostgreSQL** (embedded, migrations
+     0001+0002 applied): register→verify→login→me, refresh rotation,
+     **reuse detection revoking whole family**, logout-all, password reset
+     revoking sessions, session list/revoke
+   - MFA full cycle: setup → enable (real TOTP) → challenge login →
+     wrong-code rejection
+   - RBAC enforcement against **seeded production mappings** (platform_admin
+     denied `secrets.manage`, super_admin allowed, student denied)
+   - Google verification: real RS256 with generated keys — valid/wrong
+     aud/wrong iss/expired/unknown kid/garbage/not-configured cases
+   - rate limiter: limit, 429 + Retry-After, per-IP scoping
+   - security primitives: Argon2id, JWT type/expiry/tamper, AES-GCM
+     tamper detection, UUIDv7 time-ordering
+   - error envelope non-leakage (500 test proves no traceback/secret leak)
+3. `alembic history` → `0001 -> 0002 (head)`; offline SQL for 0002 valid
+
+**Not executed here:** SMTP transport against a real mail server; Google
+JWKS endpoint over the network (blocked) — both code paths are real and
+covered as documented in D-022; live Redis rate-limit path (memory
+fallback tested instead).
+
+### Security considerations
+- No plaintext passwords/tokens anywhere; reuse detection tested;
+  enumeration guards on register/forgot/resend; timing-equalized login;
+  MFA secrets encrypted with env-derived key; audit survives rollbacks;
+  rate limits on all sensitive endpoints; admin creation via interactive
+  password script only.
+
+### Known issues
+- `REQUIRE_ADMIN_MFA=false` initially (admins enroll in Phase 5, then flip).
+- Rate limiter fails open if Redis is down (documented; Nginx edge +
+  readyz gating cover production posture).
+- Embedded PG is 16.2 vs production 18 — schema uses only common features
+  (documented in D-022).
+- Google JWKS network fetch untested live from sandbox (blocked host).
+
+### Pending work
+- Phase 4 approval (D-023) → Phase 5.
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-020 | Apple Sign-In deferred to iOS phase | ✅ Approved |
+| D-021 | Auth policy details (verification gating, admin flow, MFA, rotation) | ✅ Recorded with phase |
+| D-022 | Embedded-PG test infrastructure | ✅ Recorded with phase |
+| D-023 | Phase 4 completion → proceed to Phase 5 | ⏳ Awaiting approval |
+
+---
+
+## Next proposed phase
+
+### Phase 5 — Admin SaaS Foundation
+Build: admin login (cookie sessions), dashboard shell, navigation, roles
+& permissions management UI, user management, settings, audit-log viewer,
+Secrets Vault foundation, feature flags — server-rendered Jinja2 + HTMX +
+Tailwind with the admin design system.
+
+---
+
+## Phase 5 — Admin SaaS Foundation ✅ COMPLETED
+
+### Objective
+First working admin interface: secure cookie login (with MFA step),
+dashboard, user management, roles matrix, audit viewer, settings, secrets
+vault, feature flags — server-rendered, permission-gated, audited.
+
+### Completed tasks
+- [x] Admin hosting decided — same-domain `/admin/` (D-024); session
+      design recorded (D-025)
+- [x] Migration `0003`: `feature_flags`, `integration_secrets`,
+      `system_settings`
+- [x] Admin session: HttpOnly cookie (Path=/admin, SameSite=Lax, Secure in
+      prod) = signed JWT bound to revocable session family — logout and
+      user-suspension revoke instantly
+- [x] Login form flow: credentials → dashboard; MFA second step when
+      enabled; student accounts rejected; wrong-creds rate limited (5/min)
+- [x] CSRF: Origin check on all admin POSTs (tested with foreign origin)
+- [x] Dashboard: user/flag/secret stat cards, recent registrations,
+      recent audit events
+- [x] Users: search + status filter + pagination, detail page (roles,
+      permissions, active sessions, activity), suspend (revokes sessions)
+      and reactivate — both audited
+- [x] Roles matrix: permission checkboxes per role, full-set replace,
+      audited; least-privilege seed preserved (secrets.manage =
+      super-admin only — test enforces)
+- [x] Audit log viewer: filter by action, paginated
+- [x] Settings: JSON key/value CRUD with validation, audited
+- [x] Secrets vault: write-only form → AES-256-GCM at rest; page shows
+      key/status/algorithm/rotated — **never the value** (tested);
+      audit records key only
+- [x] Feature flags: create + toggle, audited, server-side evaluation
+      (foundation for Phase 16+ clients)
+- [x] Design system: base template (sidebar nav, cards, tables, badges,
+      forms), 10 Jinja2 templates, pinned CDN assets (D-025)
+- [x] `scripts/create_admin.py` documented in README/ENVIRONMENT_SETUP
+- [x] Docs: decisions (D-024…D-026), progress, README status
+
+### Files created
+- `backend/alembic/versions/0003_admin_foundation.py`
+- `backend/app/db/models/admin.py`
+- `backend/app/modules/admin/{__init__,sessions,deps,router}.py`
+- `backend/app/templates/admin/` — 10 templates (base, login, dashboard,
+  users_list, user_detail, roles, audit, settings, secrets, flags)
+- `backend/tests/test_admin.py` (14 tests)
+
+### Files modified
+- `backend/app/main.py` (admin router mounted), `backend/app/db/models/__init__.py`
+- `PROJECT_DECISIONS.md`, `PHASE_PROGRESS.md`, `README.md`
+
+### Database changes
+- Migration `0003`: feature_flags, integration_secrets (ciphertext+nonce,
+  AES-256-GCM columns), system_settings.
+
+### API changes
+- No JSON API changes. 17 server-rendered routes under `/admin/`
+  (login/logout, dashboard, users×4, roles×2, audit, settings×2,
+  secrets×2, flags×3).
+
+### Tests performed (executed 2026-12-08)
+1. `ruff check .` → **All checks passed**
+2. `pytest` → **59 passed, 0 failed** (45 from Phases 3–4 + 14 new):
+   - login page, redirect-without-cookie, success + dashboard render
+   - wrong password (401 page), student blocked (403), logout revocation
+   - users search → suspend (API login blocked, sessions revoked) →
+     reactivate, with audit assertions
+   - secrets vault: encrypted at rest, decrypt roundtrip, **value never in
+     HTML or audit rows**, rotation audited
+   - flags create/toggle; settings JSON validation (400 on bad JSON)
+   - roles matrix: platform_admin denied users.view after removal, seed
+     policy restored (secrets.manage never granted)
+   - audit page lists actions; CSRF foreign-Origin → 403
+   - MFA UI login: code step → wrong code 401 → correct code session
+3. Full-suite cross-test ordering verified (seed integrity across files)
+
+**Not executed:** visual browser rendering of CDN assets (no browser in
+sandbox); production `Secure` cookie flag path (needs `ENVIRONMENT=production`).
+
+### Security considerations
+- Cookie HttpOnly + SameSite=Lax + Path-scoped; session family revocation
+  tested; CSRF Origin check tested; vault write-only end-to-end tested;
+  all admin writes audited; permission gates tested for users/roles/audit/
+  settings/secrets/flags; login rate limited.
+
+### Known issues
+- CDN assets need internet on the admin machine (self-host Phase 19).
+- 403 errors render as JSON envelope (HTML error pages are a later
+  polish item).
+- `require_admin_mfa` still false — flip after admins enroll (D-021).
+
+### Pending work
+- Phase 5 approval (D-026) → Phase 6.
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-024 | Admin on same domain `/admin` | ✅ Approved |
+| D-025 | Admin session/CSRF/CDN/vault design | ✅ Recorded with phase |
+| D-026 | Phase 5 completion → proceed to Phase 6 | ✅ Approved |
+
+---
+
+## Phase 6 — Mathematics Content Engine ✅ COMPLETED
+
+### Objective
+Flexible content tree (category → subcategory → topic → subtopic with
+strict hierarchy rules), question bank per type (mcq, numeric,
+true_false, missing_number, calc_challenge) with duplicate/search/edit,
+explanations/hints/difficulty, CSV + Excel bulk import through ONE
+shared validation engine (D-027), publishing with content
+versioning/snapshots, published-only JSON APIs for the app — every
+write gated by `content.manage` and audited.
+
+### Completed tasks
+- [x] Import format decided — CSV + Excel both, shared engine,
+      openpyxl 3.1.5 (D-027)
+- [x] Migration `0004`: `content_nodes` (parent+slug unique with
+      NULLS NOT DISTINCT, type/status/difficulty CHECKs),
+      `questions` (answer/options JSONB, source, content_version),
+      `question_versions` + `content_node_versions` (snapshot rows,
+      FK CASCADE)
+- [x] Content service: hierarchy enforcement (root=category, strict
+      chain, subtopic=leaf, sibling slug uniqueness), publish snapshots,
+      published-edit version bump + snapshot, delete refused while
+      children/questions exist
+- [x] Question lifecycle: per-type validation, draft/publish/unpublish,
+      duplicate → fresh draft, published-edit bumps content_version
+- [x] Bulk import (CSV/XLSX): shared `validators.py`, all-or-nothing,
+      row-numbered errors (`row N: …`), node_path resolution
+      (slash-separated slugs), duplicate-statement detection,
+      `source="import"` drafts
+- [x] Admin pages: `/admin/content` tree, node create/detail/edit +
+      publish/unpublish/delete; `/admin/questions` list with
+      search/status/type filters; question form (per-type fields);
+      import page — all `content.manage` + CSRF gated
+- [x] App API: `GET /api/v1/math/tree`, `/nodes/{id}`,
+      `/nodes/{id}/questions` — Bearer auth, **published-only**
+- [x] Tests: hierarchy rules, validator matrix, publish/version
+      bumps, duplicate, CSV valid/invalid, Excel valid/invalid,
+      API published-only + 404s, permission gates (403/303), audit
+      actions
+
+### Files created
+- `backend/alembic/versions/0004_content_engine.py`
+- `backend/app/db/models/content.py`
+- `backend/app/modules/content/` — `validators.py`, `repositories.py`,
+  `service.py`, `admin_router.py`, `api_router.py`, `__init__.py`
+- `backend/app/templates/admin/` — `content_list.html`,
+  `node_form.html`, `node_detail.html`, `questions_list.html`,
+  `question_form.html`, `question_import.html`
+- `backend/tests/test_content.py`
+
+### Files modified
+- `backend/app/db/models/__init__.py` (exports)
+- `backend/app/main.py` (mount content routers)
+- `backend/requirements.txt` (+ openpyxl==3.1.5)
+
+### Database changes
+- Alembic `0003 → 0004` (applied in tests via `alembic upgrade head`).
+
+### API changes
+- `GET /api/v1/math/tree` · `GET /api/v1/math/nodes/{id}` ·
+  `GET /api/v1/math/nodes/{id}/questions` — auth required,
+  published content only; answers included (offline verification
+  per OFFLINE_SYNC_DESIGN).
+
+### Tests performed (executed 2026-12-08)
+- `pytest`: **71 passed, 0 failed** (12 new content tests).
+- `ruff check`: clean.
+
+### Security considerations
+- All admin content writes: `content.manage` permission + CSRF Origin
+  check + audit rows (`content.node_created/updated/published/deleted`,
+  `content.question_*`, `content.import_completed`).
+- App API: Bearer auth only; drafts and unpublished nodes never leak
+  (tested 404/omission).
+
+### Known issues
+- Import preview/dry-run mode and download template are later polish.
+- API `content_version` manifests for offline sync packaging arrive
+  with Phase 9.
+
+### Pending work
+- None — Phase 6 approved (D-028); Phase 7 ready to start.
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-027 | Import = CSV + Excel, one shared engine | ✅ Approved (ask_user) |
+| D-028 | Phase 6 completion → proceed to Phase 7 | ✅ Approved |
+
+---
+
+## Phase 7 — Progress & Level Unlock Engine ✅ COMPLETED
+
+### Objective
+Server-authoritative progress engine: practice sessions, immutable
+per-question attempts, level completion derived from thresholds, and
+level unlocks derived from rules (never stored) — with unlock-bypass
+tests as the phase gate (TESTING_GUIDE). Decisions D-029 (scope) and
+D-030 (session flow + admin levels CRUD).
+
+### Completed tasks
+- [x] Migration `0005`: `levels` (unlock_rule JSONB, thresholds,
+      CHECKs), `level_prerequisites` (self-ref CHECK), `practice_sessions`
+      (mode/status/source CHECKs), `attempts` (UNIQUE(user_id, event_id)
+      duplicate-sync guard, validation_status), `user_level_progress`
+      (PK user+level, confirmed flag for future offline provisional rows)
+- [x] Shared answer engine `progress/validators.check_answer` — mcq/
+      missing_number (letter or exact option text), numeric/calc (value ±
+      tolerance), true_false — used by ingest; client never sends
+      correctness
+- [x] Session flow: POST /sessions (level|free; sprint/daily deferred) →
+      per-question answer (server-validated, immutable attempt, session
+      counters) → complete (all-answered gate, min_accuracy_pct +
+      min_passing_score + required_attempts → progress, best metrics) →
+      abandon frees the one-active-session slot
+- [x] Unlock derivation on read: no rule = always; prerequisites mode
+      (level_prerequisites table authoritative, D-030); score mode
+      (best_score ≥ min_score); cycles rejected at service layer
+      (topological check, flushed edges — autoflush=False pitfall)
+- [x] Bypass protections tested: locked level start → 403, forged
+      is_correct/status/score fields ignored, early complete → 400,
+      failing thresholds never completes, no direct progress endpoint
+      (404/405), cross-user session → 404, unpublished/out-of-scope
+      questions → 404/403, idempotent event_id replay → no double count
+- [x] Admin `/admin/levels` CRUD (thresholds, unlock mode UI with
+      prereq checkboxes / score source, publish/unpublish/delete) —
+      content.manage + CSRF + audited (content.level_*); delete refused
+      when progress exists or other levels depend on it
+- [x] Sidebar nav unified: Content / Questions / Levels on all admin pages
+
+### Files created
+- `backend/alembic/versions/0005_progress_levels.py`
+- `backend/app/db/models/progress.py`
+- `backend/app/modules/progress/` — `validators.py`, `repositories.py`,
+  `service.py`, `admin_router.py`, `api_router.py`, `__init__.py`
+- `backend/app/templates/admin/` — `levels_list.html`, `level_form.html`
+- `backend/tests/test_progress.py`
+
+### Files modified
+- `backend/app/db/models/__init__.py` (exports)
+- `backend/app/main.py` (mount progress routers)
+- `backend/app/modules/admin/router.py` + `content/admin_router.py` (NAV)
+
+### Database changes
+- Alembic `0004 → 0005` (applied in tests via `alembic upgrade head`).
+- Note: `levels.badge_id` deferred — `badges` table is Phase 8.
+
+### API changes
+- `GET /api/v1/progress/levels` — published levels + derived
+  unlocked/completed/best metrics
+- `POST /api/v1/progress/sessions` · `GET /sessions/{id}` ·
+  `POST /sessions/{id}/answer` · `POST /sessions/{id}/complete` ·
+  `POST /sessions/{id}/abandon` — Bearer auth
+
+### Tests performed (executed 2026-12-08)
+- `pytest`: **82 passed, 0 failed** (11 new progress tests incl. the
+  unlock-bypass gate).
+- `ruff check`: clean.
+
+### Security considerations
+- Correctness, completion and unlock state are all server-derived;
+  attempts immutable + idempotent; cross-user session access denied;
+  level admin writes permission-gated + CSRF + audited.
+- XP/coin values are stored on level config but NOT dispensed yet
+  (Phase 8 ledgers) — no fake economy.
+
+### Known issues
+- `sprint` / `daily_challenge` modes return 400 until their phase.
+- Offline attempt ingest (provisional → confirmed) is Phase 9.
+- Level config edits bump `content_version` but snapshot tables for
+  levels are not in the approved schema (no level_versions table).
+
+### Pending work
+- Phase 7 approval → Phase 8.
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-029 | Phase 7 scope: progress + unlock engine | ✅ Approved (ask_user) |
+| D-030 | Session flow + admin levels CRUD | ✅ Approved-by-default |
+
+---
+
+## Phase 8 — Core Rewards (Gamification) ✅ COMPLETED
+
+### Objective
+Append-only XP/coin ledgers with idempotent awards (the duplicate-reward
+gate), Phase 7 level rewards actually credited, server-date streaks,
+and server-evaluated badge/achievement conditions (D-032 scope, D-033
+defaults). Missions/challenges/leaderboards deferred (scheduling).
+
+### Completed tasks
+- [x] Migration `0006`: `xp_ledger` / `coin_ledger` (partial
+      UNIQUE(event_id), reason/source CHECKs, xp delta > 0, coins
+      negative only for purchase/correction), `badges`/`achievements`
+      (key UNIQUE, condition JSONB, status), `user_badges`/
+      `user_achievements` (idempotent grants), `user_streaks`
+- [x] Award engine: `award_xp`/`award_coins` (append-only, running
+      balance_after, duplicate event_id → no-op), `award_level_rewards`
+      with **deterministic event_ids per session** — replays cannot
+      double-pay
+- [x] Level rewards wired into `complete_session` — same transaction as
+      completion (atomic); complete response returns `rewards` +
+      `new_badges`
+- [x] Streaks: daily/longest/weekly updated on every completed session
+      using server UTC date only (same-day = no double count, gap =
+      reset, consecutive ISO weeks for weekly)
+- [x] Condition engine: `streak_days`, `xp_total`, `levels_completed`;
+      unknown types never award; empty condition = definition only;
+      grants idempotent (savepoint + IntegrityError skip)
+- [x] Admin `/admin/badges` + `/admin/achievements` CRUD (JSON condition
+      with quick-fill, draft/published) — content.manage + CSRF +
+      audited (gamification.*); delete refused once users own a reward
+- [x] App API `GET /api/v1/me/rewards` — balances, streak, granted list
+- [x] Tests: duplicate-reward gate (replay + event_id), ledger
+      integrity (sum == balance_after), streak transitions, condition
+      matrix incl. unknown type, admin validation/gates/audit
+
+### Files created
+- `backend/alembic/versions/0006_gamification.py`
+- `backend/app/db/models/gamification.py`
+- `backend/app/modules/gamification/` — `validators.py`,
+  `repositories.py`, `service.py`, `admin_router.py`, `api_router.py`,
+  `__init__.py`
+- `backend/app/templates/admin/` — `rewards_list.html`,
+  `reward_form.html`
+- `backend/tests/test_gamification.py`
+
+### Files modified
+- `backend/app/db/models/__init__.py` (exports)
+- `backend/app/main.py` (mount reward routers)
+- `backend/app/modules/progress/service.py` (award wiring)
+- `backend/app/modules/progress/api_router.py` (complete response)
+- admin/content/progress `admin_router.py` NAVs (Rewards link)
+
+### Database changes
+- Alembic `0005 → 0006` (applied in tests via `alembic upgrade head`).
+- Missions/challenges/leaderboards (§5.5–5.7) NOT created — later phase.
+
+### API changes
+- `GET /api/v1/me/rewards` — Bearer auth; balances/streak/badges.
+- `POST /api/v1/progress/sessions/{id}/complete` response extended with
+  `rewards` {xp_awarded, coin_awarded, duplicate} + `new_badges`.
+
+### Tests performed (executed 2026-12-08)
+- `pytest`: **88 passed, 0 failed** (6 new gamification tests).
+- `ruff check`: clean.
+
+### Security considerations
+- No client-controlled credit path: awards originate only from server
+  events (level completion); event_id UNIQUE blocks replays end-to-end;
+  admin definitions permission-gated + CSRF + audited; XP cannot go
+  negative (CHECK + service guard).
+
+### Known issues
+- Missions, challenges, leaderboards pending (Celery scheduling).
+- Coin spends have no UI yet (shop phase) — schema CHECK ready.
+- Weekly streak = consecutive ISO weeks with any activity (documented
+  semantics).
+
+### Pending work
+- Phase 8 approval → Phase 9.
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-032 | Phase 8 scope: core rewards subset | ✅ Approved (ask_user) |
+| D-033 | Streak trigger, admin CRUD, API defaults | ✅ Approved-by-default |
+
+---
+
+## Phase 9 — Offline Sync Foundation ✅ COMPLETED
+
+### Objective
+Server contracts from OFFLINE_SYNC_DESIGN §4 (D-036): idempotent batch
+ingest, ATTEMPT replayed through the existing progress + gamification
+engines (offline attempts become server truth), status watermarks,
+full-state changes snapshot (D-037 defaults).
+
+### Completed tasks
+- [x] Migration `0007` per DATABASE_SCHEMA §9.1/§9.2: `sync_events`
+      (UNIQUE(user_id, event_id), type/status CHECKs, JSONB payload +
+      result, quarantine statuses) + `sync_state` (per-user/device
+      last_seq, server_watermark)
+- [x] `POST /api/v1/sync/events` — batch 1–100, per-event results;
+      duplicate event_id returns stored result (never reprocessed)
+- [x] ATTEMPT handler: client-generated session id → `start_session`
+      (source=offline), `answer_question` (source=offline, server
+      computes correctness), `complete=true` → SAME completion/streak/
+      reward engines; completion criteria re-checked server-side
+      (attempt kept + `completion_error` when unmet)
+- [x] PREFERENCE allowlist (timezone IANA / language pattern / settings
+      shallow merge); PROGRESS stored-as-history (numbers never
+      trusted); ANALYTIC stored
+- [x] `GET /api/v1/sync/status` (counts + per-device monotonic last_seq
+      + watermark) and `GET /api/v1/sync/changes` (full state: levels
+      with unlock flags, unlocked ids, rewards, content versions)
+- [x] Tests: offline session + rewards + duplicate-reward gate,
+      server-authoritative completion, per-event rejections with
+      quarantine records, preferences, status/changes, auth/limits
+
+### Files created
+- `backend/alembic/versions/0007_sync.py`
+- `backend/app/db/models/sync.py`
+- `backend/app/modules/sync/` — `schemas.py`, `service.py`,
+  `api_router.py`, `__init__.py`
+- `backend/tests/test_sync.py`
+
+### Files modified
+- `backend/app/db/models/__init__.py` (exports)
+- `backend/app/main.py` (mount sync router)
+- `backend/app/modules/progress/service.py` — `start_session` gains
+  `session_id` + `source` kwargs (HTTP callers unchanged, defaults
+  keep old behaviour); `answer_question` gains `source` (attempts via
+  sync are tagged `offline`; DB CHECK already allowed it)
+
+### Database changes
+- Alembic `0006 → 0007` (applied in tests via `alembic upgrade head`).
+- Implements §9.1/§9.2 exactly — no schema drift.
+
+### API changes
+- `POST /api/v1/sync/events`, `GET /api/v1/sync/status`,
+  `GET /api/v1/sync/changes` (all Bearer auth, no extra scopes).
+- No existing endpoint changed.
+
+### Tests performed (executed 2026-12-08)
+- `pytest`: **96 passed, 0 failed** (8 new sync tests).
+- `ruff check`: clean.
+
+### Security considerations
+- Server recomputes correctness/completion/rewards — client numbers
+  never applied (offline dimension of the bypass protection).
+- Idempotency (user_id, event_id) → replay cannot mint attempts or
+  rewards; cross-user session ids leak nothing (404).
+- Batch caps (100) + payload field limits + rate limiting apply.
+
+### Known issues
+- seq ordering enforced by client batching only (MVP, D-037);
+  device_id stored for future enforcement.
+- `changes` returns full state (fine at current scale; delta
+  pagination later).
+- Download-ticket / object storage, Flutter sync engine = later phases.
+
+### Pending work
+- Phase 9 approval → Phase 10.
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-036 | Phase 9 scope: contracts + ATTEMPT ingest | ✅ Approved-by-default (ask_user) |
+| D-037 | Full-state changes, seq policy, PREFERENCE allowlist | ✅ Approved-by-default |
+
+---
+
+## Phase 10 — Flutter Foundation ✅ COMPLETED (scaffold authored)
+
+### Objective
+D-017 monorepo `app/` + D-038 full foundation scaffold per
+SYSTEM_ARCHITECTURE §4.1, with D-040 GitHub-verified package
+constraints. Execution boundary: no Flutter SDK / pub.dev in the
+authoring environment — `pub get`, codegen, analyze and tests run on
+the user's machine (approved §2.4 pinning policy).
+
+### Completed tasks
+- [x] `app/pubspec.yaml` — every direct dependency verified against
+      GitHub releases/tags (D-040 table): bloc 9.2.3 / flutter_bloc
+      9.1.3 / hydrated_bloc 11.0.2, dio 5.11.1, drift 2.35.4 (exact,
+      D-010) + drift_dev 2.35.3 + drift_flutter 0.3.1 +
+      sqlite3_flutter_libs 0.5.42, go_router 2.5.2,
+      flutter_secure_storage 11.2.0, json_annotation 4.12.0,
+      json_serializable 6.15.2, build_runner 2.17.1
+- [x] `analysis_options.yaml` — explicit ruleset (flutter_lints
+      unverifiable, D-040)
+- [x] Structure per §4.1: main.dart bootstrap, app/{router,theme,di},
+      core/{network,database,storage,errors,constants,sync}, features
+      (auth/home have pages; rest are documented .gitkeep placeholders),
+      shared/, test/
+- [x] Material 3 theme + `AppTokens` ThemeExtension (§4.2 spacing/
+      radius/semantic colors)
+- [x] `AppScope` InheritedWidget DI (constructor injection — no
+      get_it/provider, D-039)
+- [x] `ApiClient` (Dio, `--dart-define=API_BASE_URL`) + bearer/401
+      `AuthInterceptor` (refresh flow deferred with auth feature)
+- [x] `TokenStorage` (flutter_secure_storage only — never SQLite)
+- [x] `AppDatabase` (Drift, schemaVersion 1, ordered-migration
+      template) + `SyncQueue` table mirroring the Phase 9 server
+      contract (event_id idempotency key, seq, status, attempts)
+- [x] `ApiPaths` constants for all live backend contracts
+- [x] Home + login placeholder pages, smoke test (2 widget tests)
+- [x] `app/README.md` — exact local sequence: flutter create →
+      pub get → build_runner → analyze → test → run, plus conflict
+      troubleshooting (lock file = the pinning policy artifact)
+
+### Files created
+- `app/pubspec.yaml`, `app/analysis_options.yaml`, `app/.gitignore`,
+  `app/README.md`
+- `app/lib/main.dart` + `app/lib/{app,core,features,shared}/…` (15 Dart
+  files total incl. test)
+- `app/test/smoke_test.dart`
+
+### Files modified
+- `README.md` (status), `TESTING_GUIDE.md` (Flutter section)
+
+### Database changes
+- None (Flutter side only; Drift schemaVersion 1 created at first run).
+
+### API changes
+- None — constants reference Phase 4/7/8/9 contracts as-is.
+
+### Tests performed (executed 2026-12-08)
+- Python-side sanity ONLY: all package imports resolve to real files,
+  bracket balance, drift annotations present — PASSED (15 files).
+- Backend `ruff check`: clean (unchanged).
+- **`flutter pub get` / `flutter analyze` / `flutter test`: NOT
+  EXECUTED — no Flutter SDK and no pub.dev access in this environment.**
+  They are the first steps in `app/README.md` on the user's machine.
+
+### Security considerations
+- Tokens exclusively in platform keystore/keychain (§2); API base URL
+  only via dart-define; 401 → shell callback (no token logging anywhere).
+
+### Known issues
+- No platform/ folders yet — generated by `flutter create .` (README
+  step) since the SDK was unavailable here.
+- `app_database.g.dart` not present until local build_runner (D-039).
+- go_router constraint ^2.5.2 is the highest tag visible in this
+  environment's GitHub view (D-040) — if pub resolution against
+  Flutter 3.50.2 rejects it, raise the constraint and commit the lock.
+- freezed / connectivity_plus deferred with reasons (D-040).
+
+### Pending work
+- Phase 10 approval → user runs the app/ README sequence locally and
+  reports results → Phase 11.
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-038 | Phase 10 scope: full foundation scaffold | ✅ Selected ("full_scaffold") |
+| D-039 | No codegen committed, InheritedWidget DI, dart-define URL | ✅ Approved-by-default |
+| D-040 | Verified Dart package constraints (GitHub tags) | ✅ Approved-by-default |
+
+---
+
+## Phase 11 — Flutter Auth Feature ✅ COMPLETED (scaffold-authored)
+
+### Objective
+D-042: real Login/Register against Phase 4 contracts, AuthCubit
+(approved bloc stack), token persistence, auth-aware route guard, and
+the D-039-pending refresh-token flow — first real feature on the
+Phase 10 foundation.
+
+### Completed tasks
+- [x] `features/auth/`: domain (`AuthUser`/`AuthSession`,
+      `AuthRepository` interface), data (`AuthRepositoryImpl` — envelope
+      error mapping → `AppException`, offline-safe `restoreSession`),
+      presentation (`AuthCubit`/`AuthState`, login, register, splash)
+- [x] Contracts wired exactly as backend: POST /auth/login → tokens +
+      user; POST /auth/register → message (no auto-login, D-043);
+      GET /auth/me session bootstrap; POST /auth/logout (public,
+      refresh-token body) + local clear
+- [x] **Refresh flow (D-039 delivered):** `AuthInterceptor` — 401 →
+      single-flight POST /auth/refresh → save pair → retry original
+      once; failure → clear + onUnauthorized; bare Dio for refresh so
+      it cannot recurse
+- [x] Auth-aware router: `buildRouter(auth)` + pure `authRedirect`
+      (unknown → /splash, unauth → /login, auth leaves auth screens),
+      `refreshListenable` on cubit stream; AppScope carries the cubit;
+      main.dart bootstraps session after first frame
+- [x] Tests authored (NOT executed here — no Flutter SDK, D-038
+      boundary): auth_cubit_test (7), router_redirect_test (3),
+      auth_flow_test (5 widget tests incl. snackbar-timer drain)
+      — 15 checks total, fake repository, zero new packages
+
+### Files created
+- `app/lib/features/auth/**` (domain/data/presentation: 7 files)
+- `app/lib/features/auth/presentation/{login,register,splash}_page.dart`
+- `app/test/{auth_cubit_test,router_redirect_test,auth_flow_test}.dart`,
+  `app/test/helpers/fakes.dart`
+
+### Files modified
+- `app/lib/app/router/app_router.dart` (buildRouter + guard),
+  `app/lib/app/di/app_scope.dart` (+auth), `app/lib/main.dart`
+  (wiring), `app/lib/core/network/auth_interceptor.dart` (refresh),
+  `app/lib/core/network/api_client.dart` (baseUrl passthrough),
+  `app/lib/core/constants/api_paths.dart` (+me)
+- `app/test/smoke_test.dart` (removed — superseded by auth_flow_test)
+- `app/README.md`, `TESTING_GUIDE.md`
+
+### Database changes
+- None.
+
+### API changes
+- None (consumes Phase 4 endpoints only).
+
+### Tests performed (executed 2026-12-08)
+- Python-side sanity: import resolution + bracket balance + no
+  stale-symbol references — PASSED (25 Dart files).
+- Backend `ruff check` + full pytest unchanged (not touched).
+- **`flutter analyze` / `flutter test`: NOT EXECUTED (no SDK in this
+  environment)** — run via `app/README.md` locally; 15 checks authored.
+
+### Security considerations
+- Tokens only in keystore; refresh is single-flight (no stampede);
+  retry-once flag prevents infinite 401 loops; logout always clears
+  locally even if the server call fails.
+
+### Known issues
+- go_router `state.location` API assumes the pinned ^2.5.2 surface —
+  verify at first local `flutter analyze`.
+- Forgot/reset password remains web-only (D-043); MFA screens out of
+  student app (D-043).
+
+### Pending work
+- Phase 11 approval → local `pub get` + `analyze` + `test` on the
+  user's machine → Phase 12.
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-042 | Phase 11 scope: Flutter auth feature | ✅ Selected ("auth") |
+| D-043 | No MFA/forgot-password in app; register → message flow | ✅ Approved-by-default |
+
+---
+
+## Phase 12 — Core Loop (Flutter, online) ✅ COMPLETED (scaffold-authored)
+
+### Objective
+D-045: the actual math loop on the app — browse published content
+(Phase 6 API), run a free practice session (Phase 7 API), see the
+server's verdict per question, finish → rewards screen (XP/coins/
+balances/badges). Offline (cache + sync engine) is the next phase.
+
+### Completed tasks
+- [x] `features/categories/`: `ContentNodeModel`/`QuestionModel`
+      (tolerant fromJson), `ContentRepository(Impl)` against
+      GET /math/tree · /math/nodes/{id} · …/questions, tree cubit +
+      node cubit, browse page (expandable cards) + node detail page
+      (description, children, Start practice)
+- [x] `features/practice/`: `PracticeSessionModel`/`AnswerVerdict`/
+      `SessionOutcome`, `PracticeRepository(Impl)` (start free, submit
+      with client v4 UUID event_id — local helper, D-046, complete,
+      abandon), `PracticeCubit` state machine:
+      loading → answering → feedback → readyToComplete → result |
+      failure — with 409 active-slot recovery (abandon stale session,
+      single retry), empty-question + nested-subtree guards (abandon +
+      honest failure instead of a completion deadlock)
+- [x] `PracticePage`: progress bar, per-type inputs (mcq/missing →
+      option tiles, true_false → buttons, numeric → number field),
+      server verdict + explanation, finish summary, result screen
+      (accuracy, correct count, +XP/+coins chips, balances, new
+      badges), leave-confirmation → abandon
+- [x] Router: `/categories`, `/node/:nodeId`, `/practice/:nodeId`
+      (go_router v2 `state.params`); home now offers Browse content
+- [x] Shared: `mapApiError` (envelope → AppException with details),
+      `newUuidV4()` local helper, AppException +details
+- [x] Tests authored (NOT executed here — D-038 boundary): models (3),
+      content cubits (5), practice cubit (7), widget flows (3 — full
+      MCQ run to result, numeric submission, empty-question failure)
+      = **18 checks**, all with in-memory fakes, zero new packages
+
+### Files created
+- `app/lib/features/categories/**` (7 files), `app/lib/features/practice/**`
+  (6 files), `app/lib/core/utils/uuid.dart`,
+  `app/lib/core/network/api_error.dart`
+- `app/test/{content_models,content_browsing,practice_cubit,practice_flow}_test.dart`
+
+### Files modified
+- `app/lib/app/router/app_router.dart` (+3 routes),
+  `app/lib/features/home/presentation/home_page.dart` (browse entry),
+  `app/lib/core/constants/api_paths.dart` (+content/session paths),
+  `app/lib/core/errors/app_exception.dart` (+details),
+  `app/test/helpers/fakes.dart` (+content/practice fakes),
+  `app/README.md`
+
+### Database changes
+- None (consumes Phase 6/7 APIs as-is).
+
+### API changes
+- None — read/execute only against existing contracts.
+
+### Tests performed (executed 2026-12-08)
+- Python-side sanity: 44 Dart files — import resolution, bracket
+  balance, no stale references (appRouter/scope.content/RadioListTile),
+  imports-before-declarations — PASSED.
+- Backend ruff untouched-clean.
+- **`flutter analyze` / `flutter test`: NOT EXECUTED (no SDK here)** —
+  18 checks run locally via `app/README.md`.
+
+### Security considerations
+- Answer judging stays server-side (client sends raw answer only);
+  event_id per attempt (idempotency); sessions are per-user scoped by
+  the backend; no answer payloads stored locally in this phase.
+
+### Known issues
+- Free sessions span the subtree but the questions endpoint is
+  per-node — nested topics are refused with a clear message (guard +
+  abandon) until a subtree questions endpoint or cache lands with the
+  offline phase.
+- go_router v2 `state.params` API assumed (verify at first analyze).
+- Time spent per answer sent as 0 (timer UI arrives with polish).
+
+### Pending work
+- Phase 12 approval → Phase 13 (offline: Drift content cache +
+  sync engine + provisional UI, per D-045 sequencing) — DONE, see Phase 13 below.
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-045 | Phase 12 scope: core loop online | ✅ Selected ("core_loop") |
+| D-046 | Local UUID helper, server-side judging, test strategy | ✅ Approved-by-default |
+
+## Phase 13 — Offline Client ✅ COMPLETED (scaffold-authored)
+
+### Objective
+D-047: the offline half of OFFLINE_SYNC_DESIGN §5/§9 — Drift content
+cache (cache-aside browsing + practice once downloaded), SyncEngine
+(drain → POST /sync/events, backoff, single-flight, watermark),
+offline practice with local verdicts + queued ATTEMPT events +
+provisional "will sync" UI, and the Home sync-status surface with a
+manual Sync now.
+
+### Completed tasks
+- [x] Drift schema v2 (migration guarded `from < 2`): `CachedNodes`,
+      `CachedQuestions` (TTL cache), `LocalSessions` (offline session
+      records), `AppPrefs` (device_id/next_seq/last_watermark/
+      last_sync_at), `sync_queue.lastError` (quarantine reason)
+- [x] `ContentRepositoryImpl` cache-aside: network → cache write;
+      network error → cache fallback; cache miss → typed `offline`
+      error (honest "not downloaded" on browse/practice)
+- [x] `SyncTransport` seam + `ApiSyncTransport` (Dio: POST
+      /sync/events, GET /sync/changes; DioException → AppException) —
+      unit-testable without network, no connectivity package (D-040)
+- [x] `SyncEngine` (ChangeNotifier): monotonic seq, auto-drain on
+      enqueue, single-flight, 50-event batches, exp backoff 1s→300s +
+      jitter, `isOnline` = last-drain approximation (D-048),
+      processed/duplicate → delete, rejected → quarantine + lastError,
+      changes-apply MVP = watermark + last_sync_at, `syncNow()`
+- [x] Offline practice: `startOffline` (cache-only), per-answer
+      `queueAttempt` (ATTEMPT event, `answer_raw='$answer'`,
+      complete-on-last), `finishOffline`/`abandonOffline`; cubit
+      auto-falls-back on network errors, local verdicts via
+      `answer_check.dart` (mirror of server validators incl. string
+      parsing), provisional result (xp0/coin0/no badges) + persistent
+      offline banner; local session marked synced when events drain
+- [x] Sync status surface (§9): Home `_SyncStatusLine` (pending
+      count / offline / last-synced + manual **Sync now**), hidden
+      when AppScope engine absent (minimal test harnesses)
+- [x] Wiring: AppScope +engine/+content/+practice (+`maybeOf`),
+      main.dart (loadStatus + opportunistic first drain), pages read
+      `scope.content`/`scope.practice`
+- [x] Tests authored (NOT executed here — D-038 boundary):
+      `answer_check` (8), `practice_offline` (6), `sync_engine` (6;
+      FakeTransport + NativeDatabase.memory), offline-banner widget
+      test; fakes extended (+4 offline methods, `failNetwork`).
+      Python sanity: **53 Dart files ALL PASSED**
+
+### Files created/changed
+- `app/lib/core/database/tables/{content_cache,user_progress_local,app_prefs}.dart`,
+  `core/sync/{sync_transport,sync_engine}.dart`,
+  `core/utils/answer_check.dart`
+- `app_database.dart` v2 migration; `content_repository_impl.dart`
+  (cache-aside); `practice_repository_impl.dart` (offline ops);
+  `practice_{cubit,state,repository}`; `main.dart`; `app_scope.dart`;
+  home/categories/node/practice pages
+- `app/test/{answer_check,practice_offline,sync_engine}_test.dart`,
+  `practice_flow_test.dart` (+offline banner), `helpers/fakes.dart`
+- NOT done → Phase 14 candidates: foreground-resume sync trigger,
+  admin visibility for devices/queue, web DB factory switch,
+  connectivity-aware resume UX
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-047 | Phase 13 scope: offline client | ✅ Selected ("continue") |
+| D-048 | MVP defaults (watermark-only apply, SyncTransport seam, no fake XP) | ✅ Approved-by-default |
+
+## Phase 14 — Gamification UI ✅ COMPLETED (scaffold-authored)
+
+### Objective
+D-049: surface Phase 7/8 rewards in the student app — balances,
+streak, badges, achievements + a learner leaderboard. Backend had no
+student leaderboard endpoint → D-050 added a minimal one.
+
+### Completed tasks
+- [x] Backend: `GET /api/v1/leaderboard` (auth) — XP in last N days
+      (default 7, clamp 1..30), top N (default 10, clamp 1..50),
+      `{days, entries:[{rank, name, xp}]}`, **display names only**
+      (D-050 privacy); `service.leaderboard()` group-by query;
+      separate router (not under `/api/v1/me`)
+- [x] Backend tests (`tests/test_leaderboard.py`, 4): ordering +
+      window filter + privacy keys, auth 401, clamps, zero-XP user
+      absent. **Full suite: 100 passed** (was 96), ruff clean
+- [x] App `features/rewards/`: `RewardsSnapshot`/`StreakInfo`/
+      `RewardItem`/`LeaderboardEntry` (tolerant fromJson),
+      `RewardsRepository(Impl)` (GET /me/rewards + /leaderboard),
+      `RewardsCubit` (leaderboard fails soft → D-050), `RewardsPage`
+      (balance cards, streak card, top-learners list, badge chips,
+      achievements list, pull-to-refresh, failure+retry, empty states)
+- [x] Wiring: `/rewards` route, Home "My rewards" button, AppScope
+      `+rewards`, main.dart construction; widget-test `cubit` param
+      (D-046 injection pattern)
+- [x] Tests authored (NOT executed here — D-038 boundary):
+      rewards_models (3), rewards_cubit (4), rewards_flow widget (3);
+      `FakeRewardsRepository` in fakes. Python sanity: **62 Dart
+      files ALL PASSED**
+
+### Files created/changed
+- `backend/app/modules/gamification/{service,api_router}.py`,
+  `backend/app/main.py`, `backend/tests/test_leaderboard.py`
+- `app/lib/features/rewards/**` (5 files), `app_router.dart`,
+  `home_page.dart`, `app_scope.dart`, `main.dart`, `api_paths.dart`
+- `app/test/{rewards_models,rewards_cubit,rewards_flow}_test.dart`,
+  `helpers/fakes.dart`
+- NOT done → future: richer leaderboard (weekly/monthly periods,
+  own-rank callout), icon_url CDN for badges, offline caching of
+  rewards snapshot
+
+### User approvals
+| # | Decision | Approval |
+|---|---|---|
+| D-049 | Phase 14 scope: gamification UI | ✅ Selected ("gamification_ui") |
+| D-050 | MVP defaults (leaderboard endpoint shape, fails-soft leaderboard, display-name privacy) | ✅ Approved-by-default |

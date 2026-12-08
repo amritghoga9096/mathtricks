@@ -17,6 +17,7 @@ from app.db.models.content import (
     Question,
     QuestionVersion,
 )
+from app.db.models.email_outbox import EmailOutbox
 from app.db.models.gamification import (
     Achievement,
     Badge,
@@ -34,7 +35,7 @@ from app.db.models.progress import (
     PracticeSession,
     UserLevelProgress,
 )
-from app.db.models.site import BlogPost, Page
+from app.db.models.site import BlogPost, ContactMessage, Page
 from app.db.models.sync import SyncEvent, SyncState
 from app.db.models.user import User
 
@@ -43,6 +44,7 @@ __all__ = [
     "Attempt",
     "Badge",
     "BlogPost",
+    "ContactMessage",
     "CoinLedger",
     "Level",
     "LevelPrerequisite",
@@ -56,6 +58,7 @@ __all__ = [
     "AuthToken",
     "ContentNode",
     "ContentNodeVersion",
+    "EmailOutbox",
     "FeatureFlag",
     "IntegrationSecret",
     "Organization",

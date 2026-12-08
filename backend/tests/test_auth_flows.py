@@ -11,14 +11,30 @@ pytestmark = requires_db
 STRONG_PW = "Sup3r-Secur3-Pass!"
 
 
-def _extract_token_from_logs(caplog) -> str:
-    for record in caplog.records:
-        if record.name == "app.email":
-            msg = record.getMessage()
-            match = re.search(r"token=(\S+)", msg)
-            if match:
-                return match.group(1)
-    raise AssertionError("no email token found in logs")
+def _extract_token_from_outbox(template_key: str | None = None) -> str:
+    """Read the newest queued mail body (Phase 16: tokens live in the
+    transactional outbox, not in log lines)."""
+    from sqlalchemy import select
+
+    from app.db.models.email_outbox import EmailOutbox
+    from app.db.session import SessionLocal
+
+    db = SessionLocal()
+    try:
+        rows = list(
+            db.execute(
+                select(EmailOutbox).order_by(EmailOutbox.created_at.desc())
+            ).scalars()
+        )
+    finally:
+        db.close()
+    for row in rows:
+        if template_key is not None and row.template_key != template_key:
+            continue
+        match = re.search(r"token=(\S+)", row.body_text)
+        if match:
+            return match.group(1)
+    raise AssertionError("no email token found in the outbox")
 
 
 def test_register_verify_login_me(client, caplog):
@@ -40,7 +56,7 @@ def test_register_verify_login_me(client, caplog):
     assert resp.json()["error"]["code"] == "email_exists"
 
     # verification token came through the (log) email backend
-    token = _extract_token_from_logs(caplog)
+    token = _extract_token_from_outbox()
     resp = client.post("/api/v1/auth/verify-email", json={"token": token})
     assert resp.status_code == 200
 
@@ -80,7 +96,7 @@ def test_refresh_rotation_and_reuse_detection(client, caplog):
         json={"email": "rotator@example.com", "password": STRONG_PW,
               "display_name": "Rotator"},
     )
-    token = _extract_token_from_logs(caplog)
+    token = _extract_token_from_outbox()
     client.post("/api/v1/auth/verify-email", json={"token": token})
     login = client.post(
         "/api/v1/auth/login",
@@ -122,7 +138,7 @@ def test_logout_all_revokes_sessions(client, caplog):
         json={"email": "multi@example.com", "password": STRONG_PW,
               "display_name": "Multi Device"},
     )
-    token = _extract_token_from_logs(caplog)
+    token = _extract_token_from_outbox()
     client.post("/api/v1/auth/verify-email", json={"token": token})
     login = client.post(
         "/api/v1/auth/login",
@@ -147,7 +163,7 @@ def test_password_reset_flow(client, caplog):
         json={"email": "resetme@example.com", "password": STRONG_PW,
               "display_name": "Reset Me"},
     )
-    vtoken = _extract_token_from_logs(caplog)
+    vtoken = _extract_token_from_outbox()
     client.post("/api/v1/auth/verify-email", json={"token": vtoken})
     login = client.post(
         "/api/v1/auth/login",
@@ -159,13 +175,8 @@ def test_password_reset_flow(client, caplog):
                        json={"email": "resetme@example.com"})
     assert resp.status_code == 200
 
-    # extract reset token from the newest email log
-    reset_token = None
-    for record in caplog.records:
-        if record.name == "app.email" and "reset-password" in record.getMessage():
-            match = re.search(r"token=(\S+)", record.getMessage())
-            if match:
-                reset_token = match.group(1)
+    # extract the reset token from the queued mail (Phase 16 outbox)
+    reset_token = _extract_token_from_outbox(template_key="password_reset")
     assert reset_token
 
     # old password still works until reset completes
@@ -207,7 +218,7 @@ def test_sessions_list_and_revoke(client, caplog):
         json={"email": "sessions@example.com", "password": STRONG_PW,
               "display_name": "Sessions"},
     )
-    token = _extract_token_from_logs(caplog)
+    token = _extract_token_from_outbox()
     client.post("/api/v1/auth/verify-email", json={"token": token})
     login = client.post(
         "/api/v1/auth/login",
@@ -237,7 +248,7 @@ def test_admin_login_blocks_students_and_students_use_login(client, caplog):
         json={"email": "plain@example.com", "password": STRONG_PW,
               "display_name": "Plain"},
     )
-    token = _extract_token_from_logs(caplog)
+    token = _extract_token_from_outbox()
     client.post("/api/v1/auth/verify-email", json={"token": token})
 
     # student cannot use admin login

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Messages{% endblock %}
+
+{% block content %}
+<div class="mb-6 flex items-center justify-between">
+  <div>
+    <h1 class="text-xl font-semibold">Contact messages</h1>
+    <p class="text-sm text-slate-500">Public contact form submissions. Stored first, emailed second — nothing is lost if mail fails.</p>
+  </div>
+</div>
+
+<div class="mb-4 flex gap-2 text-sm">
+  {% for key, label in [('new', 'New'), ('handled', 'Handled'), ('spam', 'Spam'), ('all', 'All')] %}
+  <a href="/admin/messages?status={{ key }}"
+     class="rounded px-3 py-1.5 {% if status_filter == key %}bg-indigo-600 text-white{% else %}bg-slate-100 text-slate-700 hover:bg-slate-200{% endif %}">
+    {{ label }}{% if key != 'all' %} <span class="opacity-70">({{ counts[key] }})</span>{% endif %}
+  </a>
+  {% endfor %}
+</div>
+
+{% if rows %}
+<div class="space-y-3">
+  {% for row in rows %}
+  <article class="rounded border border-slate-200 bg-white p-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="text-sm">
+        <span class="font-semibold text-slate-900">{{ row.name }}</span>
+        <span class="text-slate-500">&lt;{{ row.email }}&gt;</span>
+        {% if row.subject %}<span class="text-slate-400">· {{ row.subject }}</span>{% endif %}
+      </div>
+      <div class="flex items-center gap-3 text-xs text-slate-500">
+        <span>{{ row.created_at.strftime("%d %b %Y %H:%M") if row.created_at else '—' }}</span>
+        {% set mail_status = delivery.get('[Contact] ' ~ (row.subject or 'New message') ~ ' — ' ~ row.name) %}
+        {% if mail_status == 'sent' %}
+        <span class="rounded bg-green-100 px-2 py-0.5 text-green-700">emailed</span>
+        {% elif mail_status %}
+        <span class="rounded bg-amber-100 px-2 py-0.5 text-amber-700">{{ mail_status }}</span>
+        {% else %}
+        <span class="rounded bg-slate-100 px-2 py-0.5 text-slate-600">no email</span>
+        {% endif %}
+        <span class="rounded bg-slate-100 px-2 py-0.5">{{ row.status }}</span>
+      </div>
+    </div>
+    <p class="mt-3 whitespace-pre-line text-sm text-slate-700">{{ row.message }}</p>
+    <div class="mt-3 flex gap-2 text-xs">
+      {% for target, label in [('handled', 'Mark handled'), ('spam', 'Mark spam'), ('new', 'Reopen')] %}
+      {% if row.status != target %}
+      <form method="post" action="/admin/messages/{{ row.id }}/status">
+        <input type="hidden" name="status" value="{{ target }}">
+        <button class="rounded border border-slate-300 px-2 py-1 hover:border-indigo-400">{{ label }}</button>
+      </form>
+      {% endif %}
+      {% endfor %}
+      <a href="mailto:{{ row.email }}?subject=Re: {{ row.subject or 'Your message' }}"
+         class="rounded bg-indigo-600 px-2 py-1 text-white hover:bg-indigo-700">Reply by email</a>
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<div class="rounded border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
+  No {{ status_filter }} messages.
+</div>
+{% endif %}
+{% endblock %}

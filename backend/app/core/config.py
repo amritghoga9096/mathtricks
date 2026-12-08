@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     frontend_base_url: str = "http://localhost:5173"
     # Phase 15 (D-059): absolute base for canonicals, OG tags and sitemap.
     public_site_url: str = "http://localhost:8000"
+    # Phase 15 (D-061): where the public contact form delivers messages.
+    contact_inbox: str = "hello@mathtricks.local"
     require_admin_mfa: bool = False  # flip to True once admins are enrolled
     google_client_ids: str = ""  # comma-separated OAuth client IDs (empty = google login not configured)
 

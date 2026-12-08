@@ -106,3 +106,40 @@ class BlogPost(Base):
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, server_default=text("now()")
     )
+
+
+class ContactMessage(Base):
+    """A message sent from the public contact form (D-061).
+
+    Stored first, emailed second: a mail outage must never swallow a
+    learner's message, and the admin list is the durable record.
+    """
+
+    __tablename__ = "contact_messages"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('new','handled','spam')",
+            name="ck_contact_messages_status",
+        ),
+        Index("ix_contact_messages_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[uuid_lib.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid7
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    email: Mapped[str] = mapped_column(Text, nullable=False)
+    subject: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="new", server_default="new"
+    )
+    # Honeypot: bots fill every field they can see; humans never see this one.
+    source_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ip_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    emailed_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, server_default=text("now()")
+    )

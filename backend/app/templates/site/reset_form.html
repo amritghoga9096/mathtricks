@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Choose a new password{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-md py-8">
+  <h1 class="text-2xl font-bold text-slate-900">Choose a new password</h1>
+  <p class="mt-2 text-sm text-slate-600">
+    Enter a new password for your MathTricks account. This link works once and expires an hour after it was sent.
+  </p>
+
+  {% if error %}
+  <div class="mt-5 rounded border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">
+    {{ error }}
+  </div>
+  {% endif %}
+
+  <form class="mt-6 space-y-4" method="post" action="/reset-password" novalidate>
+    {# The token travels in a hidden field, never in the page URL output. #}
+    <input type="hidden" name="token" value="{{ token }}">
+
+    <label class="block text-sm">
+      <span class="font-medium text-slate-700">New password</span>
+      <input name="password" type="password" required autocomplete="new-password"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2" placeholder="New password">
+      <span class="mt-1 block text-xs text-slate-500">{{ rules }}</span>
+    </label>
+
+    <label class="block text-sm">
+      <span class="font-medium text-slate-700">Confirm new password</span>
+      <input name="confirm" type="password" required autocomplete="new-password"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2" placeholder="Repeat the password">
+    </label>
+
+    <button class="w-full rounded bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700">
+      Update password
+    </button>
+  </form>
+
+  <p class="mt-6 text-xs text-slate-500">
+    Updating your password signs out every device, including any you have forgotten about.
+    If you did not request this, ignore this page and
+    <a href="mailto:support@mathtricks.local" class="underline">tell support</a>.
+  </p>
+</div>
+{% endblock %}

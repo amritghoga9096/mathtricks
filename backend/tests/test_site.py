@@ -4,10 +4,11 @@ markdown sanitisation, seed idempotency (Phase 15, D-059)."""
 import uuid
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from app.core.security import hash_password
-from app.db.models.site import BlogPost, Page
+from app.db.models.email_outbox import EmailOutbox
+from app.db.models.site import BlogPost, ContactMessage, Page
 from app.db.session import SessionLocal
 from app.modules.admin.sessions import ADMIN_COOKIE_NAME
 from app.modules.auth import repositories as repo
@@ -493,3 +494,265 @@ def test_admin_seed_endpoint_is_idempotent(client, admin_cookie):
     assert resp.status_code == 303
     assert "saved=" in resp.headers["location"]
     assert client.get("/features").status_code == 200
+
+
+# --------------------------------------------------------------------------
+# Contact form (D-061)
+# --------------------------------------------------------------------------
+
+
+def _count_messages() -> int:
+    db = SessionLocal()
+    try:
+        return int(
+            db.execute(
+                select(func.count()).select_from(ContactMessage)
+            ).scalar_one()
+        )
+    finally:
+        db.close()
+
+
+def test_contact_form_posts_and_stores_message(client):
+    before = _count_messages()
+    unique = f"learner-{uuid.uuid4().hex[:8]}@example.com"
+    resp = client.post(
+        "/contact",
+        data={
+            "name": "Test Learner",
+            "email": unique,
+            "subject": "School plan",
+            "message": "We have thirty students and would like a quote.",
+            "website": "",
+        },
+    )
+    assert resp.status_code == 200
+    assert "Message sent" in resp.text
+    assert _count_messages() == before + 1
+
+    # The team notification is queued, not sent inline (Phase 16, D-063).
+    db = SessionLocal()
+    try:
+        queued = db.execute(
+            select(EmailOutbox)
+            .where(EmailOutbox.template_key == "contact")
+            .order_by(EmailOutbox.created_at.desc())
+        ).scalars().first()
+        assert queued is not None
+        assert queued.to_email == "hello@mathtricks.local"
+        db.execute(
+            delete(EmailOutbox).where(EmailOutbox.template_key == "contact")
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    db = SessionLocal()
+    try:
+        row = db.execute(
+            select(ContactMessage).where(ContactMessage.email == unique)
+        ).scalar_one()
+        assert row.status == "new"
+        assert row.subject == "School plan"
+        assert row.name == "Test Learner"
+        db.delete(row)
+        db.commit()
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize(
+    "payload,expected",
+    [
+        (
+            {"name": "", "email": "a@b.co", "message": "long enough message"},
+            "tell us your name",
+        ),
+        (
+            {"name": "A", "email": "not-an-email", "message": "long enough message"},
+            "valid email",
+        ),
+        (
+            {"name": "A", "email": "a@b.co", "message": "short"},
+            "a little more",
+        ),
+    ],
+)
+def test_contact_form_validation_keeps_input(client, payload, expected):
+    before = _count_messages()
+    resp = client.post("/contact", data={**payload, "website": ""})
+    assert resp.status_code == 400
+    assert expected in resp.text
+    assert _count_messages() == before
+    # Submitted values are echoed back so the user does not retype them.
+    assert payload["email"] in resp.text or payload["name"] in resp.text
+
+
+def test_contact_honeypot_silently_succeeds(client):
+    """Bots fill the hidden field: pretend success, store nothing."""
+    before = _count_messages()
+    resp = client.post(
+        "/contact",
+        data={
+            "name": "Bot",
+            "email": "bot@example.com",
+            "subject": "spam",
+            "message": "Buy cheap things at our website now.",
+            "website": "http://spam.example",
+        },
+    )
+    assert resp.status_code == 200
+    assert "Message sent" in resp.text
+    assert _count_messages() == before
+
+
+def test_contact_form_is_rate_limited(client):
+    codes = []
+    for index in range(7):
+        codes.append(
+            client.post(
+                "/contact",
+                data={
+                    "name": "Rate Tester",
+                    "email": f"rate{index}@example.com",
+                    "subject": "",
+                    "message": "A legitimate message body for the rate test.",
+                    "website": "",
+                },
+            ).status_code
+        )
+    assert 429 in codes, codes
+    db = SessionLocal()
+    try:
+        db.execute(
+            delete(ContactMessage).where(
+                ContactMessage.email.like("rate%@example.com")
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_contact_page_still_renders_form(client):
+    resp = client.get("/contact")
+    assert resp.status_code == 200
+    assert 'action="/contact"' in resp.text
+    assert 'method="post"' in resp.text
+    assert 'name="honeypot"' not in resp.text
+    assert 'name="website"' in resp.text
+
+
+def test_admin_sees_messages(client, admin_cookie):
+    unique = f"inbox-{uuid.uuid4().hex[:8]}@example.com"
+    client.post(
+        "/contact",
+        data={
+            "name": "Inbox Tester",
+            "email": unique,
+            "subject": "Hello there",
+            "message": "Please add fractions practice for class six.",
+            "website": "",
+        },
+    )
+    resp = _admin_get(client, "/admin/messages?status=all", admin_cookie)
+    assert resp.status_code == 200
+    assert unique in resp.text
+    assert "Please add fractions practice" in resp.text
+
+    db = SessionLocal()
+    try:
+        db.execute(delete(ContactMessage).where(ContactMessage.email == unique))
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_admin_can_mark_message_handled(client, admin_cookie):
+    unique = f"triage-{uuid.uuid4().hex[:8]}@example.com"
+    client.post(
+        "/contact",
+        data={
+            "name": "Triage Tester",
+            "email": unique,
+            "subject": "",
+            "message": "A message that will be triaged by an admin.",
+            "website": "",
+        },
+    )
+    db = SessionLocal()
+    try:
+        row = db.execute(
+            select(ContactMessage).where(ContactMessage.email == unique)
+        ).scalar_one()
+        message_id = str(row.id)
+    finally:
+        db.close()
+
+    resp = client.post(
+        f"/admin/messages/{message_id}/status",
+        data={"status": "handled"},
+        cookies={ADMIN_COOKIE_NAME: admin_cookie},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    assert "saved=handled" in resp.headers["location"]
+
+    db = SessionLocal()
+    try:
+        row = db.execute(
+            select(ContactMessage).where(ContactMessage.id == uuid.UUID(message_id))
+        ).scalar_one()
+        assert row.status == "handled"
+        db.delete(row)
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_admin_messages_requires_login(client):
+    resp = client.get("/admin/messages", follow_redirects=False)
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/admin/login"
+
+
+def test_contact_email_failure_still_stores_message(client, monkeypatch):
+    """Mail outage must not swallow the enquiry."""
+    from app.modules.email import outbox as outbox_module
+
+    class BoomSender:
+        def send(self, *, to: str, subject: str, body: str) -> None:
+            raise RuntimeError("smtp down")
+
+    # Phase 16: mail never runs inline, so break the drain instead and prove
+    # the enquiry is still stored and queued for retry.
+    monkeypatch.setattr(
+        outbox_module, "get_email_sender", lambda: BoomSender()
+    )
+    unique = f"outage-{uuid.uuid4().hex[:8]}@example.com"
+    resp = client.post(
+        "/contact",
+        data={
+            "name": "Outage Tester",
+            "email": unique,
+            "subject": "Still here?",
+            "message": "This must be stored even when mail is broken.",
+            "website": "",
+        },
+    )
+    assert resp.status_code == 200
+    assert "Message sent" in resp.text
+
+    db = SessionLocal()
+    try:
+        row = db.execute(
+            select(ContactMessage).where(ContactMessage.email == unique)
+        ).scalar_one()
+        assert row.status == "new"  # the enquiry survived the outage
+        db.delete(row)
+        db.execute(
+            delete(EmailOutbox).where(EmailOutbox.template_key == "contact")
+        )
+        db.commit()
+    finally:
+        db.close()

@@ -1,4 +1,4 @@
-"""public website CMS: pages + blog_posts (Phase 15, D-059)
+"""public website CMS: pages + blog_posts + contact_messages (Phase 15)
 
 Revision ID: 0008
 Revises: 0007
@@ -15,6 +15,10 @@ single-brand until tenant sites in Phase 17, D-004).
 Both cache rendered HTML (``body_html``) so markdown is parsed at write
 time, never per request. ``status`` is draft|published; only published rows
 are ever queried by the public routes or the sitemap.
+
+- contact_messages: submissions from the public contact form (D-061).
+  Message is persisted first and emailed second, so a mail outage never
+  loses an enquiry; admins triage from /admin/messages.
 
 The ``cms.manage`` permission used by the admin editor was already seeded
 in 0002 (ROLE_PERMS grants it to platform admins), so no permission data
@@ -128,7 +132,44 @@ def upgrade() -> None:
     )
 
 
+    op.create_table(
+        "contact_messages",
+        sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
+        sa.Column("name", sa.Text(), nullable=False),
+        sa.Column("email", sa.Text(), nullable=False),
+        sa.Column("subject", sa.Text(), nullable=False, server_default=""),
+        sa.Column("message", sa.Text(), nullable=False),
+        sa.Column(
+            "status", sa.Text(), nullable=False, server_default="new"
+        ),
+        sa.Column("source_path", sa.Text(), nullable=True),
+        sa.Column("ip_hash", sa.Text(), nullable=True),
+        sa.Column(
+            "emailed_at", sa.TIMESTAMP(timezone=True), nullable=True
+        ),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(timezone=True),
+            nullable=False,
+            server_default=sa.func.now(),
+        ),
+        sa.CheckConstraint(
+            "status IN ('new','handled','spam')",
+            name="ck_contact_messages_status",
+        ),
+    )
+    op.create_index(
+        "ix_contact_messages_status_created",
+        "contact_messages",
+        ["status", "created_at"],
+    )
+
+
 def downgrade() -> None:
+    op.drop_index(
+        "ix_contact_messages_status_created", table_name="contact_messages"
+    )
+    op.drop_table("contact_messages")
     op.drop_index("ix_blog_posts_status_published", table_name="blog_posts")
     op.drop_index("uq_blog_posts_slug", table_name="blog_posts")
     op.drop_table("blog_posts")

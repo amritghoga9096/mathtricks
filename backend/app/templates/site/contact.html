@@ -27,24 +27,61 @@
   </div>
 
   <div class="rounded-2xl border border-slate-200 p-6">
+    {% if sent %}
+    <div class="rounded-lg bg-green-50 p-5 text-center">
+      <div class="text-2xl">✅</div>
+      <h2 class="mt-2 text-lg font-semibold text-green-800">Message sent</h2>
+      <p class="mt-1 text-sm text-green-700">
+        Thanks — we have your message and will reply by email within one business day.
+      </p>
+      <a href="/" class="mt-4 inline-block rounded bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">Back to home</a>
+    </div>
+    {% else %}
     <h2 class="text-lg font-semibold text-slate-900">Send a message</h2>
     <p class="mt-1 text-sm text-slate-500">Tell us what you need — we read every message.</p>
-    <form class="mt-5 space-y-4" method="post" action="/contact">
+
+    {% if error %}
+    <div class="mt-4 rounded border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">
+      {{ error }}
+    </div>
+    {% endif %}
+
+    <form class="mt-5 space-y-4" method="post" action="/contact" novalidate>
       <label class="block text-sm">
         <span class="text-slate-700">Name</span>
-        <input name="name" required class="mt-1 w-full rounded border border-slate-300 px-3 py-2" placeholder="Your name">
+        <input name="name" required maxlength="80" value="{{ form.name or '' }}"
+               class="mt-1 w-full rounded border border-slate-300 px-3 py-2" placeholder="Your name">
       </label>
       <label class="block text-sm">
         <span class="text-slate-700">Email</span>
-        <input name="email" type="email" required class="mt-1 w-full rounded border border-slate-300 px-3 py-2" placeholder="you@example.com">
+        <input name="email" type="email" required maxlength="254" value="{{ form.email or '' }}"
+               class="mt-1 w-full rounded border border-slate-300 px-3 py-2" placeholder="you@example.com">
+      </label>
+      <label class="block text-sm">
+        <span class="text-slate-700">Subject <span class="text-xs text-slate-400">(optional)</span></span>
+        <input name="subject" maxlength="120" value="{{ form.subject or '' }}"
+               class="mt-1 w-full rounded border border-slate-300 px-3 py-2" placeholder="Pricing, school plan, bug…">
       </label>
       <label class="block text-sm">
         <span class="text-slate-700">Message</span>
-        <textarea name="message" rows="5" required class="mt-1 w-full rounded border border-slate-300 px-3 py-2" placeholder="How can we help?"></textarea>
+        <textarea name="message" rows="5" required maxlength="4000"
+                  class="mt-1 w-full rounded border border-slate-300 px-3 py-2"
+                  placeholder="How can we help?">{{ form.message or '' }}</textarea>
       </label>
-      <button class="w-full rounded bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700">Send</button>
-      <p class="text-xs text-slate-500">The form is wired to a mailbox in the next release; until then email works best.</p>
+
+      {# Honeypot: hidden from humans and assistive tech, irresistible to bots. #}
+      <div aria-hidden="true" class="hidden">
+        <label>Website
+          <input name="website" tabindex="-1" autocomplete="off">
+        </label>
+      </div>
+
+      <button class="w-full rounded bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700">Send message</button>
+      <p class="text-xs text-slate-500">
+        We use your email only to reply. See the <a href="/privacy" class="underline">privacy policy</a>.
+      </p>
     </form>
+    {% endif %}
   </div>
 </div>
 {% endblock %}

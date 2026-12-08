@@ -2,14 +2,37 @@
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
+MIN_PASSWORD_LEN = 8
+MAX_PASSWORD_LEN = 128
+
+
+def password_rules_text() -> str:
+    """Human wording for the same rules — used by HTML forms."""
+    return (
+        f"Use {MIN_PASSWORD_LEN}-{MAX_PASSWORD_LEN} characters, "
+        "not only digits, with no leading or trailing spaces."
+    )
+
+
+def password_problem(value: str) -> str | None:
+    """Return a user-facing problem, or None when the password is fine.
+
+    Shared by the API schemas and the server-rendered reset form so the
+    rules live in exactly one place.
+    """
+    if not MIN_PASSWORD_LEN <= len(value) <= MAX_PASSWORD_LEN:
+        return f"Password must be {MIN_PASSWORD_LEN}-{MAX_PASSWORD_LEN} characters."
+    if value.strip() != value or not value.strip():
+        return "Password must not be blank or have leading/trailing spaces."
+    if value.isdigit():
+        return "Password must not be only digits."
+    return None
+
 
 def _validate_password(v: str) -> str:
-    if not 8 <= len(v) <= 128:
-        raise ValueError("password must be 8-128 characters")
-    if v.strip() != v or not v.strip():
-        raise ValueError("password must not be blank")
-    if v.isdigit():
-        raise ValueError("password must not be only digits")
+    problem = password_problem(v)
+    if problem is not None:
+        raise ValueError(problem)
     return v
 
 

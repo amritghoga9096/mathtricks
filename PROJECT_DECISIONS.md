@@ -798,7 +798,141 @@ per page type, absolute canonicals, sitemap/robots, draft isolation,
 parsing, seed idempotency and coverage, admin CRUD/validation/delete
 guard/seed endpoint, and the `cms.manage` permission gate over real seed
 data. Full backend suite: **139 passed** (was 100), ruff clean.
-**Not done (deliberately)** — contact form has no handler yet (works by
-email; needs an email/queue decision), no image uploads (og_image is a
-URL), analytics/pixel wiring, and CDN assets are still pinned-CDN
-(self-host in Phase 19, per D-010).
+**Not done (deliberately)** — no image uploads (og_image is a URL),
+analytics/pixel wiring, and CDN assets are still pinned-CDN (self-host in
+Phase 19, per D-010).
+
+### D-061 — CONTACT FORM WIRED (defect closed)
+A live form that silently does nothing is a defect, not a deferral, so it
+was closed in the same phase.
+- **Table** `contact_messages` (migration 0008 now creates it): name,
+  email, subject, message, `status` ∈ new|handled|spam, `source_path`,
+  `ip_hash` (SHA-256 truncated — never the raw IP), `emailed_at`.
+- **Handler** `POST /contact`: validates name/email/message length,
+  re-renders the page with the error **and the user's input** (no retype),
+  commits the row **before** emailing, then mails the team inbox via the
+  existing pluggable sender (`log` in dev, `smtp` in prod). A mail failure
+  is logged and `emailed_at` stays null — the enquiry is never lost.
+- **Anti-abuse**: hidden honeypot field (bots get a fake success and
+  nothing is stored) + `rate_limit("contact", 5/hour)` from the Phase 4
+  limiter.
+- **Success semantics**: 200 re-render (not a redirect), so a refresh
+  cannot silently resubmit.
+- **Admin triage**: `/admin/messages` lists by status with counts, one-click
+  mark handled/spam/reopen (`cms.manage` + CSRF + audit), and a mailto
+  reply link.
+- **Config**: `settings.contact_inbox` (default `hello@mathtricks.local`).
+- **Tests**: 11 new (stored-message assertions, three validation cases with
+  input echo, honeypot silence, rate limiting, admin list + triage, auth
+  gate, mail-outage survival). Suite: **150 passed**, ruff clean.
+- Verified live against the preview server: valid submit → "Message sent",
+  invalid → inline error, honeypot → fake success.
+
+---
+
+## PHASE 16 — NOTIFICATIONS & ACCOUNT FLOWS · DISCOVERY
+
+### D-062 — PHASE 16 SCOPE: NOTIFICATIONS + ACCOUNT-COMPLETION LOOP
+Roadmap check first (no invented scope): the repo defines Phase 17
+(tenant SaaS), 18 (security/perf), 19 (deploy/ops) explicitly, but says
+nothing about Phase 16. PROJECT_VISION §7 lists what the MVP still owes:
+**ads**, polish of existing surfaces, and account-lifecycle completeness.
+(Push notifications are explicitly deferred post-launch; the CMS item is
+already done in Phase 15.)
+
+Audit of the existing backend found a **release blocker**, not a
+nice-to-have: `POST /auth/forgot-password` and the verify-email flow mail
+a token link to `settings.frontend_base_url`, but **no client route
+exists to consume it** — a user who forgets their password cannot recover
+the account at all. Emails also fire synchronously inside the request, so
+an SMTP hiccup turns a password reset into a 500.
+
+Scope chosen (recommended, approved-by-default per user's "continue"):
+1. **Account-completion loop** — server-rendered, mobile-friendly pages
+   for `/reset-password?token=…` and `/verify-email?token=…`, wired to
+   the existing auth service (no new token logic, no fake integrations).
+2. **Reliable email dispatch** — a small outbox so request handlers never
+   block on SMTP, with retry/backoff and an admin-visible failure list.
+   `log` backend keeps working for local dev.
+3. **Notification preferences (minimal, honest)** — a per-user
+   transactional-email preference is *not* added, because transactional
+   mail must always send; instead the outbox exposes delivery status so
+   support can answer "did the mail go out?".
+4. **Tests** for every one of the above.
+NOT in scope: ads (needs an ad-network decision and store policy review —
+a separate, approved phase), push notifications (deferred by vision),
+marketing/bulk email.
+
+### D-063 — PHASE 16 TECHNICAL DESIGN (for approval)
+**Outbox table** `email_outbox` (migration 0009): id, to_email,
+subject, body_text, template_key, status (queued|sent|failed), attempts,
+next_attempt_at, last_error, sent_at, created_at. Index on
+(status, next_attempt_at).
+**Dispatch**: `app/modules/email/outbox.py` — `enqueue(...)` inserts a
+queued row inside the caller's transaction (so a mailed link and the row
+that grants it commit together); `drain(limit)` claims due rows with
+`SELECT … FOR UPDATE SKIP LOCKED`, sends via the existing pluggable
+sender, and records sent/failed with exponential backoff
+(1m→5m→15m→1h→6h, max 5 attempts). Callable from a Celery beat task
+(celery_app already exists) and from a management script; tests call it
+directly.
+**Auth wiring**: `auth/service.py` swaps `get_email_sender().send(...)`
+for `outbox.enqueue(...)` at all four call sites, preserving current
+behaviour for the `log` backend via the drain step.
+**Public token pages** (server-rendered HTML, same design system as
+Phase 15): `GET /reset-password?token=…` → form (new password + confirm),
+`POST` → existing reset service, then a success page; `GET
+/verify-email?token=…` → verifies and shows the result (expired/invalid
+states get honest messages). Tokens are never echoed back in the page.
+**Admin surface**: `/admin/outbox` — filter by status, attempt count,
+last error, "retry now" action (cms/permission-gated, audited).
+**Tests**: enqueue-in-transaction (rollback ⇒ no row), drain success,
+failure ⇒ backoff + attempts, max-attempts ⇒ failed, skip-locked
+concurrency, reset-page happy path + invalid/expired token, verify page,
+admin list/retry + permission gate, and a regression that forgot-password
+returns 200 even when SMTP raises.
+
+### D-064 — PHASE 16 IMPLEMENTED ✅ (backend 167 passed, ruff clean)
+**Blocker closed.** `/reset-password` and `/verify-email` now exist as
+server-rendered pages, so the links the auth service mails actually lead
+somewhere. Before this, a user who forgot a password had no recovery path.
+- `GET /reset-password?token=…` → form (noindex, token only in a hidden
+  field); `POST` runs the existing `auth_service.reset_password`
+  (single-use token, all sessions revoked) and shows a success page.
+- `GET /verify-email?token=…` verifies via the existing service and
+  reports invalid/expired honestly.
+- Password rules were duplicated in the new form, so they now live once in
+  `auth/schemas.py` (`password_problem` / `password_rules_text`) and the
+  API validators call them — one source of truth.
+**Transactional outbox** (migration 0009, `email_outbox`):
+- `enqueue()` inserts inside the caller's transaction, so a mail and the
+  token it carries commit or roll back together; SMTP is never touched on
+  the request path. All four auth call sites and the contact form now use it.
+- `drain()` claims due rows with `FOR UPDATE SKIP LOCKED`, sends via the
+  existing pluggable sender, records sent/failed, and applies exponential
+  backoff (1m → 5m → 15m → 1h → 6h) with a 5-attempt cap. Runs from a
+  Celery beat task (`workers/email_tasks.py`, every 60s) or
+  `scripts/drain_outbox.py` for cron-only deploys.
+- Verified regression: `POST /auth/password/forgot` returns 200 even when
+  SMTP raises — previously a mail outage surfaced as a 500.
+**Admin** `/admin/outbox`: status filter + counts, attempts, truncated
+last error, "send due now", per-row "retry now" (`settings.manage` +
+CSRF + audit). The contact inbox now shows live delivery state instead of
+the removed `emailed_at` column.
+**Bug found and fixed during the work** — an edit to `site/api_router.py`
+silently dropped six routes (`/faq`, `/privacy`, `/terms`, `/blog`,
+`/blog/{slug}`, `/sitemap.xml`) plus duplicated the 404 helper. Caught by
+the site suite; routes restored and the file re-verified (13 routes).
+**Tests** — `tests/test_outbox.py` (17): enqueue rollback semantics,
+forgot-password survival across an SMTP outage, drain success/backoff/
+attempt-cap/skip-locked, `retry_now`, reset happy path + single use +
+weak/mismatched password + bad token, verify happy path + reuse,
+missing-token pages. Existing suites updated for the new mechanism: the
+auth tests now read tokens from the outbox (the log-scraping helper is
+gone), and the contact tests assert a queued row instead of `emailed_at`.
+Full suite **167 passed** (was 150), ruff clean. Live-verified on a
+preview server: reset form renders with rules, missing token → 400,
+site pages still 200, `/admin/outbox` still gated.
+**Deliberately not done** — ads (needs an ad-network + store-policy
+decision), push notifications (deferred by the vision), bulk/marketing
+mail, and email templates beyond plain text.

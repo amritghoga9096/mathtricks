@@ -34,12 +34,17 @@ GoRouter _testRouter({String initial = '/practice/node-1',
   );
 }
 
-QuestionModel _mcq(String id, {String statement = 'Question'}) {
+QuestionModel _mcq(
+  String id, {
+  String statement = 'Question',
+  String? explanation,
+}) {
   return QuestionModel(
     id: id,
     nodeId: 'node-1',
     type: 'mcq',
     statement: statement,
+    explanation: explanation,
     options: const [
       QuestionOption(key: 'A', text: 'three'),
       QuestionOption(key: 'B', text: 'four'),
@@ -52,7 +57,7 @@ void main() {
       (tester) async {
     final repo = FakePracticeRepository()
       ..questions = [
-        _mcq('q1', statement: 'What is 2 + 2?'),
+        _mcq('q1', statement: 'What is 2 + 2?', explanation: '2 + 2 = 4'),
         _mcq('q2', statement: 'What is 3 + 3?'),
       ];
     final cubit = PracticeCubit(repo, nodeId: 'node-1');
@@ -69,6 +74,7 @@ void main() {
 
     // pick option B, submit → server says correct
     await tester.tap(find.text('B. four'));
+    await tester.pump(); // selection must rebuild to enable Submit
     await tester.tap(find.text('Submit answer'));
     await tester.pumpAndSettle();
     expect(find.text('Correct!'), findsOneWidget);
@@ -129,6 +135,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField), '56');
+    await tester.pump(); // onChanged must rebuild to enable Submit
     await tester.tap(find.text('Submit answer'));
     await tester.pumpAndSettle();
 
@@ -183,6 +190,7 @@ void _offlineBannerTests() {
 
     // local verdict still works end-to-end
     await tester.tap(find.text('B. four'));
+    await tester.pump(); // selection must rebuild to enable Submit
     await tester.tap(find.text('Submit answer'));
     await tester.pumpAndSettle();
     expect(find.text('Correct!'), findsOneWidget);

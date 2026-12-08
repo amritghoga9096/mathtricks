@@ -36,7 +36,7 @@ void main() {
 
     await cubit.bootstrap();
     await tester.pumpAndSettle();
-    expect(find.text('Sign in'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
   });
 
   testWidgets('signed-in user lands on home', (tester) async {
@@ -56,13 +56,14 @@ void main() {
 
   testWidgets('login form signs in and routes home', (tester) async {
     await _pumpSignedOut(tester);
-    expect(find.text('Sign in'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
 
     await tester.enterText(
       find.byType(TextFormField).at(0),
       'student@example.com',
     );
     await tester.enterText(find.byType(TextFormField).at(1), 'pw123456');
+    await tester.pump(); // let validation rebuild and enable the button
     await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
     await tester.pumpAndSettle();
 
@@ -90,10 +91,11 @@ void main() {
       'student@example.com',
     );
     await tester.enterText(find.byType(TextFormField).at(1), 'wrong');
+    await tester.pump(); // let validation rebuild and enable the button
     await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Sign in'), findsOneWidget); // still on login
+    expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget); // still on login
     expect(find.text('Invalid email or password'), findsOneWidget);
     expect(cubit.state.status, AuthStatus.unauthenticated);
 
@@ -107,7 +109,7 @@ void main() {
     await _pumpSignedOut(tester);
     await tester.tap(find.text('Create an account'));
     await tester.pumpAndSettle();
-    expect(find.text('Create account'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Create account'), findsOneWidget);
 
     await tester.enterText(
       find.byType(TextFormField).at(0),
@@ -125,6 +127,7 @@ void main() {
       find.byType(TextFormField).at(3),
       'longenough1A',
     );
+    await tester.pump(); // let validation rebuild and enable the button
     await tester.tap(find.widgetWithText(FilledButton, 'Create account'));
     await tester.pumpAndSettle();
 

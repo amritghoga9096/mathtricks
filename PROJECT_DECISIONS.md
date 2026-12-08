@@ -566,6 +566,38 @@ Approved via "continue" against the Phase 12 report's proposal:
 - Gamification UI: show Phase 7/8 rewards in the app — balances,
   streaks, badges, achievements + a learner leaderboard.
 
+### D-053 — GO_ROUTER PIN CORRECTION (^2.5.2 → ^18.2.0, test failures)
+- Local `flutter test`: go_router 2.5.7 FAILS TO COMPILE on Flutter
+  3.50 (`class GoRouter extends ChangeNotifier with NavigatorObserver`
+  — NavigatorObserver is no longer mixable), breaking all widget
+  tests. D-040 checked tags on csells/go_router (archived, last tag
+  v2.5.2, 2022) — the maintained package lives in flutter/packages
+  and pub lists 18.2.0 (verified from its pubspec at HEAD).
+- go_router 18.2.0 API (verified from flutter/packages source):
+  `GoRouterRedirect = FutureOr<String?> Function(BuildContext,
+  GoRouterState)` (2 params), `GoRouter implements RouterConfig<…>`
+  (so `routerConfig:` works again), `state.uri` / `state.pathParameters`
+  (no `location`/`params`).
+- Fixes: redirect `(context, state)` + `state.uri.path`;
+  `state.params` → `state.pathParameters`; routerConfig restored in
+  main + test `_app()` helpers.
+
+### D-054 — MATERIAL_UI MIGRATION + TEST ROUND-1 FIXES (local flutter test: 45 pass / 8 fail)
+- `flutter pub add material_ui:'^1.11.0'` succeeded locally (resolved
+  1.13.0) → migrate every `package:flutter/material.dart` import to
+  `package:material_ui/material_ui.dart` (D-052b completed); dep
+  recorded in pubspec.
+- answer_check: `_choiceKey` now case-insensitive (key AND text) —
+  the offline mcq text-match test failed on `'Three'` vs `'three'`.
+- sync tests: transport now counts ATTEMPTS (postCalls before the
+  network throw); single-flight test enqueues a real event and parks
+  the opportunistic drain on the gate (was asserting against an empty
+  queue).
+- fake practice repo: `forcedTotalQuestions` now applied in
+  `startFree` (the nested-content guard test needs the session total
+  to differ from the question list — the field previously only
+  affected `complete()`).
+
 ### D-052 — ANALYZE ROUND-1 FIXES (local flutter analyze, 40 issues)
 - go_router 2.5.x API corrections: `redirect` takes a single
   `GoRouterState` (typedef `GoRouterRedirect = String? Function(

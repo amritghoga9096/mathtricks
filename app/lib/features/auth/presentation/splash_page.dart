@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Shown while the stored session is being validated (auth status
 /// `unknown` → router guard, D-042).

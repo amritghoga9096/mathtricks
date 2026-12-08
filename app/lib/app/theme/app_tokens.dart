@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Design tokens (SYSTEM_ARCHITECTURE §4.2) — consumed only through
 /// [AppTokens] on ThemeExtension, never as raw literals in features.

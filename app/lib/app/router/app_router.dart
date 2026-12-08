@@ -51,7 +51,8 @@ GoRouter buildRouter(AuthCubit auth) {
   return GoRouter(
     initialLocation: '/splash',
     refreshListenable: AuthRouterRefresh(auth),
-    redirect: (state) => authRedirect(auth.state.status, state.location),
+    redirect: (context, state) =>
+        authRedirect(auth.state.status, state.uri.path),
     routes: [
       GoRoute(
         path: '/splash',
@@ -83,7 +84,7 @@ GoRouter buildRouter(AuthCubit auth) {
         path: '/node/:nodeId',
         name: 'node',
         builder: (context, state) => NodeDetailPage(
-          nodeId: state.params['nodeId'] ?? '',
+          nodeId: state.pathParameters['nodeId'] ?? '',
         ),
       ),
       GoRoute(
@@ -94,7 +95,7 @@ GoRouter buildRouter(AuthCubit auth) {
         path: '/practice/:nodeId',
         name: 'practice',
         builder: (context, state) => PracticePage(
-          nodeId: state.params['nodeId'] ?? '',
+          nodeId: state.pathParameters['nodeId'] ?? '',
         ),
       ),
     ],

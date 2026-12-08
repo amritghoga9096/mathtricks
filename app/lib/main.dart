@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'package:mathtricks_app/app/di/app_scope.dart';
 import 'package:mathtricks_app/app/router/app_router.dart';
@@ -111,8 +111,7 @@ class MathTricksApp extends StatelessWidget {
         theme: AppTheme.light(),
         darkTheme: AppTheme.dark(),
         themeMode: ThemeMode.system,
-        routerDelegate: router.routerDelegate,
-        routeInformationParser: router.routeInformationParser,
+        routerConfig: router,
       ),
     );
   }

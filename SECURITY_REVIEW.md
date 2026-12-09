@@ -540,3 +540,30 @@ lookup helpers, and no visibility into inline queries. It is a net for the class
 that produced half of this document, not a proof of correctness — and it reports
 8 violations against the pre-D-120 tree, which is the only reason to believe it
 works.
+
+---
+
+### D-124 — a code could enable MFA and then disable it (MFA bypass, **found and fixed**)
+
+Severity: **high**. T8 (admin MFA bypass) is reopened and closed.
+
+D-101 made TOTP codes single-use so they could not mint session after session,
+and `auth/mfa.py` was written as the one place that does the claiming. Two of the
+four code-verifying paths were migrated. `mfa_enable` and `mfa_disable` were not:
+they called `pyotp.TOTP(secret).verify(code, valid_window=1)` directly.
+
+Demonstrated: one code enables MFA, and the same digits — same 30-second step,
+inside the 90-second validity window — disable it again. An attacker who sees a
+code during enrolment can turn MFA **off** on the account being protected.
+
+**Fixed:** both operations use `mfa_guard.verify_or_raise`; all four call sites
+now share the implementation. Verified: 407 passed on both database shapes; 3 of
+4 new tests fail on revert.
+
+**What this says about the review itself:** T8 was marked "partial, one hole
+closed". The hole that remained was not in the verification logic — it was in the
+*count of call sites*. When a security control is centralised, the audit question
+is not "is the control correct" but "is the control reached from everywhere",
+and that requires grepping for the primitive (`TOTP(...).verify`, in this case)
+rather than inspecting the abstraction. The abstraction looked right because it
+was right; it was just not called.

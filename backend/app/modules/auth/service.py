@@ -29,6 +29,7 @@ from app.core.security import (
     verify_password,
 )
 from app.modules.audit.service import write_audit
+from app.modules.auth import mfa as mfa_guard
 from app.modules.auth import repositories as repo
 from app.modules.auth.deps import PRIVILEGED_ROLES, RequestContext, user_out
 from app.modules.auth.google import verify_google_id_token
@@ -93,6 +94,7 @@ def _issue_tokens(db: Session, user, ctx: RequestContext) -> dict:
 
 
 # --- registration & verification -------------------------------------------
+
 
 def register(db: Session, data: dict, ctx: RequestContext) -> dict:
     if repo.get_user_by_email(db, data["email"]) is not None:
@@ -181,6 +183,7 @@ def resend_verification(db: Session, email: str, ctx: RequestContext) -> dict:
 
 # --- login / tokens ----------------------------------------------------------
 
+
 def _load_role_keys(db: Session, user) -> set[str]:
     """Roles held in *any* tenant — used only where no tenant is known yet.
 
@@ -196,7 +199,9 @@ def login(db: Session, data: dict, ctx: RequestContext) -> dict:
     if user is None:
         _timing_dummy_verify(data["password"])
         write_audit(
-            action="auth.login_failed", actor_ip=ctx.ip, request_id=ctx.request_id,
+            action="auth.login_failed",
+            actor_ip=ctx.ip,
+            request_id=ctx.request_id,
             after={"email": data["email"]},
         )
         raise AppError(401, "unauthorized", "Invalid email or password")
@@ -214,7 +219,8 @@ def login(db: Session, data: dict, ctx: RequestContext) -> dict:
     if roles.intersection(PRIVILEGED_ROLES):
         # Privileged accounts must go through the MFA-capable admin flow.
         raise AppError(
-            403, "admin_login_required",
+            403,
+            "admin_login_required",
             "Privileged accounts must sign in through the admin login",
         )
     tokens = _issue_tokens(db, user, ctx)
@@ -232,8 +238,10 @@ def admin_login(db: Session, data: dict, ctx: RequestContext) -> dict:
     if user is None:
         _timing_dummy_verify(data["password"])
         write_audit(
-            action="auth.admin_login_failed", actor_ip=ctx.ip,
-            request_id=ctx.request_id, after={"email": data["email"]},
+            action="auth.admin_login_failed",
+            actor_ip=ctx.ip,
+            request_id=ctx.request_id,
+            after={"email": data["email"]},
         )
         raise AppError(401, "unauthorized", "Invalid email or password")
     if not verify_password(user.password_hash or "", data["password"]):
@@ -248,9 +256,7 @@ def admin_login(db: Session, data: dict, ctx: RequestContext) -> dict:
         raise AppError(403, "account_disabled", "This account is not active")
     roles = _load_role_keys(db, user)
     if not roles.intersection(PRIVILEGED_ROLES):
-        raise AppError(
-            403, "not_privileged", "This account cannot use the admin login"
-        )
+        raise AppError(403, "not_privileged", "This account cannot use the admin login")
     settings = get_settings()
     if user.mfa_enabled:
         mfa_token = create_mfa_pending_token(str(user.id))
@@ -263,7 +269,8 @@ def admin_login(db: Session, data: dict, ctx: RequestContext) -> dict:
         return {"mfa_required": True, "mfa_token": mfa_token}
     if settings.require_admin_mfa:
         raise AppError(
-            403, "mfa_required",
+            403,
+            "mfa_required",
             "Multi-factor authentication must be enabled for this account",
         )
     tokens = _issue_tokens(db, user, ctx)
@@ -292,14 +299,11 @@ def mfa_challenge(db: Session, data: dict, ctx: RequestContext) -> dict:
     if not roles.intersection(PRIVILEGED_ROLES):
         raise AppError(403, "not_privileged", "This account cannot use the admin login")
     secret = decrypt_secret(user.mfa_secret_ciphertext, user.mfa_secret_nonce)
-    from app.modules.auth import mfa as mfa_guard
 
     # Single-use (D-101): the code is spent here, so a replay of the same
     # digits — or of the same 5-minute `mfa_token` — cannot mint a second
     # session family.
-    if not mfa_guard.verify_single_use(
-        db, user_id=user.id, secret=secret, code=data["code"]
-    ):
+    if not mfa_guard.verify_single_use(db, user_id=user.id, secret=secret, code=data["code"]):
         write_audit(
             action="auth.mfa_failed",
             actor_user_id=str(user.id),
@@ -435,6 +439,7 @@ def revoke_session(db: Session, user, family_id: str, ctx: RequestContext) -> di
 
 # --- password reset ----------------------------------------------------------
 
+
 def forgot_password(db: Session, email: str, ctx: RequestContext) -> dict:
     user = repo.get_user_by_email(db, email)
     if user is not None and user.status == "active" and user.deleted_at is None:
@@ -490,6 +495,7 @@ def reset_password(db: Session, token: str, new_password: str, ctx: RequestConte
 
 # --- Google sign-in ----------------------------------------------------------
 
+
 def google_login(db: Session, id_token: str, ctx: RequestContext) -> dict:
     claims = verify_google_id_token(id_token)
     subject = claims["sub"]
@@ -505,14 +511,19 @@ def google_login(db: Session, id_token: str, ctx: RequestContext) -> dict:
             if user.email_verified_at is None:
                 # Don't silently take over an unverified password account.
                 raise AppError(
-                    409, "email_exists",
+                    409,
+                    "email_exists",
                     "An account with this email already exists",
                 )
             if user.status != "active":
                 raise AppError(403, "account_disabled", "This account is not active")
             repo.create_identity(
-                db, user_id=user.id, provider="google", subject=subject,
-                provider_email=email, raw_claims={"sub": subject},
+                db,
+                user_id=user.id,
+                provider="google",
+                subject=subject,
+                provider_email=email,
+                raw_claims={"sub": subject},
             )
         else:
             user = repo.create_user(
@@ -524,8 +535,12 @@ def google_login(db: Session, id_token: str, ctx: RequestContext) -> dict:
             )
             repo.assign_role(db, user_id=user.id, role_key="student")
             repo.create_identity(
-                db, user_id=user.id, provider="google", subject=subject,
-                provider_email=email, raw_claims={"sub": subject},
+                db,
+                user_id=user.id,
+                provider="google",
+                subject=subject,
+                provider_email=email,
+                raw_claims={"sub": subject},
             )
         db.commit()
     tokens = _issue_tokens(db, user, ctx)
@@ -540,6 +555,7 @@ def google_login(db: Session, id_token: str, ctx: RequestContext) -> dict:
 
 # --- MFA (TOTP) --------------------------------------------------------------
 
+
 def mfa_setup(db: Session, user, ctx: RequestContext) -> dict:
     roles = _load_role_keys(db, user)
     if not roles.intersection(PRIVILEGED_ROLES):
@@ -551,18 +567,23 @@ def mfa_setup(db: Session, user, ctx: RequestContext) -> dict:
     totp = pyotp.TOTP(secret)
     return {
         "secret": secret,
-        "provisioning_uri": totp.provisioning_uri(
-            name=user.email, issuer_name="MathTricks"
-        ),
+        "provisioning_uri": totp.provisioning_uri(name=user.email, issuer_name="MathTricks"),
     }
 
 
 def mfa_enable(db: Session, user, code: str, ctx: RequestContext) -> dict:
     if user.mfa_secret_ciphertext is None:
         raise AppError(400, "mfa_not_setup", "MFA setup has not been started")
-    secret = decrypt_secret(user.mfa_secret_ciphertext, user.mfa_secret_nonce)
-    if not pyotp.TOTP(secret).verify(code, valid_window=1):
-        raise AppError(400, "invalid_code", "Invalid authentication code")
+    # D-124: through the single-use guard, not a bare `pyotp.verify`. A code
+    # that enrols must not still be valid for the next operation on the account.
+    mfa_guard.verify_or_raise(
+        db,
+        user_id=user.id,
+        ciphertext=user.mfa_secret_ciphertext,
+        nonce=user.mfa_secret_nonce,
+        code=code,
+        status_code=400,
+    )
     repo.set_mfa_enabled(db, user, True)
     db.commit()
     write_audit(
@@ -577,9 +598,16 @@ def mfa_enable(db: Session, user, code: str, ctx: RequestContext) -> dict:
 def mfa_disable(db: Session, user, code: str, ctx: RequestContext) -> dict:
     if not user.mfa_enabled or user.mfa_secret_ciphertext is None:
         raise AppError(400, "mfa_not_enabled", "MFA is not enabled")
-    secret = decrypt_secret(user.mfa_secret_ciphertext, user.mfa_secret_nonce)
-    if not pyotp.TOTP(secret).verify(code, valid_window=1):
-        raise AppError(400, "invalid_code", "Invalid authentication code")
+    # D-124: single-use here matters most -- disabling is the operation an
+    # attacker who glimpsed a code wants, and it must cost a fresh one.
+    mfa_guard.verify_or_raise(
+        db,
+        user_id=user.id,
+        ciphertext=user.mfa_secret_ciphertext,
+        nonce=user.mfa_secret_nonce,
+        code=code,
+        status_code=400,
+    )
     repo.set_mfa_enabled(db, user, False)
     db.commit()
     write_audit(

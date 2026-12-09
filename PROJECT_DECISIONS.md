@@ -3863,3 +3863,71 @@ function-name prefixes, so a write helper called `ensure_node_writable` or
 it is unchecked. It cannot see a query written inline instead of through a
 helper. It is a net, not a proof — but the class of defect it covers is the one
 that produced half of this audit, and the net is cheap.
+
+---
+
+## D-124 — the single-use guard had two callers out of four (Phase 27, security)
+
+`app/modules/auth/mfa.py` exists because D-101 found that a TOTP code could mint
+session after session. Its own docstring states the design rule:
+
+> "Both now go through this module so no path can drift back into accepting a
+> spent code. **There is exactly one implementation on purpose: the second copy
+> is how the first one gets forgotten.**"
+
+Two paths were migrated: the API challenge and the admin website login. There
+were **four** places that verify a TOTP code. `mfa_enable` and `mfa_disable` each
+called `pyotp.TOTP(secret).verify(code, valid_window=1)` directly, so
+enrolment codes stayed replayable while login codes did not.
+
+Reproduced:
+
+```
+setup -> code 535230
+mfa_enable(code)   -> "Multi-factor authentication enabled"
+mfa_disable(code)  -> "Multi-factor authentication disabled"     <- same digits, same 30s step
+```
+
+That is the worst pair to leave open. A code is valid for three 30-second steps
+(`valid_window=1`), so an attacker who saw one — over a shoulder during
+enrolment, or in a screenshot of the provisioning step, which is precisely the
+moment a user is handling their secret on screen — can **switch MFA off** on the
+account that was being protected. Disabling MFA is the single operation that
+must cost a fresh code.
+
+**Fix.** Both operations go through `mfa_guard.verify_or_raise`. The guard module
+now has *all four* callers, which is what its docstring claimed and never had.
+The import moved to module scope at the same time, so the two migrated call sites
+and the two new ones cannot drift into different import styles.
+
+**Two existing tests had to change, and the reason matters.** `test_mfa_full_cycle`
+and `test_mfa_login_step` both enabled MFA with a code and then reused *that same
+code* for the login challenge. Under D-101's rule that is already a replay, and
+the admin login path already refused it — the tests passed only because they ran
+inside one 30-second step and the enrolment path did not claim the step. So the
+tests were encoding the bug as expected behaviour. Both now use the next step's
+code, which is what a real user does: enrol, then read a fresh code and sign in.
+
+That is worth naming plainly: **the tests were not wrong about the code, they
+were wrong about the user.** An assertion that only holds because two operations
+happen inside the same time window is a test that will keep passing after the
+window logic changes and stop describing anything real.
+
+**Discrimination** (reverted to pre-fix):
+
+| test | before | after |
+|---|---|---|
+| a code cannot disable what it just enabled | FAIL | pass |
+| disabling costs a fresh code (next step still works) | FAIL | pass |
+| a code cannot enable twice | FAIL | pass |
+| a wrong code is still rejected | pass | pass |
+
+**Verified:** 407 passed on both database shapes, ruff clean.
+
+**Pattern count: thirteen, but the shape is new.** The previous twelve were a
+tenant filter applied to one of a pair. This one is *a shared guard applied to
+one of a pair* — D-101 built the right abstraction and then migrated half its
+callers, and the module's own docstring is what makes that visible as a defect
+rather than a gap. When a fix says "there is exactly one implementation on
+purpose", the follow-up question is "how many call sites should there be?", and
+the answer needs counting, not assuming.

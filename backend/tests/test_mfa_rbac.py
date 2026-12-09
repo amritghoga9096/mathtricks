@@ -1,5 +1,7 @@
 """MFA (TOTP) and RBAC enforcement against real PostgreSQL."""
 
+import time
+
 import pyotp
 import pytest
 from fastapi import Depends, FastAPI
@@ -94,8 +96,12 @@ def test_mfa_full_cycle(client):
         pytest.skip("TOTP coincidentally matched 111111")
     assert resp.status_code == 401
 
-    # valid challenge code → tokens (fresh TOTP since time may have ticked)
-    code = pyotp.TOTP(secret).now()
+    # Valid challenge code -> tokens. It must be a *different* step from the
+    # one that enabled MFA (D-124): a code is single-use across every MFA
+    # operation now, and this test used to reuse the enrolment code here --
+    # which is exactly the replay the guard exists to refuse. A real user
+    # enables MFA, reads a new code 30s later, and logs in with that.
+    code = pyotp.TOTP(secret).at((int(time.time()) // 30 + 1) * 30)
     resp = client.post("/api/v1/auth/admin/mfa/challenge",
                        json={"mfa_token": mfa_token, "code": code})
     assert resp.status_code == 200, resp.text

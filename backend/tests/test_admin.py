@@ -393,6 +393,8 @@ def test_csrf_origin_check_rejects_foreign_origin(client):
 
 def test_mfa_login_step(client):
     """Admin with MFA: UI login shows code step, then grants session."""
+    import time
+
     import pyotp
 
     _make_user("uimfa@example.com", ADMIN_PW, "platform_admin")
@@ -430,8 +432,10 @@ def test_mfa_login_step(client):
         pytest.skip("TOTP coincidentally matched the fixed wrong code")
     assert resp.status_code == 401
 
-    # correct code → session cookie
-    code = pyotp.TOTP(secret).now()
+    # Correct code -> session cookie. A fresh *step*: the enrolment code is
+    # spent (D-124), and reusing it here is the replay the guard refuses.
+    # A real user enables MFA, waits for the next 30-second code, then signs in.
+    code = pyotp.TOTP(secret).at((int(time.time()) // 30 + 1) * 30)
     resp = client.post(
         "/admin/login",
         data={"email": "uimfa@example.com", "password": "", "mfa_token": mfa_token,

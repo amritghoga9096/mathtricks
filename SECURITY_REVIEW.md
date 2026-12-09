@@ -156,6 +156,23 @@ access granted, in the wrong organization, and the person entered their
 password on the strength of it. Fixed in D-103; the test now asserts that the
 page and the action agree, which is the property D-096 should have added.
 
+### T7a — Reset did not undo the intruder's access (severity: high) · **found and fixed**
+
+Requesting a reset leaves previous links live for an hour (by design). Completing
+a reset spent only the token presented, so an attacker holding an earlier link
+could set the password again *after* the victim had recovered — and lock them
+back out. Verified end to end; fixed in D-104 by spending every outstanding
+reset token in the same transaction as the change.
+
+Worth stating plainly because it inverts the usual calculus: this is not an
+attacker costing the victim a session, it is the **remedy failing while the
+victim believes it worked**. A user who follows the advice and still loses the
+account has no path left to try.
+
+Verified as *not* broken while fixing it: reset revokes all API sessions, the
+admin web cookie, and leaves MFA enabled. Recovery cannot be used to strip a
+second factor.
+
 ### T7 — Phishing the reset flow (severity: medium) · **accepted**
 
 Reset emails point at the web origin; the token is single-use and expiring. Not

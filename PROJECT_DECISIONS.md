@@ -2445,3 +2445,60 @@ after replacing it; if it still has callers, the phase is not done.
 
 4 of 5 tests fail when the old lookup is restored to `invite_headline` only.
 5 tests added. Backend 316 → 321 passed, ruff clean.
+
+---
+
+## D-104 — A password reset must spend every outstanding reset link (Phase 22)
+
+**The defect, and why it is the worst of the five found so far.** Requesting a
+reset mints a new token and leaves earlier ones live for their full hour — that
+part is right, a double-click should not break the first email. What was missing
+was the other end: completing a reset spent *one* token.
+
+```
+forgot #1 -> token1        (attacker has mailbox access, or took the link)
+forgot #2 -> token2        (victim notices, requests a reset, uses it)
+reset with token2: 200     -> victim's password is New-Pass-1
+ATTACKER's older token1 used AFTER that: 200
+  -> attacker password now works: 200
+  -> victim's password still works: 401
+```
+
+The recovery did not recover. The attacker set a third password with a link
+they already held and put the victim back out of their own account — while the
+victim believed the incident was closed. Every other defect this project has
+found costs an attacker time or a session; this one makes the *remedy* the
+attack, and it silently undoes the one action a user is told to take after a
+compromise.
+
+**Fixed** by spending every unconsumed `password_reset` token for that user, in
+the same transaction as the password change
+(`repo.consume_auth_tokens_for_purpose`). Deliberately **not** fixed by
+invalidating older links at mint time: that punishes the ordinary two-emails
+case to defend a case the completion path can defend properly.
+
+**Four neighbours probed and found correct** — this phase's value is partly
+knowing what *not* to change:
+
+1. **`logout-all` reaches everything.** Three API sessions: all three 401 after,
+   refresh also 401. And it reaches the separate admin-web system: the cookie
+   session drops to 303 and can no longer write. The two credential systems
+   share `refresh_tokens`, so a single `revoke_all_for_user` covers both.
+2. **A password reset invalidates the admin website cookie** too — same
+   mechanism, verified by attempting an admin write after the reset.
+3. **MFA survives a reset.** An admin with TOTP enabled: the reset succeeds, the
+   secret is untouched, and the next admin login answers `mfa_required: True`
+   with no access token. Recovery is not a path around the second factor.
+4. **Existing single-use rules hold**: expired reset token → 400 (from the SQL
+   predicate, not just the Python guard), and replaying one token → 200 then
+   400.
+
+**Left alone on purpose:** a *new* reset request still does not kill the older
+unused link (deliberate, above); and a password reset does **not** spend
+outstanding *invite* tokens — an invitation is the inviter's intent, not the
+invitee's credential, and destroying it because someone reset their password
+would cancel other people's work for no security gain.
+
+5 tests added; the two reproduction tests fail when the fix is reverted, while
+the three "already correct" assertions pass either way — which is what makes
+them worth having. Backend 321 → 326 passed, ruff clean.

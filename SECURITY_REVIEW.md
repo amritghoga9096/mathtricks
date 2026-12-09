@@ -146,6 +146,16 @@ must also make the *work* indistinguishable. Re-audited across `login`,
 `register`, `forgot-password`, `resend-verification`, `admin/login` — all
 equalise.
 
+### T6b — Misstated consent on the invitation page (severity: medium) · **found and fixed**
+
+With two live invitations the landing page named the *most recent* pending
+invitation rather than the one the token belonged to, while `accept_invite`
+used the token's own organization (D-096). Result: "Join Org B as a student"
+followed by membership as a **teacher in Org A** — the page understated the
+access granted, in the wrong organization, and the person entered their
+password on the strength of it. Fixed in D-103; the test now asserts that the
+page and the action agree, which is the property D-096 should have added.
+
 ### T7 — Phishing the reset flow (severity: medium) · **accepted**
 
 Reset emails point at the web origin; the token is single-use and expiring. Not

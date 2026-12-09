@@ -2401,3 +2401,47 @@ uses its own dummy hash). No other branch-on-existence path without an equaliser
 was found by grepping the auth surface.
 
 3 tests added. Backend 313 → 316 passed, ruff clean.
+
+---
+
+## D-103 — The invitation page must describe the invitation it accepts (Phase 21)
+
+**Third defect, and the first one found by re-reading my own earlier fix.** D-096
+established that an invite token is authoritative about its organization:
+`accept_invite` resolves the membership through
+`_member_for_invite(row.user_id, row.organization_id)`. The phase added a
+migration, a column, `RLS_EXEMPT` reasoning and six tests — and changed one of
+the two places that resolve this membership. The landing page kept calling
+`_member_awaiting_invite`, the "most recent pending" lookup that D-096 had just
+declared wrong.
+
+With two live invitations (org A as teacher, then org B as student):
+
+```
+token A headline -> org='Org-D0Aa5224B4' role='student'   (that is org B)
+token A SHOULD show: Org-09Daeaa3D5 / teacher
+accept(token A) actually joined: org A, role 'teacher'
+```
+
+The page said **"Join Org B as a student."** The person typed their password
+into that page. They became a **teacher in Org A**. This is a consent failure
+and the role direction makes it an understatement: the page promised *less*
+access than was granted, in a *different* organization. D-096 fixed the join and
+left the sentence describing the join wrong, so the fix made the product safer
+and the UI more misleading at the same time.
+
+**Fixed** by using the same lookup on both paths. The test asserts the
+invariant directly — *the page never disagrees with what accepting does* — rather
+than re-listing the expected org and role. That phrasing is the point: D-096
+tested only the half it changed, which is exactly why the other half drifted.
+
+**The reusable lesson (now the second time this phase).** A fix is not "the
+code that computes X is corrected"; it is "every caller of X agrees". D-101 had
+the same shape in miniature — two MFA entry points, one fixed and one forgotten
+until both were routed through a single module. When a phase changes *meaning*
+(scoping a token to an org, making a code single-use), the audit is over
+**readers**, not over the function that was edited. Grep the old helper's name
+after replacing it; if it still has callers, the phase is not done.
+
+4 of 5 tests fail when the old lookup is restored to `invite_headline` only.
+5 tests added. Backend 316 → 321 passed, ruff clean.

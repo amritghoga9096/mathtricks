@@ -1429,6 +1429,7 @@ admin editor so copy ships without a deploy.
 | D-099 | Refresh rotation was the same guard-free claim; one token made two sessions (306 passed) | ✅ Verified |
 | D-101 | A TOTP code could be replayed — same code, two live session families, on both MFA entry points (313 passed) | ✅ Verified |
 | D-102 | Invite page was an account-existence oracle by timing (12.8x); message was generic, the work was not (316 passed) | ✅ Verified |
+| D-103 | Invite page showed one org/role and `accept_invite` joined another (D-096's other half); page now agrees with the action (321 passed) | ✅ Verified |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

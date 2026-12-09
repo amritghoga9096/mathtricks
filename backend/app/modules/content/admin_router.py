@@ -8,7 +8,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 from starlette.templating import Jinja2Templates
 
@@ -401,6 +401,18 @@ def questions_home(
     db = SessionLocal()
     try:
         stmt = select(Question).where(Question.deleted_at.is_(None))
+        # D-121: this listed every school's questions to every admin. A
+        # question statement+answer is the content a school pays for.
+        org_id = getattr(request.state, "organization_id", None)
+        if org_id is None:
+            stmt = stmt.where(Question.organization_id.is_(None))
+        else:
+            stmt = stmt.where(
+                or_(
+                    Question.organization_id.is_(None),
+                    Question.organization_id == org_id,
+                )
+            )
         if q:
             stmt = stmt.where(Question.statement.ilike(f"%{q}%"))
         if status in ("draft", "published", "archived"):
@@ -614,7 +626,9 @@ def question_detail(request: Request, question_id: str, error: str | None = None
         if question is None:
             return _redirect("/admin/questions")
         ctx = _question_form_ctx(db, question)
-        node = get_node(db, question.node_id)
+        node = get_node(
+            db, question.node_id, getattr(request.state, "organization_id", None)
+        )
         ctx.update({"node": node, "error": error, "saved": saved})
         return _page(request, "question_form.html", ctx)
     finally:

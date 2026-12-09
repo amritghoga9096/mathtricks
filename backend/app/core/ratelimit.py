@@ -164,6 +164,58 @@ async def _subject_from_request(request: Request, field: str) -> str | None:
     return text or None
 
 
+def clear(subject: str, *, bucket: str | None = None) -> int:
+    """Forget the counters for one account. Returns how many keys were dropped.
+
+    D-127: the login limiter counts against an account so that a distributed
+    attacker cannot guess forever. That makes a spent budget a *lockout*, and a
+    lockout needs a way out for the person it is locking out — otherwise the
+    throttle is a free, renewable denial of service against any address an
+    attacker knows.
+
+    The way out is proof of mailbox control, i.e. a completed password reset.
+    That is strictly stronger evidence than the password it replaces, so it is
+    the one event that should clear the budget. Nothing else calls this.
+
+    Clears both the account key and the address keys only when asked to
+    (`bucket` narrows it); by default every bucket is cleared for the account,
+    because a lockout does not care which bucket noticed.
+    """
+    needle = f":acct:{subject.strip().lower()}"
+    dropped = 0
+    with _memory._lock:
+        for key in [
+            k
+            for k in _memory._hits
+            if k.endswith(needle) and (bucket is None or f":{bucket}:" in k)
+        ]:
+            _memory._hits.pop(key, None)
+            dropped += 1
+    if _resolve_backend() == "redis":
+        # Redis keys carry their own TTL; deleting the known key shapes is
+        # enough, and an unknown bucket list must not make this best-effort call
+        # raise on the reset path.
+        try:
+            for key in list(_redis_subject_keys(subject, bucket)):
+                redis_client.delete(key)
+                dropped += 1
+        except Exception:  # noqa: BLE001 — never fail a reset because of a cache
+            logger.warning("could not clear rate-limit counters for a reset", exc_info=True)
+    return dropped
+
+
+def _redis_subject_keys(subject: str, bucket: str | None):
+    """Best-effort enumeration of the Redis keys a subject owns.
+
+    Redis has no "keys by suffix" without SCAN; the bucket names are known, so
+    the shapes we create are the shapes we delete. Any new bucket must be added
+    here, which is why this list is next to `clear` rather than anywhere else.
+    """
+    known = [bucket] if bucket else ["auth_login", "admin_ui_login", "auth_mfa"]
+    for name in known:
+        yield f"rl:{name}:acct:{subject.strip().lower()}"
+
+
 def rate_limit_dependency(
     bucket: str,
     limit: int,
@@ -198,3 +250,11 @@ def rate_limit_dependency(
         rate_limit(request, bucket, limit, window_seconds, subject=subject)
 
     return _dep
+
+
+__all__ = [
+    "clear",
+    "rate_limit",
+    "rate_limit_dependency",
+    "reset_backend_cache",
+]

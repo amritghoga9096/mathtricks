@@ -4044,3 +4044,74 @@ because it keeps recurring — when a control is centralised, the audit question
 never "is the control correct" but "how many call sites should there be", and
 that number has to be counted from the primitives, not inferred from the ones
 that were already migrated.
+
+---
+
+## D-127 — the documented unlock path did not unlock (Phase 29, security)
+
+`SECURITY_REVIEW.md` §5 item 0 says login lockout is by design and that the
+usual answer is "an unlock link by verified email", recorded rather than
+improvised because it looked like a product decision. Half of that is right. The
+lockout is by design; **the recovery was never built**, and building it is not a
+product decision — it is the thing that makes the throttle defensible at all.
+
+Verified end to end through the real endpoints:
+
+```
+attacker: 6 wrong passwords            -> account budget spent
+victim:   POST /auth/password/forgot   -> 200, mail queued
+victim:   POST /auth/password/reset    -> 200, password changed
+victim:   POST /auth/login             -> 429
+```
+
+The owner proves control of the mailbox, sets a new password, and still cannot
+sign in — because the limiter's counters are time-based only and nothing tells
+them the account was recovered.
+
+**Two consequences, and the second one is the reason this is a defect rather
+than a gap in convenience.**
+
+1. The one recovery path the review names does not work.
+2. The lockout is a **free, renewable denial of service**. An attacker who knows
+   an email address sends five wrong passwords a minute and the owner has no way
+   in at all: not with the right password, not by resetting it. The window is 60
+   seconds; the cost is five requests.
+
+**Fix.** `ratelimit.clear(subject)` forgets an account's counters, and exactly
+one event calls it: a completed password reset. That is the right trigger and
+the right scope —
+
+- a completed reset proves control of the mailbox, which is **stronger evidence
+  than the password it replaces**, so it should outrank a throttle that exists to
+  protect against password guessing;
+- it clears **only that account's** keys, so one user's recovery cannot unlock
+  another's (tested);
+- guessing resumes immediately after, on fresh counters (tested) — this is an
+  unlock, not an exemption.
+
+Redis keys are deleted explicitly per known bucket shape rather than by SCAN, so
+the reset path stays fast and cannot raise on a cache miss; a failure there logs
+and never fails the reset.
+
+**Discrimination** (reverted to pre-fix):
+
+| test | before | after |
+|---|---|---|
+| a verified reset clears this account's lockout | FAIL | pass |
+| a reset does not unlock a **different** account | pass | pass |
+| the offender is still throttled after recovery | pass | pass |
+
+**Verified:** 418 passed on both database shapes, ruff clean.
+
+**What is still a product decision, unchanged.** `clear` is called from exactly
+one place. A "send me an unlock link without changing my password" flow, a
+CAPTCHA after N failures, exponential backoff, and notifying the user that
+someone is attacking their account are all still open, and all of them change
+behaviour a user will notice. What is no longer open is the claim that a locked-
+out user has a way back in — they do, and it is tested.
+
+**Pattern count: fifteen.** This one is new in kind: not a control applied to the
+wrong scope, but **a documented remedy that was never implemented**, recorded in
+a security review as though the design decision covered the implementation.
+Writing "the usual answer is X" in a review is not the same as X existing, and a
+review is exactly where that distinction gets lost.

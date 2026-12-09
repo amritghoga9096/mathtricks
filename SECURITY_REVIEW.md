@@ -288,13 +288,20 @@ mitigation.
 
 ## 5. Open items, ranked by what would bite first
 
-0. **Login lockout is by design, not fixed.** The limiter now counts per
-   account as well as per IP, which closed the botnet bypass (D-098) — but a
-   single attacker still spends the *account's* budget and keeps the real user
-   out for the window. Verified after the fix. The usual answers are an unlock
-   link by verified email or a CAPTCHA after N failures; both are product
-   decisions, so this is recorded rather than improvised. See
-   `tests/test_login_lockout.py`, which states the same thing in its docstring.
+0. ~~**Login lockout has no way out.**~~ **Half closed by D-127.** The limiter
+   counts per account as well as per IP (D-098), so a single attacker still
+   spends the *account's* budget — that part is inherent to any account-keyed
+   throttle. What was broken is that the remedy this item named ("unlock via
+   verified email") **did not exist**: a user could complete a verified password
+   reset and still get 429, which made the lockout a free, renewable denial of
+   service with no exit for the owner. A completed reset now clears that
+   account's counters (`ratelimit.clear`), because proving the mailbox is
+   stronger evidence than the password it replaced.
+   Still product decisions, still open: an unlock link that does *not* force a
+   password change, a CAPTCHA after N failures, exponential backoff, and telling
+   the user their account is under attack. `tests/test_lockout_recovery.py` and
+   `tests/test_login_lockout.py` together state exactly what is and is not
+   covered.
 
 1. ~~Production must not connect as a `BYPASSRLS` superuser.~~ **Enforced since
    D-087:** startup now refuses to boot in production if no

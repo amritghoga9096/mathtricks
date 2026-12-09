@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 import pyotp
 from sqlalchemy.orm import Session
 
+from app.core import ratelimit
 from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.core.ids import uuid7
@@ -484,6 +485,15 @@ def reset_password(db: Session, token: str, new_password: str, ctx: RequestConte
     repo.consume_auth_tokens_for_purpose(db, user.id, "password_reset")
     repo.revoke_all_for_user(db, user.id)  # kill all sessions on reset
     db.commit()
+    # D-127: a completed reset proves control of the mailbox, which is stronger
+    # evidence than the password it just replaced. So it is also the one event
+    # that clears a login lockout -- otherwise the documented recovery path
+    # ("unlock via verified email") leaves the owner locked out of the account
+    # they just proved they own, and the lockout is a free denial of service.
+    #
+    # Keyed by the account, not by the address: one user's reset must never
+    # clear another user's budget (see tests/test_lockout_recovery.py).
+    ratelimit.clear(str(user.email))
     write_audit(
         action="auth.password_reset_completed",
         actor_user_id=str(user.id),

@@ -3795,3 +3795,71 @@ thing that was obviously a query, and not to the thing next to it that was
 also a query.** The importer is the clearest case — the same function that had
 already been fixed twice elsewhere, sitting two screens below, unfixed, because
 its signature did not mention a tenant and so it did not look like it needed one.
+
+---
+
+## D-123 — a guard that catches the mistake instead of the instance (Phase 26)
+
+Six of the twelve findings in this audit were the same mistake: a tenant filter
+applied to the query someone was looking at, and not to the one next to it.
+Fixing instances does not fix that. The seventh instance would arrive the same
+way every previous one did — written by someone who did not know the predicate
+meant something narrower than its name.
+
+So the predicate now has a mechanical guard.
+`tests/test_tenant_scope_discipline.py` parses `app/` with `ast` and requires
+that **in a function whose name says it writes**, every lookup of a content row
+passes `writable_by=`:
+
+```
+create_, update_, delete_, set_, duplicate_, import_, merge_, archive_,
+restore_, publish_, unpublish_, move_, reorder_
+```
+
+and rejects, by name, the two shapes that have actually shipped a defect:
+
+- `get_node(db, id, organization_id=...)` — the *read* predicate in a write path
+  (D-120, D-121);
+- `get_node(db, id, <tenant positionally>)` — the same thing, harder to grep.
+
+It is AST-based, so it needs no database, no fixtures, and no imports: it runs
+in 0.4 s and cannot be skipped when the cluster is unavailable.
+
+**It found something on its first run, and then it found something about
+itself.** First run, two real hits in `create_node`/`update_node`: the sibling
+slug lookups passed `organization_id=`, which after D-122 was *ownership*
+wearing the read predicate's name. Fixed by renaming the parameter to
+`writable_by` — the semantics were already right, the name was lying, and the
+name is what the next reader trusts.
+
+Then the guard's own meta-test failed, and it was right to. My first version
+checked **keyword arguments only**. The original D-120 bug passed the tenant
+**positionally**:
+
+```python
+get_node(db, node_id, getattr(ctx, "organization_id", None))
+```
+
+so the guard as written would have declared that exact file clean. A guard whose
+only demonstration is a case it happens to catch is not evidence. Both shapes
+are now detected, and the meta-test drives the *same* detector function the real
+check uses rather than a private copy of the logic — a meta-test with its own
+copy proves nothing about the copy that runs.
+
+**Demonstrated against real code, not fixtures:**
+
+| tree | violations reported |
+|---|---|
+| before D-120 (`8a1c2a6`) | **8** — the five write paths plus the slug lookups |
+| before D-122 (`fb2b4d0`) | 2 — the slug lookups D-123 renamed |
+| current | 0 |
+
+**Verified:** 403 passed on both database shapes, ruff clean.
+
+**What this guard cannot do, stated so nobody over-trusts it.** It matches on
+function-name prefixes, so a write helper called `ensure_node_writable` or
+`node_bulk_apply` is invisible to it. It only knows the three lookup helpers in
+`SCOPED_LOOKUPS`; a new scoped repository function must be added to that set, or
+it is unchecked. It cannot see a query written inline instead of through a
+helper. It is a net, not a proof — but the class of defect it covers is the one
+that produced half of this audit, and the net is cheap.

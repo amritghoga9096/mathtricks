@@ -525,3 +525,18 @@ old global check could refuse a school a name the database would have accepted,
 and did so based on another tenant's row.
 
 Verified: 394 passed on both database shapes; 2 of 4 new tests fail on revert.
+
+---
+
+### D-123 — a mechanical guard for the predicate that produced half this review (**preventive**)
+
+Six of the twelve findings here (D-114, D-115, D-116, D-120, D-121, D-122) are one
+mistake: authorising a write with a visibility predicate. Instance fixes do not
+stop the seventh, so `tests/test_tenant_scope_discipline.py` now enforces, by AST
+over `app/`, that a write-named function's row lookups pass `writable_by=`.
+
+It is honest about its own limits: prefix-matched function names, a fixed set of
+lookup helpers, and no visibility into inline queries. It is a net for the class
+that produced half of this document, not a proof of correctness — and it reports
+8 violations against the pre-D-120 tree, which is the only reason to believe it
+works.

@@ -123,7 +123,7 @@ def create_node(
     # D-122: sibling uniqueness is per owner. A school's `algebra` must not
     # collide with the platform's, and must not be able to *find* the platform's
     # and conclude the name is taken.
-    if get_node_by_slug(db, parent_id, final_slug, organization_id=owner_org):
+    if get_node_by_slug(db, parent_id, final_slug, writable_by=owner_org):
         raise AppError(409, "slug_exists", f"A sibling with slug '{final_slug}' already exists")
 
     node = ContentNode(
@@ -176,9 +176,7 @@ def update_node(
     final_slug = slugify(slug or title)
     if not final_slug:
         raise AppError(400, "invalid_slug", "Slug is required")
-    existing = get_node_by_slug(
-        db, node.parent_id, final_slug, organization_id=node.organization_id
-    )
+    existing = get_node_by_slug(db, node.parent_id, final_slug, writable_by=node.organization_id)
     if existing is not None and existing.id != node.id:
         raise AppError(409, "slug_exists", f"A sibling with slug '{final_slug}' already exists")
     node.title = title.strip()
@@ -597,7 +595,7 @@ def _resolve_node_path(
     parent_id: uuid.UUID | None = None
     node: ContentNode | None = None
     for segment in segments:
-        node = get_node_by_slug(db, parent_id, slugify(segment), organization_id=organization_id)
+        node = get_node_by_slug(db, parent_id, slugify(segment), writable_by=organization_id)
         if node is None:
             return None
         parent_id = node.id

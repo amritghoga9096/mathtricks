@@ -59,7 +59,8 @@ def get_node_by_slug(
     db: Session,
     parent_id: uuid.UUID | None,
     slug: str,
-    organization_id: uuid.UUID | None = None,
+    *,
+    writable_by: uuid.UUID | None = None,
 ) -> ContentNode | None:
     """Sibling lookup by slug, scoped to one tenant's writable set (D-122).
 
@@ -69,14 +70,17 @@ def get_node_by_slug(
     caller that meant "my sibling with this slug" matched whichever row came
     back first -- possibly another school's -- and then treated it as its own.
 
-    `organization_id=None` means the platform tree, which is what platform staff
-    mean and what every unscoped caller was accidentally getting.
+    `writable_by=None` means the platform tree, which is what platform staff mean
+    and what every unscoped caller was accidentally getting. The parameter is
+    called `writable_by` and not `organization_id` because it is only ever used
+    to decide *permission*, never to widen a read — and a name that says so is
+    the difference between a call site that is reviewed and one that is not.
     """
     stmt = select(ContentNode).where(ContentNode.slug == slug, ContentNode.deleted_at.is_(None))
-    if organization_id is None:
+    if writable_by is None:
         stmt = stmt.where(ContentNode.organization_id.is_(None))
     else:
-        stmt = stmt.where(ContentNode.organization_id == organization_id)
+        stmt = stmt.where(ContentNode.organization_id == writable_by)
     if parent_id is None:
         stmt = stmt.where(ContentNode.parent_id.is_(None))
     else:

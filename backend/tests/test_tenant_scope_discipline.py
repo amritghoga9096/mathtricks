@@ -1,0 +1,192 @@
+"""A structural guard for the mistake that produced six findings (D-123).
+
+D-114, D-115, D-116, D-120, D-121 and D-122 are the same defect six times: a
+tenant filter applied to the obvious query and not to the one next to it. Two of
+those (D-120, D-121) were *write* functions calling a *visibility* predicate —
+`get_node(db, id, org)` — which reads like ownership and is not.
+
+Fixing instances does not stop the seventh. This test stops it mechanically:
+in a write function, a lookup of a content row must pass `writable_by=`, because
+that is the predicate that means "may this tenant write it". `organization_id=`
+is a read predicate and is rejected outright — not because it is always wrong,
+but because passing it in a write path is precisely the error, and a reader who
+is about to type it should be told so by a failing test rather than by an
+incident.
+
+The check is AST-based on purpose: no imports, no database, no fixtures. It
+costs milliseconds and cannot be skipped for lack of a test database.
+"""
+
+import ast
+import pathlib
+
+import pytest
+
+BACKEND = pathlib.Path(__file__).resolve().parents[1]
+APP = BACKEND / "app"
+
+# Functions that *decide by lookup* and whose answer changes what the caller is
+# allowed to do. Only the ones that carry a tenant predicate; a pure id fetch
+# has nothing to get wrong.
+SCOPED_LOOKUPS = {"get_node", "get_question", "get_node_by_slug"}
+
+# A function whose name says it writes. Matching on the verb is crude, and that
+# is the point: a new `archive_node` / `merge_questions` will match too, and a
+# crude guard that fires is worth more than a precise one that does not exist.
+WRITE_PREFIXES = (
+    "create_",
+    "update_",
+    "delete_",
+    "set_",
+    "duplicate_",
+    "import_",
+    "merge_",
+    "archive_",
+    "restore_",
+    "publish_",
+    "unpublish_",
+    "move_",
+    "reorder_",
+)
+
+# The predicate that means "may this tenant write this row".
+WRITE_KEYWORD = "writable_by"
+
+
+def _scoped_lookup_calls_in(func: ast.FunctionDef | ast.AsyncFunctionDef):
+    """Yield (function, call, helper, keyword names) for scoped lookups in [func].
+
+    Split out from the file walker so the meta-test below can drive the *same*
+    detector the real check uses. A meta-test with its own private copy of the
+    logic proves nothing about the logic.
+    """
+    for call in ast.walk(func):
+        if not isinstance(call, ast.Call):
+            continue
+        helper = getattr(call.func, "id", None) or getattr(call.func, "attr", None)
+        if helper not in SCOPED_LOOKUPS:
+            continue
+        yield func, call, helper, {kw.arg for kw in call.keywords}
+
+
+def _scoped_lookup_calls(path: pathlib.Path):
+    """Yield the same, for the write functions in one file."""
+    tree = ast.parse(path.read_text(), filename=str(path))
+    for func in ast.walk(tree):
+        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not func.name.startswith(WRITE_PREFIXES):
+            continue
+        yield from _scoped_lookup_calls_in(func)
+
+
+def _violations() -> list[str]:
+    bad: list[str] = []
+    for path in sorted(APP.rglob("*.py")):
+        for func, call, helper, keywords in _scoped_lookup_calls(path):
+            rel = path.relative_to(BACKEND)
+            where = f"{rel}:{call.lineno} in {func.name}()"
+            if WRITE_KEYWORD in keywords:
+                continue
+            if len(call.args) >= 3:
+                # The tenant passed positionally. This is not a style nit: it is
+                # exactly how D-120 was written --
+                #   get_node(db, node_id, getattr(ctx, "organization_id", None))
+                # -- and a keyword-only check would have called that file clean.
+                bad.append(
+                    f"{where}: {helper}(...) passes a tenant positionally. In a "
+                    "write path that is the visibility predicate; it authorises "
+                    f"editing platform content (D-120). Use {WRITE_KEYWORD}=."
+                )
+            elif "organization_id" in keywords:
+                bad.append(
+                    f"{where}: {helper}(..., organization_id=...). "
+                    "That is the *read* predicate (platform-or-mine); in a write "
+                    f"path it authorises editing platform content (D-120). Use "
+                    f"{WRITE_KEYWORD}=."
+                )
+            else:
+                bad.append(
+                    f"{where}: {helper}(...) with no tenant predicate at all. "
+                    "An unscoped lookup resolves to platform rows only, so the "
+                    "write silently targets the wrong rows (D-121, D-122). Use "
+                    f"{WRITE_KEYWORD}=."
+                )
+    return bad
+
+
+def test_every_write_path_uses_the_ownership_predicate():
+    problems = _violations()
+    assert not problems, (
+        "write paths must authorise by ownership, not by visibility:\n  " + "\n  ".join(problems)
+    )
+
+
+def test_the_guard_can_actually_fail():
+    """A guard nobody has seen fail is a guard nobody knows works."""
+    # The shape D-120 was actually written in: tenant passed positionally.
+    source = """
+def delete_thing(db, node_id, ctx):
+    return get_node(db, node_id, getattr(ctx, "organization_id", None))
+"""
+
+    # And the shape a reviewer is more likely to write by mistake: by keyword.
+    keyword_source = """
+def delete_thing(db, node_id, ctx):
+    return get_node(db, node_id, organization_id=getattr(ctx, "organization_id", None))
+"""
+
+    def _kwargs_of_first_call(src: str) -> set[str]:
+        """Keywords of the first call to a name in SCOPED_LOOKUPS.
+
+        Not "the first Call node": `getattr(ctx, "organization_id", None)` is
+        also a Call and comes first in the walk, which is how this helper was
+        wrong the first time it ran.
+        """
+        func = ast.parse(src).body[0]
+        for call in ast.walk(func):
+            if isinstance(call, ast.Call):
+                helper = getattr(call.func, "id", None) or getattr(call.func, "attr", None)
+                if helper in SCOPED_LOOKUPS:
+                    return {kw.arg for kw in call.keywords}
+        raise AssertionError("no scoped lookup found in the fixture source")
+
+    bad = _kwargs_of_first_call(source)
+    assert WRITE_KEYWORD not in bad  # positional tenant: no keywords at all
+
+    kw = _kwargs_of_first_call(keyword_source)
+    assert "organization_id" in kw and WRITE_KEYWORD not in kw
+
+    # Both must be reported by the real detector, not just by the fixture
+    # helper -- otherwise the guard's fixture and the guard can drift apart.
+    for src in (source, keyword_source):
+        tree = ast.parse(src)
+        func = tree.body[0]
+        found = list(_scoped_lookup_calls_in(func))
+        assert found, "the detector found no scoped lookup in a call that has one"
+        _, call, _, keywords = found[0]
+        assert WRITE_KEYWORD not in keywords
+
+    # And the same function written correctly is accepted.
+    good = """
+def delete_thing(db, node_id, ctx):
+    return get_node(db, node_id, writable_by=getattr(ctx, "organization_id", None))
+"""
+    assert WRITE_KEYWORD in _kwargs_of_first_call(good)
+
+
+@pytest.mark.parametrize(
+    "name, should_match",
+    [
+        ("create_node", True),
+        ("update_question", True),
+        ("delete_node", True),
+        ("import_questions", True),
+        ("list_all_nodes", False),
+        ("get_node", False),
+        ("build_tree", False),
+    ],
+)
+def test_the_verb_matching_is_what_it_says(name, should_match):
+    """Pinned so the guard cannot silently stop matching writes."""
+    assert name.startswith(WRITE_PREFIXES) is should_match

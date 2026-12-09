@@ -15,6 +15,7 @@ from starlette.templating import Jinja2Templates
 from app.core.exceptions import AppError
 from app.db.session import SessionLocal
 from app.modules.admin.deps import admin_scope, csrf_origin_check, require_admin_permission
+from app.modules.admin.scope import visible_org_ids
 from app.modules.audit.service import write_audit
 from app.modules.auth import repositories as auth_repo
 from app.modules.auth.deps import get_request_context
@@ -86,7 +87,13 @@ def _uid(raw: str, what: str = "Organization") -> uuid.UUID:
 def orgs_list(request: Request, error: str | None = None):
     db = SessionLocal()
     try:
+        # D-135: `org.manage` is held by `org_owner`, so this listed every
+        # school in the product -- name, plan and active member count -- to
+        # every school. Tenant staff reach exactly one organization.
+        allowed = visible_org_ids(db, getattr(request.state, "organization_id", None))
         orgs = repo.list_organizations(db)
+        if allowed is not None:
+            orgs = [o for o in orgs if o.id in allowed]
         plans = {p.id: p for p in repo.list_plans(db, active_only=False)}
         rows = [
             {
@@ -114,6 +121,11 @@ def org_create(
     owner_email: str | None = Form(default=None),
     admin=Depends(require_admin_permission("org.manage")),
 ):
+    # D-135: creating an organization is not "editing my tenant" -- it is
+    # adding a tenant. `org.manage` is a tenant permission (org_owner holds it),
+    # so without this a school owner could mint new schools on the platform.
+    if getattr(request.state, "organization_id", None) is not None:
+        raise AppError(403, "forbidden", "Only platform staff can create organizations")
     ctx = get_request_context(request)
     db = SessionLocal()
     try:

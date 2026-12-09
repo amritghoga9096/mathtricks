@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, true
 from sqlalchemy.orm import Session
 from starlette.templating import Jinja2Templates
 
@@ -35,6 +35,7 @@ from app.modules.admin.deps import (
     get_admin_user,
     require_admin_permission,
 )
+from app.modules.admin.scope import visible_user_ids
 from app.modules.admin.sessions import (
     ADMIN_COOKIE_NAME,
     issue_admin_session,
@@ -214,18 +215,39 @@ def logout(request: Request):
 # for a different reason: it never sets `request.state.admin_user`, and
 # `admin_scope` bails out without that attribute — so the tenant switcher
 # silently vanished from the one page everyone starts on (D-108).
+def _scoped(column, visible: set | None):
+    """`WHERE TRUE` when the caller sees everything, else the id set.
+
+    Written as a helper rather than an `if` at each count so the "None means no
+    filter" convention is in exactly one place.
+    """
+    if visible is None:
+        return true()
+    return column.in_(visible)
+
+
 @router.get("/admin/", dependencies=[Depends(require_admin_permission("users.view"))])
 def dashboard(request: Request):
     db = SessionLocal()
     try:
+        # D-135: `users.view` is a tenant permission; every count and panel here
+        # was product-wide.
+        visible = visible_user_ids(db, getattr(request.state, "organization_id", None))
         counts = {
-            "users_total": db.execute(select(func.count(User.id))).scalar() or 0,
+            "users_total": db.execute(
+                select(func.count(User.id)).where(_scoped(User.id, visible))
+            ).scalar()
+            or 0,
             "users_active": db.execute(
-                select(func.count(User.id)).where(User.status == "active")
+                select(func.count(User.id)).where(
+                    User.status == "active", _scoped(User.id, visible)
+                )
             ).scalar()
             or 0,
             "users_suspended": db.execute(
-                select(func.count(User.id)).where(User.status == "suspended")
+                select(func.count(User.id)).where(
+                    User.status == "suspended", _scoped(User.id, visible)
+                )
             ).scalar()
             or 0,
             "flags_enabled": db.execute(
@@ -240,8 +262,13 @@ def dashboard(request: Request):
             ).scalar()
             or 0,
         }
+        # D-135: `users.view` is held by org_admin and teacher too, so this
+        # panel listed every account in the product to every school.
+        recent_stmt = select(User)
+        if visible is not None:
+            recent_stmt = recent_stmt.where(User.id.in_(visible))
         recent_users = db.execute(
-            select(User).order_by(User.created_at.desc()).limit(8)
+            recent_stmt.order_by(User.created_at.desc()).limit(8)
         ).scalars().all()
         recent_audit = db.execute(
             select(AuditLog).order_by(AuditLog.created_at.desc()).limit(8)
@@ -268,7 +295,13 @@ def users_list(
 ):
     db = SessionLocal()
     try:
+        # D-135: the permission is `users.view`, which tenant roles hold; the
+        # query had no tenant at all, so it listed every account in the product
+        # and the search box could confirm whether any email exists.
+        visible = visible_user_ids(db, getattr(request.state, "organization_id", None))
         stmt = select(User)
+        if visible is not None:
+            stmt = stmt.where(User.id.in_(visible))
         if q:
             stmt = stmt.where(
                 or_(User.email.ilike(f"%{q}%"), User.display_name.ilike(f"%{q}%"))
@@ -302,8 +335,11 @@ def user_detail(request: Request, user_id: str):
             uid = uuid.UUID(user_id)
         except ValueError:
             raise AppError(404, "not_found", "User not found") from None
+        # D-135: same rule as the list, and 404 rather than 403 so the page is
+        # not an "does this account exist" oracle.
+        visible = visible_user_ids(db, getattr(request.state, "organization_id", None))
         user = repo.get_user_by_id(db, uid)
-        if user is None:
+        if user is None or (visible is not None and uid not in visible):
             raise AppError(404, "not_found", "User not found")
         roles = repo.get_user_role_keys(db, uid)
         permissions = repo.get_user_permission_keys(db, uid)
@@ -335,8 +371,12 @@ def user_suspend(request: Request, user_id: str, admin=Depends(get_admin_user)):
     db = SessionLocal()
     try:
         uid = uuid.UUID(user_id)
+        # D-135: `users.manage` is held by `org_owner`, so a school owner could
+        # suspend any account in the product -- and suspending revokes every
+        # session, so it is a full denial of service against another tenant.
+        visible = visible_user_ids(db, getattr(request.state, "organization_id", None))
         user = repo.get_user_by_id(db, uid)
-        if user is None:
+        if user is None or (visible is not None and uid not in visible):
             raise AppError(404, "not_found", "User not found")
         user.status = "suspended"
         repo.revoke_all_for_user(db, uid)
@@ -363,8 +403,9 @@ def user_reactivate(request: Request, user_id: str, admin=Depends(get_admin_user
     db = SessionLocal()
     try:
         uid = uuid.UUID(user_id)
+        visible = visible_user_ids(db, getattr(request.state, "organization_id", None))
         user = repo.get_user_by_id(db, uid)
-        if user is None:
+        if user is None or (visible is not None and uid not in visible):
             raise AppError(404, "not_found", "User not found")
         user.status = "active"
         db.commit()

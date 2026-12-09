@@ -406,3 +406,17 @@ it as a bug before anyone looked at it as a security issue.
 Residual: `content_versions` is still a full list of what the tenant may see,
 and it is meant to be — it is the client's cache-invalidation feed. Its size
 grows with the tenant's own content, not with the platform's.
+
+### D-115 — rewards were read across tenants
+
+Severity: **medium, integrity of displayed data**. Balances, badges and
+achievements were selected by `user_id` alone; `last_balance` took the newest
+ledger row globally, so the tenant the XP was earned in was silently replaced by
+whichever school wrote last. It is never another user's data — it is the user's
+own rewards, mis-attributed — but the result is that a student cannot see what
+they earned in the school they are looking at, and a school's badge appears
+inside another school. No escalation: nothing is writable through these paths.
+
+Note the difference from D-114, which disclosed foreign *titles*. A wrong number
+in the place a right number belongs is harder to notice and harder to file as a
+bug, which is why it is rated higher despite leaking nothing new.

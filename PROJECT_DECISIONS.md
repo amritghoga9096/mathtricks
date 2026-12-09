@@ -3235,3 +3235,57 @@ never broken, so it must not start failing. A reader who counts failures as
    re-apply it from the patches. The lesson is not "don't revert to prove a
    test"; it is "commit first, then revert" — a revert is a destructive
    operation now that the working tree is the only copy.
+
+---
+
+## D-115 — rewards were read across tenants (Phase 24, server)
+
+Found by following `changes_payload` from D-114: it calls
+`gamification.rewards_payload(db, user)`, which had no tenant parameter either.
+
+**Every table it reads carries `organization_id`** — `xp_ledger`,
+`coin_ledger`, `badges`, `achievements` — and none of the queries used it.
+`last_balance` filtered on `user_id` alone and ordered by `created_at DESC`, so
+the **globally newest** ledger row won.
+
+Probe: a student earns 100 XP / 50 coins in school A, then 7 XP / 3 coins in
+school B.
+
+```
+active tenant A : xp=7   coins=3     <- their A balance, replaced by B's
+active tenant B : xp=7   coins=3
+no tenant       : xp=7   coins=3
+```
+
+And a badge whose `organization_id` is A appeared in B's badge list.
+
+**This is worse than D-114, and different in kind.** D-114 disclosed other
+schools' *titles*; this shows the user a *number* that is wrong, in the same
+place a correct number used to be, with nothing on screen saying which school
+it belongs to. A student who earned 100 XP cannot see the 100. The tests for
+rewards could all have passed with any number in it — "did I get a balance
+back" is not the property that matters.
+
+**Fix.** `last_balance`, `user_badges` and `user_achievements` take
+`organization_id` and apply the same `IS NULL OR = org` rule used since D-114,
+so platform rewards stay everyone's and a school's stay its own.
+`rewards_payload` threads it from both callers (`GET /me/rewards` and
+`/sync/changes`), both of which now take `Request`.
+
+**Pattern count: seven.** In the same module, `leaderboard` already scoped its
+XP query by tenant while `rewards_payload` three functions above it did not.
+The rule was understood and applied to one half of a pair — again.
+
+**Verification:** `backend/tests/test_rewards_tenant_scope.py`, 5 tests,
+**369 passed** overall, ruff clean. Reverting the fix fails **3 of 5**; the two
+badge/achievement tests still pass because those are separate queries, so a
+revert of one function is not expected to break them.
+
+**And one of those five was not discriminating at first.** The
+platform-view test seeded the platform row *after* the school row, so
+"newest row wins" happened to return the right answer and the test passed with
+the bug present. It was caught by re-running the revert and noticing the
+failure count had changed between attempts. Fixed by seeding the platform row
+first, which is now documented in a comment in the test itself. That is the
+fourth time this phase has found an assertion its own setup satisfied — the
+most common mistake here is not a wrong fix, it is a test that cannot fail.

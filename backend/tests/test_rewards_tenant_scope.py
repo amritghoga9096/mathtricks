@@ -154,8 +154,12 @@ def test_platform_view_shows_platform_rewards_only():
     org_a, _, _ = _school()
     org_other, _, _ = _school()
     user_id, email = _student_in(org_a, org_other)
-    _seed(org_a, user_id, xp=100, coins=50)
+    # Platform row seeded FIRST, school row second, so that a
+    # "newest row wins" implementation returns 100 and fails. Seeding them the
+    # other way round made this test pass either way — an assertion the setup
+    # satisfied, which is the exact mistake this phase keeps finding.
     _seed(None, user_id, xp=5, coins=1)
+    _seed(org_a, user_id, xp=100, coins=50)
 
     client = TestClient(create_app())
     token = _login(client, email)

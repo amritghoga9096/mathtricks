@@ -3359,3 +3359,57 @@ broken and must keep working, so it passes on both sides by design.
 **Pattern count: eight.** And the eighth came from enumeration rather than
 inspiration, which is the point: one-at-a-time discovery found seven, and the
 sweep found the eighth in an hour.
+
+---
+
+## D-117 — a test imported a package no requirement provided (Phase 24, CI)
+
+The CI `test` job had been red on every branch, including `signup-page` before
+this phase, and it was inherited as "known red". The actual cause, once it could
+be read at all:
+
+```
+collected 269 items / 6 errors
+ERROR backend/tests/test_deployment_posture.py
+E   ModuleNotFoundError: No module named 'yaml'
+!!! Interrupted: 6 errors during collection !!!
+```
+
+`PyYAML` was in no requirements file. It worked locally because PyYAML happens
+to be installed on the developer's machine for unrelated reasons — the most
+expensive kind of green. In CI the module failed at **import** time, which pytest
+reports as a *collection error* and exits **2** for. Exit 2 is also what a
+broken workflow step returns, so the check read as "the tests are failing" and
+nobody had the line in front of them.
+
+**Getting to the line took some doing, and that is the transferable part.** The
+Actions job logs live on a blob host this sandbox cannot reach. The check-runs
+annotations API *is* reachable, so a temporary step emitted the failure as
+`::error::` lines — `FAILED`/`ERROR` names, the first traceback lines, and any
+`ModuleNotFoundError`. That turned "red for months" into one line in one run.
+The temporary step is removed in the same change; a diagnostic that outlives its
+question becomes the next person's confusion.
+
+**The fix is not the pin.** Adding `PyYAML==6.0.4` fixes today's instance.
+`backend/tests/test_dependency_declarations.py` fixes the class: it parses every
+module in `backend/tests/` and `backend/app/`, collects the top-level third-party
+imports, and asserts each one is provided by a package declared in
+`requirements*.txt`.
+
+That check immediately found a **second** instance: `starlette` is imported
+directly by fourteen modules (error handlers, security headers, route plumbing)
+and was never declared — it arrived transitively through fastapi. A direct
+import that depends on another package's pin is how a fastapi minor bump becomes
+an `ImportError` at startup. It is now declared, with the reason next to it.
+
+**Verification:** 375 passed, ruff clean. Removing `PyYAML` from
+`requirements-dev.txt` fails **both** new tests, so the guard discriminates
+rather than merely existing.
+
+**What this cost, stated plainly.** I spent a long stretch trying to reproduce
+this failure locally and failed every time — embedded pgserver, a CI-shaped
+`TEST_DATABASE_URL`, CI's exact pytest invocation, clean collection under CI's
+environment. All of that was wasted motion, because I was reasoning about what
+might differ instead of getting the one line of output. The lesson is not "try
+harder to reproduce": it is **make the failure say what it is, first**. Ten
+minutes of instrumenting would have replaced an hour of theorising.

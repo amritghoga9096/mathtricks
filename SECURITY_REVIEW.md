@@ -256,6 +256,18 @@ payloads.
 
 *Tests:* `tests/test_markdown_safety.py` (25).
 
+### T11a — Silent loss of verification/reset mail (severity: medium) · **found and fixed**
+
+`drain` commits `status='sending'` before the SMTP call and restores it only in
+the `except` arm. A process death during that call leaves the row `sending`
+forever — `drain` selects only `queued`/`failed`, so it is never retried, and
+the admin retry button cannot tell a dead claim from a live one. For a
+verification or password-reset email that is a user locked out with no error
+anywhere. Fixed in D-109 by ageing claims out after 15 minutes.
+
+Recorded as a security item rather than an ops nit because the lost mail is a
+*recovery* mail: the failure mode is "account inaccessible, nobody knows".
+
 ### T11 — Denial of service (severity: low, pre-launch) · **accepted**
 
 Single VPS, no CDN/WAF yet (Phase 19, deployment). Rate limits blunt the cheap

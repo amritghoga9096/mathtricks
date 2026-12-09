@@ -2768,3 +2768,67 @@ panel was right by default and this one was not.
 
 7 tests added; 6 fail when both fixes are reverted, including the 500. Backend
 340 → 347 passed, ruff clean.
+
+---
+
+## D-109 — A crash mid-send stranded the email forever (Phase 23)
+
+**Found in the email admin surface**, the last of the six admin routers.
+
+`drain` claims a row by committing `status="sending"` *before* calling SMTP, and
+only the `except` arm puts it back:
+
+```python
+row.status = "sending"; row.attempts += 1; db.commit()
+try:
+    sender.send(...)
+except Exception:
+    row.status = "queued"     # never runs if the process dies
+```
+
+The `except` arm covers exceptions. It does not cover the process ceasing to
+exist — `os._exit`, SIGKILL, a container eviction, a host reboot, a worker
+restart during the call. Then:
+
+```
+after a crash mid-send, status = sending (orphan)
+drain summary: {'sent': 0, 'failed': 0, 'skipped': 0}    # not even selected
+row still: sending - drained again? NO
+```
+
+`drain` selects only `queued`/`failed`, so the row is invisible to every future
+run. For a verification or password-reset mail that is **a user permanently
+locked out**, with no error logged and nothing red in the admin.
+
+**Why the admin retry button did not already cover this.** It lists `sending`
+under the status filter — so the row *looks* actionable — but `retry_now` never
+resets a live send, and it should not: resetting a genuinely in-flight row is
+how you double-send. Recovery had to be automatic and time-based, because the
+person who notices the problem is the user who never got the mail.
+
+**Fixed** by ageing the claim: `sending` older than `STALE_CLAIM_MINUTES` (15)
+returns to `queued` at the start of each drain, before new work is claimed.
+
+**The two obvious-looking alternatives, and why not:**
+
+1. *Add a `claimed_at` / heartbeat column.* The table has no `updated_at`, so
+   age has to come from `created_at` — but a schema change to solve what a
+   bounded timeout solves is unjustified, and the timeout errs in the safe
+   direction (a possible duplicate attempt) rather than the unsafe one (a
+   permanently stuck queue entry). Recorded so the next reader does not
+   re-litigate it.
+2. *Have the admin retry reset `sending` rows.* Rejected: it cannot tell a dead
+   claim from a live one, so a human clicking "retry" during a slow SMTP call is
+   a double-send.
+
+**Note the shape is the same as D-101/D-104**: state was written to the database
+to claim work, and nothing was responsible for un-claiming it if the claimer
+died. Any `status = 'in_progress'` that a *process* sets needs a timeout, unless
+a lease is held. That is now written down.
+
+5 tests added. Two fail without the fix. The other three pass either way on
+purpose: they assert a **fresh** claim is not stolen, an already-`sent` row is
+not re-sent, and a failing sender still leaves the row retryable — the three
+ways a recovery mechanism can do more harm than the bug it fixes.
+
+Backend 347 → 352 passed, ruff clean.

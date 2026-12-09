@@ -407,6 +407,20 @@ def levels_payload(
     return payload
 
 
+def _question_readable_by(organization_id: uuid.UUID | None):
+    """SQL predicate for Question: platform content, plus this tenant's (D-134)."""
+    from sqlalchemy import or_
+
+    from app.db.models.content import Question
+
+    if organization_id is None:
+        return Question.organization_id.is_(None)
+    return or_(
+        Question.organization_id.is_(None),
+        Question.organization_id == organization_id,
+    )
+
+
 def _newly_unlocked(
     db: Session,
     user: User,
@@ -504,7 +518,9 @@ def start_session(
             )
         anchor_node = level.node_id
         available = repo.published_questions_in(
-            db, repo.descendant_node_ids(db, anchor_node)
+            db,
+            repo.descendant_node_ids(db, anchor_node),
+            organization_id=getattr(ctx, "organization_id", None),
         )
         if not available:
             raise AppError(
@@ -525,7 +541,9 @@ def start_session(
         if get_node(db, node_id, getattr(ctx, "organization_id", None)) is None:
             raise AppError(404, "not_found", "Topic not found")
         node_ids = repo.descendant_node_ids(db, node_id)
-        available = repo.published_questions_in(db, node_ids)
+        available = repo.published_questions_in(
+            db, node_ids, organization_id=getattr(ctx, "organization_id", None)
+        )
         if not available:
             raise AppError(
                 409, "no_questions",
@@ -586,11 +604,15 @@ def answer_question(
 
     from app.db.models.content import Question
 
+    # D-134: unscoped, so an id read from the question list (which leaked
+    # other schools' questions *with their answer key*) could be submitted here
+    # and scored. The session's own tenant decides, exactly like the list.
     question = db.execute(
         select(Question).where(
             Question.id == question_id,
             Question.status == "published",
             Question.deleted_at.is_(None),
+            _question_readable_by(session.organization_id),
         )
     ).scalar_one_or_none()
     if question is None:

@@ -4331,3 +4331,80 @@ lookup did not widen it to other tenants.
 **Pattern count: twenty-two.** The read side of the same defect. Worth noting
 where it came from: not from reading more code, but from writing a fixture that
 tried to *use* the feature and could not. The tests are now the instrument.
+
+---
+
+## D-134 — Every school could read every other school's questions, with the answer key
+
+**Found** by following D-132/D-133 into the learner-facing API rather than the
+admin pages. `node_questions` scopes the *node*:
+
+```python
+node = ...where(ContentNode.id == nid, ..., _visible_to(org_id))
+```
+
+and then selects the questions inside it with nothing:
+
+```python
+select(Question).where(Question.node_id == nid, Question.status == "published", ...)
+```
+
+A public platform node is the normal case — the seeded curriculum every school
+shares — so **the node that is visible to everyone is a doorway into the private
+questions every school put inside it.** Verified with a real API session:
+
+```
+student in school A (no membership of B)
+GET /api/v1/math/nodes/<public platform node>/questions
+-> 200 [{"statement": "ORG-B SECRET ...", "answer": {"option_keys": ["A"]}, ...}]
+```
+
+The payload carries `answer`. This is not only a content leak — it is the answer
+key of a competitor's paid material.
+
+**Two more layers of the same hole:**
+
+- `published_questions_in` (progress/repositories.py) builds a practice session's
+  candidate pool with no tenant, so a session on the same public node draws from
+  other schools' questions.
+- `answer_question` selects the question by id with no tenant. Once an id is read
+  from layer one, it can be submitted. Verified end-to-end before the fix:
+
+```
+POST /api/v1/progress/sessions       {"mode":"free","node_id":<public>}  -> 201
+POST /api/v1/progress/sessions/<id>/answer  {"question_id": <B's id>}   -> 200 accepted
+```
+
+So the leak composed into cross-tenant scoring, not just disclosure.
+
+**Fix.** The D-080 read predicate (`organization_id IS NULL OR = org`) applied at
+all three layers: `_question_visible_to()` in the content API,
+`published_questions_in(..., organization_id=)` in the progress repository, and
+`_question_readable_by(session.organization_id)` in `answer_question`.
+
+**Tests** (`tests/test_question_visibility.py`, 8). The last one is a sweep: any
+`select(Question)` outside a repository or the admin router that carries no
+tenant predicate — inline or through one of the named predicate helpers — fails.
+
+**Discrimination** (reverted to pre-fix `af431a5`):
+
+| test | before | after |
+|---|---|---|
+| a school cannot read another school's questions | FAIL (leaked) | pass |
+| a school cannot answer another school's question | FAIL (200 accepted) | pass |
+| a practice session does not draw from other schools' questions | FAIL | pass |
+| `published_questions_in` keeps the platform view by default | FAIL | pass |
+| `select(Question)` sweep | FAIL, names 2 sites | pass |
+| a school still sees platform questions | pass | pass |
+| a school sees its own questions in the same node | pass | pass |
+| fixtures really create tenant-owned questions | pass | pass |
+
+The three passing guards are the over-correction check: the shared curriculum
+stays visible, a school's own questions stay readable and answerable.
+
+**Verified:** 452 passed on both database shapes, ruff clean.
+
+**Pattern count: twenty-three.** This is the highest-severity finding of the
+audit so far. It is also the clearest illustration of why the earlier fixes were
+not enough on their own: D-121 fixed the admin pages and left the learner path,
+which is the one that hands out answers.

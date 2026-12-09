@@ -1447,3 +1447,42 @@ does not fall open.
 **Backend now 220 passed** (was 213), `ruff check .` clean. Live-verified
 outside the suite: as the restricted role, no tenant ⇒ neither tenant's row;
 tenant A ⇒ only A's.
+
+### D-080 — CROSS-TENANT ATTACK TESTS FOUND A LIVE HOLE
+The Phase 18 gate (`SYSTEM_ARCHITECTURE.md` §9) asks for cross-tenant attack
+tests, so I wrote them **as attacks first**, expecting them to pass. Three
+failed. That is the point of writing them as attacks rather than as
+confirmations of the code I had just read.
+
+**What was actually broken.** `content/repositories.get_node(db, node_id)`
+filtered on `deleted_at` and nothing else. Every admin content page used it
+with a raw uuid from the URL: `/admin/content/{node_id}`, `/edit`, `/publish`,
+`/unpublish`, `/delete`. So a tenant-A admin holding *any* node uuid could
+**read, edit, unpublish and delete a tenant-B node**. Phase 17's
+`require_admin_permission` proved the admin had `content.manage` *somewhere*;
+it never proved the target row was in that admin's tenant. Confirmed live:
+the page returned **200 OK** with another school's node title.
+
+**Fix, in two layers (both needed):**
+1. `get_node(db, node_id, organization_id)` — a node is now visible only if it
+   is platform content or belongs to the caller's org. `platform_only=True`
+   exists for the one place that must act on platform content explicitly.
+2. `RequestContext.organization_id` — carried so the *service* layer scopes
+   too. Five `get_node` sites in `content/service.py` (update, status,
+   delete, …) had the same hole; a router-only fix would have left the write
+   path open. `getattr(ctx, "organization_id", None)` keeps callers that pass
+   a bare object working.
+
+**Attacks now tested (4 new):** a tenant admin cannot open another org's node
+in the admin UI (303 out, and the title does not appear on the listing), cannot
+edit it (the row is still unchanged afterwards), cannot unpublish or delete it,
+and a student cannot read or complete another org's practice session by uuid
+(404 both ways).
+
+**Lesson recorded:** an authorization check on the *actor* is not an
+authorization check on the *object*. `require_admin_permission` was correct and
+useless here, and 17 passing isolation tests did not cover it because they all
+went through endpoints that happened to scope by org already. Attack tests are
+worth writing even when you are sure they will pass — especially then.
+
+Backend 220 -> 224 passed, ruff clean.

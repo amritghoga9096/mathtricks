@@ -31,6 +31,10 @@ class RequestContext:
     ip: str | None
     request_id: str | None
     user_agent: str | None
+    # Active tenant for this request (Phase 18). Carried so service-layer
+    # writes can scope their lookups the same way the read paths do; a
+    # handler that never resolved a tenant leaves this None = platform.
+    organization_id: uuid.UUID | None = None
 
     @property
     def device_info(self) -> dict:
@@ -42,6 +46,7 @@ def get_request_context(request: Request) -> RequestContext:
         ip=request.client.host if request.client else None,
         request_id=getattr(request.state, "request_id", None),
         user_agent=request.headers.get("User-Agent"),
+        organization_id=getattr(request.state, "organization_id", None),
     )
 
 

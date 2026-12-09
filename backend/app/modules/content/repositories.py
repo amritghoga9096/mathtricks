@@ -2,18 +2,41 @@
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.db.models.content import ContentNode, Question
 
 
-def get_node(db: Session, node_id: uuid.UUID) -> ContentNode | None:
-    return db.execute(
-        select(ContentNode).where(
-            ContentNode.id == node_id, ContentNode.deleted_at.is_(None)
+def get_node(
+    db: Session,
+    node_id: uuid.UUID,
+    organization_id: uuid.UUID | None = None,
+    *,
+    platform_only: bool = False,
+) -> ContentNode | None:
+    """Node by id, scoped to what [organization_id] may see (Phase 18).
+
+    Before this, the admin pages fetched by raw uuid with no tenant check, so
+    a tenant admin holding any node id could open, edit, unpublish or delete
+    another school's node. `platform_only=True` is for callers that must act
+    on platform content explicitly (admin tree browsing).
+    """
+    stmt = select(ContentNode).where(
+        ContentNode.id == node_id, ContentNode.deleted_at.is_(None)
+    )
+    if platform_only:
+        stmt = stmt.where(ContentNode.organization_id.is_(None))
+    elif organization_id is None:
+        stmt = stmt.where(ContentNode.organization_id.is_(None))
+    else:
+        stmt = stmt.where(
+            or_(
+                ContentNode.organization_id.is_(None),
+                ContentNode.organization_id == organization_id,
+            )
         )
-    ).scalar_one_or_none()
+    return db.execute(stmt).scalar_one_or_none()
 
 
 def get_node_by_slug(

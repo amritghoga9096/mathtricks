@@ -155,7 +155,11 @@ def update_node(
     display_order: int,
     ctx,
 ) -> ContentNode:
-    node = get_node(db, node_id)
+    # Scope the lookup to the caller's tenant (Phase 18): a tenant admin who
+    # guesses another org's node id must not be able to edit/publish/delete it.
+    node = get_node(
+        db, node_id, getattr(ctx, "organization_id", None)
+    )
     if node is None:
         raise AppError(404, "not_found", "Node not found")
     final_slug = slugify(slug or title)
@@ -221,7 +225,11 @@ def set_node_status(
 ) -> ContentNode:
     if status not in ("draft", "published"):
         raise AppError(400, "invalid_status", "Status must be draft or published")
-    node = get_node(db, node_id)
+    # Scope the lookup to the caller's tenant (Phase 18): a tenant admin who
+    # guesses another org's node id must not be able to edit/publish/delete it.
+    node = get_node(
+        db, node_id, getattr(ctx, "organization_id", None)
+    )
     if node is None:
         raise AppError(404, "not_found", "Node not found")
     if status == "published":
@@ -257,7 +265,11 @@ def set_node_status(
 
 
 def delete_node(db: Session, admin: User, node_id: uuid.UUID, ctx) -> None:
-    node = get_node(db, node_id)
+    # Scope the lookup to the caller's tenant (Phase 18): a tenant admin who
+    # guesses another org's node id must not be able to edit/publish/delete it.
+    node = get_node(
+        db, node_id, getattr(ctx, "organization_id", None)
+    )
     if node is None:
         raise AppError(404, "not_found", "Node not found")
     if children_of(db, node.id):
@@ -325,7 +337,11 @@ def create_question(
     source: str = "manual",
     ctx=None,
 ) -> Question:
-    node = get_node(db, node_id)
+    # Scope the lookup to the caller's tenant (Phase 18): a tenant admin who
+    # guesses another org's node id must not be able to edit/publish/delete it.
+    node = get_node(
+        db, node_id, getattr(ctx, "organization_id", None)
+    )
     if node is None:
         raise AppError(404, "not_found", "Node not found")
     result = validate_question(
@@ -390,7 +406,11 @@ def update_question(
     question = get_question(db, question_id)
     if question is None:
         raise AppError(404, "not_found", "Question not found")
-    node = get_node(db, node_id)
+    # Scope the lookup to the caller's tenant (Phase 18): a tenant admin who
+    # guesses another org's node id must not be able to edit/publish/delete it.
+    node = get_node(
+        db, node_id, getattr(ctx, "organization_id", None)
+    )
     if node is None:
         raise AppError(404, "not_found", "Node not found")
     result = validate_question(

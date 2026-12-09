@@ -7,6 +7,8 @@ tenant, and no student can read another school's content.
 
 import uuid
 
+from sqlalchemy import select
+
 from app.core.security import hash_password
 from app.db.models.content import ContentNode
 from app.db.models.organization import Organization
@@ -480,3 +482,124 @@ def test_leaderboard_without_membership_stays_platform_only(client):
     body = client.get("/api/v1/leaderboard", headers=_auth(token)).json()
     assert body["organization_id"] is None
     assert _name_of(user_id) in [row["name"] for row in body["entries"]]
+
+
+# ---------------------------------------------------------------------------
+# Cross-tenant attack surface (Phase 18 gate, SYSTEM_ARCHITECTURE §9)
+# ---------------------------------------------------------------------------
+
+def _admin_ui_login(client, email: str) -> None:
+    resp = client.post(
+        "/admin/login",
+        data={"email": email, "password": "Adm1n-Secure-Pass!"},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303, resp.text
+
+
+def test_tenant_admin_cannot_open_another_orgs_node_in_the_admin_ui(client):
+    """The admin content pages took a raw node id with no tenant check."""
+    org_a = _make_org()
+    org_b = _make_org()
+    foreign = _node(org=org_b, title="B secret admin node")
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    page = client.get(f"/admin/content/{foreign}", follow_redirects=False)
+    # Redirected out, not rendered: knowing the uuid must not be enough.
+    assert page.status_code == 303
+    assert page.headers["location"].startswith("/admin/content")
+
+    # And the page they land on does not leak the title either.
+    listing = client.get("/admin/content")
+    assert "B secret admin node" not in listing.text
+
+
+def test_tenant_admin_cannot_edit_another_orgs_node(client):
+    org_a = _make_org()
+    org_b = _make_org()
+    foreign = _node(org=org_b, title="B editable node")
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    resp = client.post(
+        f"/admin/content/{foreign}",
+        data={"title": "Hijacked by tenant A", "slug": "hijacked", "type": "category"},
+        follow_redirects=False,
+    )
+    assert resp.status_code in (303, 404, 403)
+
+    db = SessionLocal()
+    try:
+        node = db.execute(
+            select(ContentNode).where(ContentNode.id == foreign)
+        ).scalar_one()
+        # The row is untouched: the write never reached it.
+        assert node.title == "B editable node"
+    finally:
+        db.close()
+
+
+def test_tenant_admin_cannot_delete_or_publish_another_orgs_node(client):
+    org_a = _make_org()
+    org_b = _make_org()
+    foreign = _node(org=org_b, title="B durable node")
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    client.post(f"/admin/content/{foreign}/delete", follow_redirects=False)
+    client.post(f"/admin/content/{foreign}/unpublish", follow_redirects=False)
+
+    db = SessionLocal()
+    try:
+        node = db.execute(
+            select(ContentNode).where(ContentNode.id == foreign)
+        ).scalar_one()
+        assert node.deleted_at is None
+        assert node.status == "published"
+    finally:
+        db.close()
+
+
+def test_student_cannot_read_another_orgs_practice_session(client):
+    """Sessions are keyed by a uuid the client supplies on every call."""
+    org_a = _make_org()
+    org_b = _make_org()
+    victim_id, _ = _make_user(member_of=org_b)
+    attacker_id, attacker_email = _make_user(member_of=org_a)
+
+    from app.core.ids import uuid7
+    from app.db.models.progress import PracticeSession
+
+    session_id = uuid7()
+    db = SessionLocal()
+    try:
+        db.add(
+            PracticeSession(
+                id=session_id,
+                user_id=victim_id,
+                mode="free",
+                organization_id=org_b,
+                status="in_progress",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    _grant(attacker_id, "student", org_a)
+    token = _student_login(client, attacker_email)
+    headers = _auth(token, org_a)
+
+    assert client.get(
+        f"/api/v1/progress/sessions/{session_id}", headers=headers
+    ).status_code == 404
+    assert client.post(
+        f"/api/v1/progress/sessions/{session_id}/complete", headers=headers
+    ).status_code == 404

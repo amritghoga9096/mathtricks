@@ -435,6 +435,9 @@ def _admin_save(
 
     obj = existing
     if obj is None:
+        # D-130: same omission as create_level (and node/question before it) --
+        # the owner was left at its NULL default, so a school's badge was stored
+        # as a platform-wide reward visible to every school.
         obj = model(
             id=uuid7(),
             key=key.strip(),
@@ -445,6 +448,7 @@ def _admin_save(
             condition=condition or {},
             status=status,
             display_order=display_order,
+            organization_id=getattr(ctx, "organization_id", None),
         )
         db.add(obj)
     else:

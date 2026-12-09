@@ -4184,3 +4184,68 @@ D-121 — *visible* used where *mine* was meant — in two modules that had neve
 been opened. The guard's discovery change is the first thing in this audit that
 found a defect without being told where to look, and that is the difference
 between the seventeen findings so far and the ones that have not happened yet.
+
+---
+
+## D-130 / D-131 — Content a school creates belongs to that school (and its copies do too)
+
+**Found:** `create_level` (`progress/service.py`) and `_admin_save`
+(`gamification/service.py`, behind `create_badge` / `create_achievement`)
+constructed the row without `organization_id`. Verified through the admin UI:
+
+```
+school org_admin -> POST /admin/levels/new
+level.organization_id == None        # platform-wide
+```
+
+That is the *fourth* module with this defect — after node (D-120), question
+(D-121) and import (D-122). The consequences stack with D-128/D-129: a school's
+own level, badge or achievement is stored as platform content, so it appears in
+every school's catalogue, and the write paths that D-128/D-129 tightened treat
+"platform" as writable by platform staff — but the row is still the school's own
+work, and the tenant that made it has silently published it to its competitors.
+
+**D-131** was found by the guard, not by hand. After D-130 the sweep that walks
+every constructor of a table with an `organization_id` column was extended to
+look through helpers — and it reported one site nobody had looked at:
+
+```
+school org_admin -> POST /admin/questions/<id>/duplicate
+duplicate.organization_id == None    # platform-wide copy of a school's question
+```
+
+`duplicate_question` copied `node_id`, `statement`, `answer`, `options`,
+`scoring`, `language` — everything except the column that says whose it is. The
+function already refuses to copy a row the caller cannot write, so the source's
+owner is the correct owner of the copy.
+
+**Fix.** `create_level` inherits its owner from the node it is attached to (same
+shape as D-121); `_admin_save` uses the request tenant; `duplicate_question`
+copies `question.organization_id`.
+
+**Guard** (`tests/test_create_ownership.py`, 6 tests). The one that matters is
+`test_no_authored_row_is_constructed_without_an_owner`: it parses every file
+under `app/` and fails on any constructor of an *authored* model
+(`ContentNode`, `Question`, `Level`, `Badge`, `Achievement`) that does not pass
+`organization_id`, **including** constructors hidden behind a helper that takes
+`model` as a parameter — which is exactly how `_admin_save` escaped the first
+version of the sweep. A companion test classifies every table that *has* an
+`organization_id` column, so a new tenant-scoped table cannot be silently
+skipped: it must be declared authorship or declared-not.
+
+**Discrimination** (reverted to pre-fix `3030fd5`):
+
+| test | before | after |
+|---|---|---|
+| a level a school creates belongs to that school | FAIL | pass |
+| a badge a school creates belongs to that school | FAIL | pass |
+| an achievement a school creates belongs to that school | FAIL | pass |
+| no authored row is constructed without an owner (sweep) | FAIL, names 6 sites | pass |
+| platform staff still create platform content | pass | pass |
+| every scoped table has been classified | pass | pass |
+
+**Verified:** 433 passed on both database shapes, ruff clean.
+
+**Pattern count: nineteen.** Two more findings, both the same omission, and the
+second one found by a guard written for the first. That is the useful result:
+the audit has stopped depending on where I happen to look next.

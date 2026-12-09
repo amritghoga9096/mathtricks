@@ -27,6 +27,7 @@ from app.db.models.progress import (
 )
 from app.db.models.user import User
 from app.modules.audit.service import write_audit
+from app.modules.content.repositories import get_node
 from app.modules.progress import repositories as repo
 from app.modules.progress.validators import (
     check_answer,
@@ -169,10 +170,21 @@ def create_level(
     name = config.pop("name").strip()
     _validate_unlock_rule(db, unlock_rule, None)
 
+    # D-130: a level inherits its owner from the node it belongs to, exactly as
+    # a question does (D-121) and a child node does (D-120). Before this the
+    # column was left at its default (NULL), so a school's own level was stored
+    # as platform-wide content: published to every school, and -- given the
+    # write paths -- editable and deletable by every school.
+    owner_org = None
+    if node_id is not None:
+        node = get_node(db, node_id, writable_by=getattr(ctx, "organization_id", None))
+        if node is not None:
+            owner_org = node.organization_id
     level = Level(
         id=uuid7(),
         node_id=node_id,
         name=name,
+        organization_id=owner_org,
         unlock_rule=unlock_rule,
         **config,
     )

@@ -128,9 +128,7 @@ def validate_import_row(row: dict, row_number: int) -> tuple[dict | None, list[s
     qtype = (row.get("type") or "").strip().lower()
     statement = (row.get("statement") or "").strip()
     answer_raw = row.get("answer") or ""
-    options_raw = [
-        o for o in (row.get("options") or "").split("|")
-    ] if row.get("options") else []
+    options_raw = [o for o in (row.get("options") or "").split("|")] if row.get("options") else []
     tolerance_raw = row.get("tolerance") or ""
 
     difficulty = (row.get("difficulty") or "").strip().lower() or None

@@ -99,6 +99,7 @@ def _scoped_node(db, request: Request, node_id: uuid.UUID):
     org_id = getattr(request.state, "organization_id", None)
     return get_node(db, node_id, org_id)
 
+
 @router.get("/admin/content", dependencies=content_dep)
 def content_home(request: Request, error: str | None = None):
     db = SessionLocal()
@@ -161,9 +162,7 @@ def _parse_optional_int(raw: str, field: str) -> int | None:
     try:
         return int(float(raw))
     except ValueError:
-        raise AppError(
-            400, "validation_error", f"{field} must be a number"
-        ) from None
+        raise AppError(400, "validation_error", f"{field} must be a number") from None
 
 
 @router.post("/admin/content/new", dependencies=content_post_dep)
@@ -188,11 +187,7 @@ def node_create(
     db = SessionLocal()
     try:
         parent_node = _scoped_node(db, request, parent_id) if parent_id else None
-        node_type = (
-            NEXT_NODE_TYPE.get(parent_node.type, "category")
-            if parent_node
-            else "category"
-        )
+        node_type = NEXT_NODE_TYPE.get(parent_node.type, "category") if parent_node else "category"
         node = service.create_node(
             db,
             admin,
@@ -217,7 +212,8 @@ def node_create(
                 "suggested_type": "category",
                 "types": NODE_TYPES,
                 "difficulties": DIFFICULTIES,
-                "error": exc.message + (f" — {'; '.join(exc.details)}" if isinstance(exc.details, list) else ""),
+                "error": exc.message
+                + (f" — {'; '.join(exc.details)}" if isinstance(exc.details, list) else ""),
             },
             status=exc.status_code,
         )
@@ -295,9 +291,7 @@ def _status_change(request: Request, node_id: str, status: str):
     db = SessionLocal()
     try:
         user = _resolve_admin(request)
-        service.set_node_status(
-            db, user, uuid.UUID(node_id), status, get_request_context(request)
-        )
+        service.set_node_status(db, user, uuid.UUID(node_id), status, get_request_context(request))
         return _redirect(f"/admin/content/{node_id}?saved={status}")
     except AppError as exc:
         return _redirect(f"/admin/content/{node_id}?error={exc.message}")
@@ -342,9 +336,8 @@ def node_delete(request: Request, node_id: str):
 # Questions
 # ---------------------------------------------------------------------------
 
-def _question_form_ctx(
-    db: Session, question: Question | None, error: str | None = None
-) -> dict:
+
+def _question_form_ctx(db: Session, question: Question | None, error: str | None = None) -> dict:
     nodes = list_all_nodes(db)
     by_id = {n.id: n for n in nodes}
 
@@ -365,9 +358,7 @@ def _question_form_ctx(
     ]
     answer_raw, options_text, tolerance_raw = "", "", ""
     if question is not None:
-        options_text = "\n".join(
-            o["text"] for o in (question.options or [])
-        )
+        options_text = "\n".join(o["text"] for o in (question.options or []))
         if question.type in ("mcq", "missing_number"):
             keys = question.answer.get("option_keys", [])
             answer_raw = keys[0] if keys else ""
@@ -424,14 +415,12 @@ def questions_home(
                 stmt = stmt.where(Question.node_id == uuid.UUID(node))
             except ValueError:
                 pass
-        total = db.execute(
-            select(func.count()).select_from(stmt.subquery())
-        ).scalar() or 0
-        rows = db.execute(
-            stmt.order_by(Question.created_at.desc())
-            .offset(max(offset, 0))
-            .limit(50)
-        ).scalars().all()
+        total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar() or 0
+        rows = (
+            db.execute(stmt.order_by(Question.created_at.desc()).offset(max(offset, 0)).limit(50))
+            .scalars()
+            .all()
+        )
         node_map = {n.id: n for n in list_all_nodes(db)}
         return _page(
             request,
@@ -488,8 +477,7 @@ def _form_question_args(
         try:
             value = int(float(raw))
         except ValueError:
-            raise AppError(400, "validation_error",
-                           "Invalid number field") from None
+            raise AppError(400, "validation_error", "Invalid number field") from None
         return value
 
     marks_value = _int_or_none(marks) or 1
@@ -530,8 +518,17 @@ def question_create(
     db = SessionLocal()
     try:
         args = _form_question_args(
-            node_id, qtype, statement, answer, options, tolerance,
-            explanation, hint, difficulty, time_limit_seconds, marks,
+            node_id,
+            qtype,
+            statement,
+            answer,
+            options,
+            tolerance,
+            explanation,
+            hint,
+            difficulty,
+            time_limit_seconds,
+            marks,
         )
         question = service.create_question(db, admin, ctx=ctx, **args)
         return _redirect(f"/admin/questions/{question.id}")
@@ -545,8 +542,14 @@ def question_create(
 # Bulk import
 # ---------------------------------------------------------------------------
 
+
 @router.get("/admin/questions/import", dependencies=content_dep)
-def import_form(request: Request, error: str | None = None, report: list | None = None, inserted: int | None = None):
+def import_form(
+    request: Request,
+    error: str | None = None,
+    report: list | None = None,
+    inserted: int | None = None,
+):
     return _page(
         request,
         "question_import.html",
@@ -565,7 +568,8 @@ async def import_submit(
     content = await file.read()
     if not content:
         return _page(
-            request, "question_import.html",
+            request,
+            "question_import.html",
             {"error": "Uploaded file is empty", "report": None, "inserted": None},
             status=400,
         )
@@ -576,14 +580,16 @@ async def import_submit(
             rows = service.parse_xlsx_upload(content)
         else:
             raise AppError(
-                400, "invalid_file",
+                400,
+                "invalid_file",
                 "Unsupported file type — upload .csv or .xlsx",
             )
         if not rows:
             raise AppError(400, "invalid_file", "No data rows found in file")
     except AppError as exc:
         return _page(
-            request, "question_import.html",
+            request,
+            "question_import.html",
             {"error": exc.message, "report": None, "inserted": None},
             status=400,
         )
@@ -613,22 +619,20 @@ async def import_submit(
 
 
 @router.get("/admin/questions/{question_id}", dependencies=content_dep)
-def question_detail(request: Request, question_id: str, error: str | None = None, saved: str | None = None):
+def question_detail(
+    request: Request, question_id: str, error: str | None = None, saved: str | None = None
+):
     db = SessionLocal()
     try:
         try:
             qid = uuid.UUID(question_id)
         except ValueError:
             return _redirect("/admin/questions")
-        question = get_question(
-            db, qid, getattr(request.state, "organization_id", None)
-        )
+        question = get_question(db, qid, getattr(request.state, "organization_id", None))
         if question is None:
             return _redirect("/admin/questions")
         ctx = _question_form_ctx(db, question)
-        node = get_node(
-            db, question.node_id, getattr(request.state, "organization_id", None)
-        )
+        node = get_node(db, question.node_id, getattr(request.state, "organization_id", None))
         ctx.update({"node": node, "error": error, "saved": saved})
         return _page(request, "question_form.html", ctx)
     finally:
@@ -656,12 +660,19 @@ def question_update(
     db = SessionLocal()
     try:
         args = _form_question_args(
-            node_id, qtype, statement, answer, options, tolerance,
-            explanation, hint, difficulty, time_limit_seconds, marks,
+            node_id,
+            qtype,
+            statement,
+            answer,
+            options,
+            tolerance,
+            explanation,
+            hint,
+            difficulty,
+            time_limit_seconds,
+            marks,
         )
-        service.update_question(
-            db, admin, uuid.UUID(question_id), ctx=ctx, **args
-        )
+        service.update_question(db, admin, uuid.UUID(question_id), ctx=ctx, **args)
         return _redirect(f"/admin/questions/{question_id}?saved=updated")
     except AppError as exc:
         return _redirect(f"/admin/questions/{question_id}?error={exc.message}")
@@ -674,9 +685,7 @@ def question_delete(request: Request, question_id: str):
     db = SessionLocal()
     try:
         user = _resolve_admin(request)
-        service.delete_question(
-            db, user, uuid.UUID(question_id), get_request_context(request)
-        )
+        service.delete_question(db, user, uuid.UUID(question_id), get_request_context(request))
         return _redirect("/admin/questions")
     except (ValueError, AppError) as exc:
         message = exc.message if isinstance(exc, AppError) else "Invalid question"

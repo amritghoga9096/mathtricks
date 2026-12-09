@@ -505,3 +505,38 @@ always inheriting their node's owner, reaching that state from the UI is not
 possible; it would need a crafted row. Tightening it is a one-line join, but it
 would be a guard against a state the application cannot produce, so it belongs
 with the same modelling decision as platform-content overrides (D-120 residual).
+
+---
+
+### D-122 — bulk import: writing into another school's topic (integrity + leak, **found and fixed**)
+
+Severity: **high**. The last unscoped write path in content, and the one that had
+been sitting in the open-leads list since the Phase 24 sweep.
+
+A CSV's `node_path` is free text. `_resolve_node_path` resolved it with no tenant
+filter, so naming another school's topic wrote the row there — and the imported
+question inherited no owner, so it became platform content: injected into another
+school and immediately readable by every school.
+
+**Fixed:** the path resolves only within the importing tenant's writable set
+(platform tree for platform staff); imported questions inherit the node's owner.
+Sibling slug uniqueness is now per owner, which is what the index allows — the
+old global check could refuse a school a name the database would have accepted,
+and did so based on another tenant's row.
+
+Verified: 394 passed on both database shapes; 2 of 4 new tests fail on revert.
+
+---
+
+### D-123 — a mechanical guard for the predicate that produced half this review (**preventive**)
+
+Six of the twelve findings here (D-114, D-115, D-116, D-120, D-121, D-122) are one
+mistake: authorising a write with a visibility predicate. Instance fixes do not
+stop the seventh, so `tests/test_tenant_scope_discipline.py` now enforces, by AST
+over `app/`, that a write-named function's row lookups pass `writable_by=`.
+
+It is honest about its own limits: prefix-matched function names, a fixed set of
+lookup helpers, and no visibility into inline queries. It is a net for the class
+that produced half of this document, not a proof of correctness — and it reports
+8 violations against the pre-D-120 tree, which is the only reason to believe it
+works.

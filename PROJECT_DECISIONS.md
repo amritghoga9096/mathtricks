@@ -3968,3 +3968,79 @@ sites that nobody re-counted after the first two were migrated. A sentence in a
 docstring decays; a test does not. Every time this codebase writes "there is
 exactly one implementation on purpose", the honest follow-up is either a test or
 an admission that it is a hope.
+
+---
+
+## D-126 — the lockout weapon was closed on one route and left open on two (Phase 28, security)
+
+D-098 found that an IP-only login limiter is a **lockout weapon**: five wrong
+passwords against someone else's address and the real user's *correct* password
+gets a 429. `rate_limit` gained a `subject` argument so a route counts against
+the account as well as the address, and the API login adopted it:
+
+```python
+login_limiter = rate_limit_dependency("auth_login", limit=5, window_seconds=60,
+                                      subject_field="email")
+```
+
+Three routes accept credentials. **One** of them was scoped.
+
+| route | before |
+|---|---|
+| `POST /api/v1/auth/login` | account + IP — correct |
+| `POST /admin/login` | **IP only** |
+| `POST /api/v1/auth/admin/mfa/challenge` | **IP only** |
+
+Verified, both of them:
+
+- an attacker burns the admin-login budget, then a *different admin behind the
+  same address* gets 429 with the correct password — a school computer lab or an
+  office NAT is enough;
+- five wrong TOTP codes against one `mfa_token` spend the whole bucket, which is
+  keyed `rl:auth_mfa:<ip>` and nothing else.
+
+**The fix needed a fix, and that is the part worth recording.** Adding
+`subject_field="email"` to the admin login did nothing at all, twice:
+
+1. The dependency parsed the body as **JSON**. The admin login is a form POST, so
+   it got no subject — and then quietly fell through to IP-only, which is *the
+   defect wearing the costume of the fix*. A limiter that looks scoped and
+   behaves unscoped is worse than an unscoped one, because nobody looks again.
+2. Switching to `await request.body()` raised `Stream consumed`: when a route
+   declares `Form(...)`, FastAPI has already read the body before dependencies
+   run. The broad `except Exception` that protects throttling from 500ing turned
+   that into `subject=None` — same silent fallback, different cause.
+
+Working version reads `request._form` first (already parsed), then
+`await request.body()` for JSON routes, and **logs a warning** if the subject
+cannot be read rather than silently degrading to IP-only. That log line is the
+actual fix for the class of bug: a degradation that shouts is an incident, one
+that whispers is a false green.
+
+**Discrimination** (reverted to pre-fix):
+
+| test | before | after |
+|---|---|---|
+| a second admin behind the same address is not locked out | FAIL | pass |
+| MFA wrong codes count against the account | FAIL | pass |
+| an offender is still throttled on their own account | pass | pass |
+| the IP is still a loose backstop | pass | pass |
+
+**One test changed after the fix, and the reason matters.** I first asserted that
+the *attacked* account could still sign in after eight wrong passwords. It cannot
+— and it should not: five wrong passwords are five wrong passwords, and refusing
+the sixth is the limit working correctly. The bug was never "the attacked account
+is throttled", it was "an unrelated account on the same network pays for it". The
+test now names a **bystander** account, which is both the true requirement and a
+test that cannot be satisfied by removing the limiter.
+
+**Verified:** 415 passed on both database shapes, ruff clean.
+
+**Pattern count: fourteen, and this one is a pair of pairs.** D-098 fixed one of
+three credential routes; D-124 fixed two of four TOTP verifiers. Both are the
+same shape as the twelve tenant findings: **a control applied where it was
+looked for, not where it was needed.** The general form is worth writing down
+because it keeps recurring — when a control is centralised, the audit question is
+never "is the control correct" but "how many call sites should there be", and
+that number has to be counted from the primitives, not inferred from the ones
+that were already migrated.

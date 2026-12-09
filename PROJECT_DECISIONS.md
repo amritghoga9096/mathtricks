@@ -1359,3 +1359,28 @@ platform, unknown switch ignored, failing tenant list does not break the app,
 logout clears the choice, plus three notification tests (switch notifies
 once, load does not, rejected switch does not). App total **72 → 82**.
 `flutter analyze`/`flutter test` remain **user-run** (§2.4).
+
+### D-077 — PHASE 17 CLOSED ✅ (local verification)
+`flutter analyze` → **No issues found**; `flutter test` → **85/85 passed** on the
+user's machine at commit `fa3b9be`. Backend remains **213 passed**,
+`ruff check .` clean.
+
+**Project totals: 298 automated tests** (213 backend + 85 app), up from 239
+when Phase 16 closed.
+
+**One compile error escaped to the user, and the lesson is the important part.**
+`fix(app): hand tenantChanges down to MathTricksApp` — the bus was a local in
+`main()`, but `AppScope` is built in `MathTricksApp.build()`, where that local
+is out of scope. Nothing caught it:
+- the sandbox has no Dart SDK (§2.4), so no type check exists here;
+- **no test constructs `MathTricksApp`** (it needs Drift + secure storage +
+  network), so the suite could not fail.
+
+Rule adopted: after touching wiring code (`main.dart`, `AppScope`, router
+construction) run a **structural check** — every constructor parameter has a
+field, is passed by the caller, and every argument a parent passes is a real
+parameter of the child. That check is what confirmed the fix, and it is
+cheaper than a false "all good".
+Second rule, already in use: **any new widget must be constructed by a test**.
+`OrganizationSwitcherAction` has 10 tests that build it for real, which is why
+its own wiring errors would have been caught.

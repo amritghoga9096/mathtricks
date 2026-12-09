@@ -1434,6 +1434,7 @@ admin editor so copy ships without a deploy.
 | D-105 | Offline sync resolved levels with no tenant — a school's own level was `not_found` via sync while the online path returned 201 (330 passed) | ✅ Verified |
 | D-106 | Free practice ignored the tenant in the branch next to D-105's — a member got 404 on their own school's topic, online (335 passed) | ✅ Verified |
 | D-107 | Admin write routes weren't bound to the caller's tenant — an org owner could invite/suspend/re-role another school (340 passed) | ✅ Verified |
+| D-108 | Tenant switcher absent from the dashboard (gate never set `admin_user`); its no-JS fallback 500'd and was the only admin page with unescaped HTML (347 passed) | ✅ Verified |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

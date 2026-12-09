@@ -112,6 +112,21 @@ and headers (`X-Organization-Id`). Every one is re-resolved server-side;
   (Keychain/Keystore). That is correct on a non-rooted device and is *not*
   protection on a rooted one — accepted, documented, not fixable in-app.
 
+### T4b — Stored XSS in the admin tenant switcher (severity: high) · **found and fixed**
+
+`/admin/switch-org` GET is the only admin page built with string concatenation
+instead of Jinja, and therefore the only one without autoescaping. It
+interpolated an organization name — text any org owner can set, rendered in
+every other admin's browser — directly into a `<button>`, and a `next` parameter
+directly into a `value="..."` attribute. Fixed in D-108 with explicit escaping
+in all three slots.
+
+Same class as T12 (the CMS markdown renderer): the escaping was right everywhere
+except the one path that bypassed the template engine. Also fixed on the same
+page: it answered 500 to every request, and the dashboard's tenant switcher was
+missing because its route used a dependency that never sets
+`request.state.admin_user`.
+
 ### T4 — XSS in server-rendered pages (severity: high) · **found and fixed**
 
 *Attack:* content titles, org names and question statements are admin-supplied

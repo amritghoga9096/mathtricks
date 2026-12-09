@@ -2699,3 +2699,72 @@ passed it straight to the service as the subject, with no getter in between.
 must load the object through the same scoped getter used elsewhere before acting
 on it. If the id is the *subject* of the call rather than something looked up,
 that is the smell.
+
+---
+
+## D-108 — The tenant switcher: invisible on the dashboard, and unescaped where it did render (Phase 23)
+
+**Two defects on one feature**, found by chasing D-107's neighbourhood into
+`admin/switch_org.py`.
+
+**Defect 1 — the switcher was missing from the page everyone lands on.**
+`/admin/` was gated on `get_admin_user` alone. That dependency validates the
+cookie and returns the user, but unlike `require_admin_permission` it never sets
+`request.state.admin_user`, and `admin_scope` builds the switcher from exactly
+that attribute:
+
+```python
+user = getattr(request.state, "admin_user", None)
+if user is None:
+    return {"active_org": None, "org_options": []}
+```
+
+So a user in two schools got no switcher on the dashboard and had to navigate
+somewhere else before they could change tenant. The graceful degradation is
+correct for pages rendered outside the gate — what made the bug invisible is
+that it degrades to *nothing* rather than to an error.
+
+**Defect 2 — the no-JS fallback answered 500 to every request.** Same mistake,
+one level down: `/admin/switch-org` GET depends only on `get_admin_user` and
+read `request.state.admin_user.id` directly, so it raised `AttributeError`.
+Nothing links to it (`base.html`'s `<noscript>` shows a button; the `<select>`
+is what submits), so it was dead code that could not have worked if reached.
+
+**Defect 3 — that same page is the only admin page without autoescaping.**
+Every other admin page renders through Jinja. This one concatenates HTML:
+
+```python
+f'<button>{o.name}</button>'                                  # org name, raw
+f'<input type="hidden" name="next" value="{_safe_next(next)}">'  # attribute, raw
+```
+
+An organization name is admin-supplied text that reaches every other admin's
+browser, so raw interpolation there is **stored XSS inside the admin panel** —
+the exact class Phase 18 fixed in the CMS markdown renderer (D-082/T12), in the
+one place that does not go through the escaping template engine. `next` is
+equally unescaped and lands inside a `value="..."`, so a quote breaks out of the
+attribute.
+
+Neither of these was reachable through the UI, which is why they survived:
+one page is unlinked, the other failure is a silent omission.
+
+**Fixed:** dashboard gated on `require_admin_permission("users.view")` — held by
+every non-student role in the 0002 seed, so it means "may land on the admin
+home"; the fallback reads the injected dependency instead of the attribute; and
+all three interpolations are entity-escaped with `html.escape(..., quote=True)`.
+
+**Deliberately not fixed:** the fallback is still not linked from anywhere.
+Wiring it into the `<noscript>` block is a UI decision and the `<select>` already
+submits without JS via its `<noscript>` button. What is fixed is that it is no
+longer a 500 and no longer unescaped, so it is safe the day someone links it.
+
+**The lesson, which is about *where* a fix belongs.** D-107's guard went into a
+helper so no handler can forget it. This one goes further: the correct
+conclusion from "one page out of thirty concatenates HTML" is not "escape that
+page" but "no page should concatenate HTML". Left the string-building in place
+because it is self-contained and now escaped, and recorded that a Jinja
+`switch_org.html` is the real fix — the same reason the rest of the admin
+panel was right by default and this one was not.
+
+7 tests added; 6 fail when both fixes are reverted, including the 500. Backend
+340 → 347 passed, ruff clean.

@@ -8,6 +8,7 @@ re-validated on every single request by `resolve_admin_tenant`, so a stale or
 forged cookie can only ever fall back to the platform view, never widen access.
 """
 
+import html
 import uuid
 
 from fastapi import APIRouter, Depends, Form, Request
@@ -81,11 +82,22 @@ def switch_org(
 
 
 @router.get("/admin/switch-org", dependencies=[Depends(get_admin_user)])
-def switch_org_form(request: Request, next: str | None = None):
-    """The <noscript> fallback: a plain form, no JS required."""
+def switch_org_form(
+    request: Request,
+    next: str | None = None,
+    user=Depends(get_admin_user),
+):
+    """The <noscript> fallback: a plain form, no JS required.
+
+    Reads the user from the dependency, not `request.state.admin_user`
+    (D-108): this route's only dependency is `get_admin_user`, which validates
+    the cookie but never sets that attribute, so the page raised `AttributeError`
+    and answered 500 to every request. `admin_scope` tolerates a missing
+    attribute; this did not.
+    """
     db = SessionLocal()
     try:
-        org_ids = repo.get_user_organizations(db, request.state.admin_user.id)
+        org_ids = repo.get_user_organizations(db, user.id)
     finally:
         db.close()
     from sqlalchemy import select
@@ -108,11 +120,16 @@ def switch_org_form(request: Request, next: str | None = None):
     finally:
         db.close()
 
+    # Escaped explicitly. This is the one admin page built by string
+    # concatenation instead of Jinja, and therefore the one page without
+    # autoescaping: an organization name is admin-supplied text that reaches
+    # every other admin's browser, so interpolating it raw is stored XSS
+    # (D-108). Entity-escape all three slots, not just the obvious one.
     forms = "".join(
         f'<li><form method="post" action="/admin/switch-org">'
-        f'<input type="hidden" name="org_id" value="{o.id}">'
-        f'<input type="hidden" name="next" value="{_safe_next(next)}">'
-        f'<button>{o.name}</button></form></li>'
+        f'<input type="hidden" name="org_id" value="{html.escape(str(o.id), quote=True)}">'
+        f'<input type="hidden" name="next" value="{html.escape(_safe_next(next), quote=True)}">'
+        f'<button>{html.escape(o.name)}</button></form></li>'
         for o in orgs
     )
     body = (
@@ -120,7 +137,7 @@ def switch_org_form(request: Request, next: str | None = None):
         "<h1>Switch organization</h1><ul>"
         '<li><form method="post" action="/admin/switch-org">'
         '<input type="hidden" name="org_id" value="platform">'
-        f'<input type="hidden" name="next" value="{_safe_next(next)}">'
+        f'<input type="hidden" name="next" value="{html.escape(_safe_next(next), quote=True)}">'
         "<button>Platform view</button></form></li>"
         f"{forms}</ul>"
     )

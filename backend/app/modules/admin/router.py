@@ -202,7 +202,12 @@ def logout(request: Request):
 # Dashboard
 # --------------------------------------------------------------------------
 
-@router.get("/admin/", dependencies=[Depends(get_admin_user)])
+# Every admin role holds `users.view` (0002 seed), so this is the permission
+# that means "may land on the admin home". `get_admin_user` alone was wrong
+# for a different reason: it never sets `request.state.admin_user`, and
+# `admin_scope` bails out without that attribute — so the tenant switcher
+# silently vanished from the one page everyone starts on (D-108).
+@router.get("/admin/", dependencies=[Depends(require_admin_permission("users.view"))])
 def dashboard(request: Request):
     db = SessionLocal()
     try:

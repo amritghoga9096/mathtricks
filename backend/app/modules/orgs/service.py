@@ -119,7 +119,25 @@ def add_member(
     # Roster + grants move together (invariant 1). A removed member keeps no
     # grants at all, which is what "removed" has to mean.
     _sync_grants(db, org_id=org_id, user_id=user_id, role_key=role_key, status=status)
+    if status == "active":
+        # `users.organization_id` is the denormalised "home tenant" the
+        # leaderboard filters on (D-074). Set it for every active membership,
+        # not only for people who arrived through an invitation — otherwise a
+        # member added directly would never appear on their own school board.
+        _point_home_tenant(db, user_id=user_id, org_id=org_id)
     return member
+
+
+def _point_home_tenant(db: Session, *, user_id: uuid.UUID, org_id: uuid.UUID) -> None:
+    """Home tenant for filtering; never overwrites an existing different one.
+
+    A person can belong to several orgs, but the "home" pointer is single —
+    whichever they joined first wins, so the pointer is stable rather than
+    flipping with unrelated admin edits.
+    """
+    user = auth_repo.get_user_by_id(db, user_id)
+    if user is not None and user.organization_id is None:
+        user.organization_id = org_id
 
 
 def _sync_grants(

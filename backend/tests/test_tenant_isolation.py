@@ -43,7 +43,9 @@ def _make_user(*, member_of: uuid.UUID | None = None) -> tuple[uuid.UUID, str]:
             db,
             email=email,
             password_hash=hash_password(STRONG_PW),
-            display_name="Tenant Tester",
+            # Unique per user: the leaderboard keys on display name, so
+            # shared names would make isolation assertions meaningless.
+            display_name=f"learner-{email.split('@')[0][-6:]}",
             email_verified=True,
         )
         if member_of is not None:
@@ -403,3 +405,78 @@ def test_switcher_requires_an_admin_session(client):
     )
     assert resp.status_code == 303
     assert resp.headers["location"] == "/admin/login"
+
+
+# ---------------------------------------------------------------------------
+# Leaderboard (D-074)
+# ---------------------------------------------------------------------------
+
+def _award_xp(user_id: uuid.UUID, amount: int, organization_id=None) -> None:
+    from app.core.ids import uuid7
+    from app.db.models.gamification import XpLedger
+
+    db = SessionLocal()
+    try:
+        db.add(
+            XpLedger(
+                id=uuid7(),
+                user_id=user_id,
+                delta=amount,
+                balance_after=amount,
+                reason="practice",
+                source_type="attempt",
+                organization_id=organization_id,
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_leaderboard_shows_only_my_school(client):
+    org_a = _make_org()
+    org_b = _make_org()
+    me_id, my_email = _make_user(member_of=org_a)
+    mate_id, _ = _make_user(member_of=org_a)
+    rival_id, _ = _make_user(member_of=org_b)
+    # Membership in the org is what makes the header valid; the role itself
+    # carries no permissions (the seed gives `student` none).
+    for uid, org in ((me_id, org_a), (mate_id, org_a), (rival_id, org_b)):
+        _grant(uid, "student", org)
+
+    # XP carries the tenant it was earned in.
+    _award_xp(mate_id, 500, org_a)   # same school
+    _award_xp(rival_id, 900, org_b)  # other school, more XP
+    _award_xp(me_id, 100, org_a)
+    _award_xp(me_id, 50, None)       # platform XP must not leak in either
+
+    token = _student_login(client, my_email)
+    body = client.get("/api/v1/leaderboard", headers=_auth(token, org_a)).json()
+
+    names = [row["name"] for row in body["entries"]]
+    assert body["organization_id"] == str(org_a)
+    assert _name_of(mate_id) in names
+    assert _name_of(me_id) in names
+    # The 900 XP learner from the other school is absent: this is my school's
+    # ranking, not a cross-tenant one.
+    assert _name_of(rival_id) not in names
+    # And the platform-scoped grant does not smuggle extra XP in.
+    xp_by_name = {row["name"]: row["xp"] for row in body["entries"]}
+    assert xp_by_name[_name_of(me_id)] == 100
+
+
+def _name_of(user_id: uuid.UUID) -> str:
+    db = SessionLocal()
+    try:
+        return repo.get_user_by_id(db, user_id).display_name
+    finally:
+        db.close()
+
+
+def test_leaderboard_without_membership_stays_platform_only(client):
+    user_id, email = _make_user()
+    _award_xp(user_id, 200, None)
+    token = _student_login(client, email)
+    body = client.get("/api/v1/leaderboard", headers=_auth(token)).json()
+    assert body["organization_id"] is None
+    assert _name_of(user_id) in [row["name"] for row in body["entries"]]

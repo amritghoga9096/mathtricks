@@ -1249,3 +1249,37 @@ Only parsing changes: no new request, no new screen, no new dependency, and
 existing `const AuthUser(...)` call sites stay valid because the parameter is
 optional. App tests remain **72** — nothing to add for a field read, and
 `flutter analyze`/`test` stay on the user's machine (§2.4).
+
+### D-074 — PHASE 17 SLICE 5: LEADERBOARD IS TENANT-SCOPED
+Continuing the tenant audit past content, the next public surface was the
+leaderboard — and it had the same shape of bug: `/api/v1/leaderboard` ranked
+**every learner on the platform**, ignoring `organization_id` entirely. Two
+consequences, only one of them obvious:
+- **Disclosure:** a student at one school saw display names and activity
+  levels of every other customer's students.
+- **Product:** "top of the school" was impossible to express, which is the
+  only ranking a teacher cares about.
+
+Fix: `service.leaderboard(..., organization_id=…)` filters on
+**`xp_ledger.organization_id`**, the column the schema already carried —
+not a join to `users.organization_id`. The ledger records the tenant the XP
+was *earned in*, so the answer stays correct if a learner later moves between
+schools, and a platform-scoped grant cannot smuggle extra XP into a school
+board. The response echoes `organization_id` so the app can label the board.
+
+**Related gap closed:** `users.organization_id` (the denormalised "home
+tenant") was only ever set on the *invitation* path, so a member added
+directly by an admin never got it. `add_member` now points it for every
+active membership, and never overwrites an existing different one — first
+membership wins, so the pointer is stable rather than flipping on unrelated
+edits.
+
+**Tests:** 2 new in `tests/test_tenant_isolation.py` (17 total) — a school
+board contains own-tenant learners only (higher-XP rival from another tenant
+absent, platform XP excluded from the total), and a learner with no
+membership gets the platform board. Two test-quality fixes surfaced on the
+way: the XP fixture needed the real `balance_after`/`source_type` ('attempt',
+not 'practice'), and test users shared one display name, which would have made
+any isolation assertion vacuous.
+
+**Backend now 207 passed** (was 205), `ruff check .` clean.

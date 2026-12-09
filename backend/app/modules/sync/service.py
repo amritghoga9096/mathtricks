@@ -452,7 +452,9 @@ def changes_payload(
         "since": since,
         "levels": levels,
         "unlocked_level_ids": unlocked,
-        "rewards": gamification.rewards_payload(db, user),
+        "rewards": gamification.rewards_payload(
+            db, user, organization_id
+        ),
         "content_versions": {
             "nodes": [
                 {"id": str(row.id), "content_version": row.content_version}

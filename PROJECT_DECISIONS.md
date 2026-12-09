@@ -4249,3 +4249,85 @@ skipped: it must be declared authorship or declared-not.
 **Pattern count: nineteen.** Two more findings, both the same omission, and the
 second one found by a guard written for the first. That is the useful result:
 the audit has stopped depending on where I happen to look next.
+
+---
+
+## D-132 / D-133 — The pages showed the platform's content and hid the school's own
+
+**Found:** every write path had been fixed (D-120 … D-131), so a school admin
+*could* create content — and then could not see it. The pages built their lists
+with no tenant:
+
+```
+/admin/levels        repo.list_levels(db)          -> platform levels only
+/admin/levels/new    list_all_nodes(db)            -> platform nodes only
+/admin/questions/new list_all_nodes(db)            -> platform nodes only
+/admin/questions     list_all_nodes(db)            -> platform nodes only
+```
+
+Both helpers default `organization_id=None`, and `None` means the platform view.
+So omitting the argument was not neutral: it selected a different catalogue.
+
+**The consequence was not cosmetic.** `/admin/questions/new` offered *only*
+platform nodes, and D-120 correctly refuses to write a question into platform
+content — so posting the form's own first option returned "Node not found". The
+school's own node was not in the list at all. Verified as a school org_admin:
+
+```
+POST /admin/questions/new  node=<offered platform node>  -> ?error=Node not found
+POST /admin/questions/new  node=<own node, pasted>       -> 303 created
+form offers own node: False
+```
+
+The only route to creating a question was to paste an id the form never showed.
+
+**D-133** surfaced while writing a fixture for D-132. `_validate_unlock_rule`
+looked prerequisites up unscoped, so:
+
+```
+school org_admin -> POST /admin/levels/new  unlock_mode=prerequisites
+                    prereq=<the school's own level>
+-> /admin/levels/new?error=Prerequisite level <id> not found
+```
+
+Prerequisites are the one relation levels exist for, and they were impossible to
+express for any level a school had created. The tenant now flows through both
+call sites (`create_level`, `update_level`).
+
+`_newly_unlocked` had the same omission in the service layer: it listed
+published levels with no tenant, so a school's level could never be announced as
+unlocked, even though the student's own level list (`levels_payload`, D-114) is
+tenant-scoped and does show it. The tenant comes from `session.organization_id`.
+
+**Guard** (`tests/test_tenant_scope_discipline.py`, +2 tests). The existing
+guard only inspects write functions, which is why this whole class went
+unnoticed — the calls were in page handlers. The new
+`test_every_catalogue_page_passes_a_tenant` fails any call to `list_all_nodes`
+or `list_levels` that omits the tenant, anywhere under `app/`. It found both
+remaining sites (`questions_home`'s node map, `_newly_unlocked`) on its first
+run, before either had a test.
+
+**Discrimination** (reverted to `5d88e6b`, pre-fix):
+
+| test | before | after |
+|---|---|---|
+| the levels page lists the school's own levels | FAIL | pass |
+| the level form offers the school's own nodes | FAIL | pass |
+| the question form offers a node the school can use | FAIL | pass |
+| the question list names the node of the school's own question | FAIL | pass |
+| `_newly_unlocked` sees the tenant's levels | FAIL | pass |
+| a school can make its own level a prerequisite | FAIL | pass |
+| every catalogue page passes a tenant (sweep) | FAIL, names 5 sites | pass |
+| a tenant admin can still ask for the platform view | pass | pass |
+| platform staff still see the platform tree | pass | pass |
+| a school cannot make another school's level a prerequisite | pass | pass |
+
+The last three are the guard against over-correction: `?scope=platform` still
+narrows to platform, platform staff are unchanged, and widening the prerequisite
+lookup did not widen it to other tenants.
+
+**Verified:** 444 passed on both database shapes, ruff clean.
+
+**Pattern count: twenty-two.** The read side of the same defect. Worth noting
+where it came from: not from reading more code, but from writing a fixture that
+tried to *use* the feature and could not. The tests are now the instrument.

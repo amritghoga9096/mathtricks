@@ -40,9 +40,18 @@ from app.modules.progress.validators import (
 
 
 def _validate_unlock_rule(
-    db: Session, rule: dict, self_level_id: uuid.UUID | None
+    db: Session,
+    rule: dict,
+    self_level_id: uuid.UUID | None,
+    organization_id: uuid.UUID | None = None,
 ) -> None:
-    """Raise AppError when the rule references missing levels or cycles."""
+    """Raise AppError when the rule references missing levels or cycles.
+
+    D-133: the lookups were unscoped, so they resolved to the platform view and
+    a school's own level was "not found" -- the one relation a school needs
+    (`prerequisites`) was impossible to express, for exactly the levels the
+    school had just created.
+    """
     mode = (rule or {}).get("mode")
     if mode == "prerequisites":
         raw_levels = rule.get("levels") or []
@@ -61,7 +70,7 @@ def _validate_unlock_rule(
                     400, "invalid_unlock_rule",
                     "A level cannot be its own prerequisite",
                 )
-            if repo.get_level(db, pid) is None:
+            if repo.get_level(db, pid, organization_id=organization_id) is None:
                 raise AppError(
                     400, "invalid_unlock_rule",
                     f"Prerequisite level {pid} not found",
@@ -79,7 +88,7 @@ def _validate_unlock_rule(
                 400, "invalid_unlock_rule",
                 "A level cannot depend on its own score",
             )
-        if repo.get_level(db, target_id) is None:
+        if repo.get_level(db, target_id, organization_id=organization_id) is None:
             raise AppError(
                 400, "invalid_unlock_rule",
                 f"Score source level {target_id} not found",
@@ -168,7 +177,7 @@ def create_level(
     node_id = config.pop("node_id")
     unlock_rule = config.pop("unlock_rule") or {}
     name = config.pop("name").strip()
-    _validate_unlock_rule(db, unlock_rule, None)
+    _validate_unlock_rule(db, unlock_rule, None, getattr(ctx, "organization_id", None))
 
     # D-130: a level inherits its owner from the node it belongs to, exactly as
     # a question does (D-121) and a child node does (D-120). Before this the
@@ -222,7 +231,7 @@ def update_level(
     node_id = config.pop("node_id")
     unlock_rule = config.pop("unlock_rule") or {}
     name = config.pop("name").strip()
-    _validate_unlock_rule(db, unlock_rule, level.id)
+    _validate_unlock_rule(db, unlock_rule, level.id, getattr(ctx, "organization_id", None))
 
     level.node_id = node_id
     level.name = name
@@ -403,12 +412,18 @@ def _newly_unlocked(
     user: User,
     changed_level_id: uuid.UUID,
     before: Snap,
+    organization_id: uuid.UUID | None = None,
 ) -> list[str]:
     """Levels that flipped locked → unlocked because `changed_level_id`
-    got completed (prereq edges and score rules referencing it)."""
+    got completed (prereq edges and score rules referencing it).
+
+    D-132: `organization_id` was not taken at all, so the list came back in the
+    platform view -- a school's level could never be announced as unlocked,
+    even though the student's own level list (`levels_payload`) shows it.
+    """
     after = _snap(repo.progress_map(db, user.id))
     edges = repo.all_prereq_edges(db)
-    levels = repo.list_levels(db, status="published")
+    levels = repo.list_levels(db, status="published", organization_id=organization_id)
     result: list[str] = []
     for level in levels:
         if level.id == changed_level_id:
@@ -710,7 +725,9 @@ def complete_session(
             db.flush()
 
             if existing.status == "completed":
-                newly_unlocked = _newly_unlocked(db, user, level.id, before)
+                newly_unlocked = _newly_unlocked(
+                    db, user, level.id, before, session.organization_id
+                )
             progress = existing
 
     # Phase 8: streak on every completed session, level rewards on

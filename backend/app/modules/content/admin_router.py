@@ -337,8 +337,13 @@ def node_delete(request: Request, node_id: str):
 # ---------------------------------------------------------------------------
 
 
-def _question_form_ctx(db: Session, question: Question | None, error: str | None = None) -> dict:
-    nodes = list_all_nodes(db)
+def _question_form_ctx(
+    db: Session, question: Question | None, error: str | None = None, organization_id=None
+) -> dict:
+    # D-132: the node picker listed platform nodes only, so a school admin's
+    # form offered nothing they were allowed to post a question against --
+    # D-120 then rejected every one of them with "Node not found".
+    nodes = list_all_nodes(db, organization_id)
     by_id = {n.id: n for n in nodes}
 
     def _depth(n: ContentNode) -> int:
@@ -421,7 +426,11 @@ def questions_home(
             .scalars()
             .all()
         )
-        node_map = {n.id: n for n in list_all_nodes(db)}
+        # D-132: same omission as the form -- the node filter listed platform
+        # nodes only, hiding the school's own.
+        node_map = {
+            n.id: n for n in list_all_nodes(db, getattr(request.state, "organization_id", None))
+        }
         return _page(
             request,
             "questions_list.html",
@@ -445,7 +454,9 @@ def questions_home(
 def question_create_form(request: Request, node: str | None = None, error: str | None = None):
     db = SessionLocal()
     try:
-        ctx = _question_form_ctx(db, None, error=error)
+        ctx = _question_form_ctx(
+            db, None, error=error, organization_id=getattr(request.state, "organization_id", None)
+        )
         ctx["preselected_node"] = node or ""
         return _page(request, "question_form.html", ctx)
     finally:
@@ -631,7 +642,9 @@ def question_detail(
         question = get_question(db, qid, getattr(request.state, "organization_id", None))
         if question is None:
             return _redirect("/admin/questions")
-        ctx = _question_form_ctx(db, question)
+        ctx = _question_form_ctx(
+            db, question, organization_id=getattr(request.state, "organization_id", None)
+        )
         node = get_node(db, question.node_id, getattr(request.state, "organization_id", None))
         ctx.update({"node": node, "error": error, "saved": saved})
         return _page(request, "question_form.html", ctx)

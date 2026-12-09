@@ -2944,3 +2944,23 @@ earlier: a plausible signal read as proof.
 toolchain here (§2.4), so the Dart changes are static-reviewed only — analyzer
 and `flutter test` must run on the user's machine. The server half is verified:
 5 tests, 2 of which fail when the fix is reverted.
+
+**Two weaknesses found in my own Dart tests before handing them over**, both the
+kind that `flutter test` would not have caught:
+
+1. `engineWithOrg(...)` was added to `main()` and then left unused — the D-110
+   tests construct their own engines. Harmless at runtime, but `unused_element`
+   is exactly the warning that gets ignored in a wall of warnings, so I removed
+   it instead of leaving it for the analyzer's first run to surface.
+2. The "switch does not relabel" test asserted `batchOrgs.first == 'org-A'`.
+   `batchOrgs` records *every* POST including the attempt that failed with a
+   network error — so the assertion was satisfied by the pre-switch failure
+   alone, before the drain under B ever happened. It would have passed with the
+   fix reverted, and a fast `flutter test` green would have meant nothing. Now it
+   asserts the queued row still reads `org-A` after the switch, then asserts
+   `batchOrgs.last` (the POST that actually ran post-switch) says `org-A` as
+   well.
+
+The general lesson, already recorded for the Python probes: an assertion that
+can be satisfied by the setup is not a test. `flutter test` cannot tell me
+whether an assertion is the *right* one — that has to be read.

@@ -83,13 +83,6 @@ void main() {
     engine = SyncEngine(db: db, transport: transport);
   });
 
-  /// Engine with a tenant set, for the D-110 grouping tests.
-  SyncEngine engineWithOrg(String? org) => SyncEngine(
-        db: db,
-        transport: transport,
-        storage: _FakeTokenStorage(org),
-      );
-
   tearDown(() async {
     await db.close();
   });
@@ -276,14 +269,22 @@ void _d110Tests() {
       await engine.enqueue(type: 'ATTEMPT', payload: {'x': 1});
       await pumpEventQueue();
 
-      // The user switches to school B before the queue drains.
+      // The user switches to school B while the event is still queued.
       storage.org = 'org-B';
       transport.failNetwork = false;
+
+      // The row itself must still say A: the event belongs to where it
+      // happened, not to where the user happens to be now. Asserted on the
+      // row rather than on what gets POSTed, because batchOrgs also records
+      // the earlier network-failed attempt and would pass either way.
+      final rows = await db.select(db.syncQueue).get();
+      expect(rows.single.organizationId, 'org-A');
+
       await engine.drain(force: true);
       await pumpEventQueue();
 
-      // The POST still declares A: the event belongs to where it happened.
-      expect(transport.batchOrgs.first, 'org-A');
+      // ...and what goes out says A too, on the request that succeeds.
+      expect(transport.batchOrgs.last, 'org-A');
     });
 
     test('a batch split by tenant posts once per tenant', () async {

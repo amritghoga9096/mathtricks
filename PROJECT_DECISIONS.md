@@ -1283,3 +1283,34 @@ not 'practice'), and test users shared one display name, which would have made
 any isolation assertion vacuous.
 
 **Backend now 207 passed** (was 205), `ruff check .` clean.
+
+### D-075 — PHASE 17 SLICE 6: SELF-SERVICE ORGANIZATIONS
+Until now only a platform admin could create a school, so a teacher had to
+email someone. `POST /api/v1/orgs` is the app-facing path; `GET /api/v1/orgs`
+lists what the caller belongs to.
+
+Three deliberate restrictions, each with a reason:
+- **Created orgs are `trial` on the free plan.** Nothing charges anyone
+  (D-068 §4), so "trial" is the honest state: it expires into a conversation,
+  not a bill.
+- **One org per account, for now.** `users.organization_id` is a single home
+  tenant and the leaderboard filters on it (D-074); letting one click create
+  five schools would leave four unreachable. The second attempt is a clear
+  `409 already_in_org`, not a silent orphan.
+- **The creator becomes `org_owner` through the same roster+grant
+  transaction** as the admin page, so there is no path that creates an org
+  nobody can administer. Verified by test: the new owner can immediately use
+  `X-Organization-Id` and holds `content.manage`.
+
+Slug rules are shared with the admin path (`validate_slug`), so a slug taken
+by an admin-created org is refused for self-service too. A trial org appears
+on `/admin/orgs` with its `trial` badge — a trial nobody can see is a lead
+nobody can convert.
+
+**Tests:** 6 new in `tests/test_orgs.py` (18 total) — trial + owner + live
+permissions, second org refused, taken slug refused, auth required, slug
+validation, and visibility to a platform admin.
+
+**Backend now 213 passed** (was 207), `ruff check .` clean. Live-verified:
+create → 201 trial/org_owner → `/me` reports the tenant with `content.manage`
+→ second attempt 409.

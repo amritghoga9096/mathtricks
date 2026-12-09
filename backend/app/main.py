@@ -24,6 +24,7 @@ from app.modules.gamification.api_router import (
 )
 from app.modules.gamification.api_router import router as rewards_api_router
 from app.modules.orgs.admin_router import router as orgs_admin_router
+from app.modules.orgs.api_router import router as orgs_api_router
 from app.modules.orgs.invite_pages import router as invite_router
 from app.modules.progress.admin_router import router as levels_admin_router
 from app.modules.progress.api_router import router as progress_api_router
@@ -81,6 +82,7 @@ def create_app() -> FastAPI:
     app.include_router(rewards_api_router)  # /api/v1/me/rewards
     app.include_router(leaderboard_api_router)  # /api/v1/leaderboard
     app.include_router(sync_api_router)  # /api/v1/sync/*
+    app.include_router(orgs_api_router)  # /api/v1/orgs
     app.include_router(admin_router)  # /admin/* server-rendered SaaS
     app.include_router(admin_switch_router)  # /admin/switch-org (tenant switcher)
     app.include_router(content_admin_router)  # /admin/content, /admin/questions

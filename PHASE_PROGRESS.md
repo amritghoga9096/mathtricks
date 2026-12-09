@@ -1402,6 +1402,7 @@ admin editor so copy ships without a deploy.
 | D-072 | Invite by email (205 passed) | ✅ Implemented |
 | D-073 | App reads organization_id from /me | ✅ Implemented |
 | D-074 | Leaderboard tenant-scoped (207 passed) | ✅ Implemented |
+| D-075 | Self-service organizations (213 passed) | ✅ Implemented |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

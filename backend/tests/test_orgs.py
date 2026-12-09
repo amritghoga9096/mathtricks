@@ -322,3 +322,113 @@ def test_unknown_plan_is_rejected(client):
     )
     assert resp.status_code == 400
     assert "Unknown plan" in resp.text
+
+
+# ---------------------------------------------------------------------------
+# Self-service creation (D-075) — /api/v1/orgs
+# ---------------------------------------------------------------------------
+
+def _api_login(client, email: str) -> str:
+    resp = client.post("/api/v1/auth/login", json={"email": email, "password": PW})
+    assert resp.status_code == 200, resp.text
+    return resp.json()["access_token"]
+
+
+def test_self_service_creates_a_trial_org_with_me_as_owner(client):
+    _, email = _make_user()
+    token = _api_login(client, email)
+    slug = _uniq("myschool")
+
+    resp = client.post(
+        "/api/v1/orgs",
+        json={"name": "My School", "slug": slug},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["status"] == "trial"   # honest: nothing is being billed
+    assert body["role"] == "org_owner"
+
+    # The creator can immediately act inside it — no admin step required.
+    me = client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {token}", "X-Organization-Id": body["id"]},
+    ).json()
+    assert me["organization_id"] == body["id"]
+    assert "content.manage" in me["permissions"]
+
+    listed = client.get(
+        "/api/v1/orgs", headers={"Authorization": f"Bearer {token}"}
+    ).json()["organizations"]
+    assert [o["slug"] for o in listed] == [slug]
+
+
+def test_self_service_refuses_a_second_org(client):
+    _, email = _make_user()
+    token = _api_login(client, email)
+    headers = {"Authorization": f"Bearer {token}"}
+    first = client.post(
+        "/api/v1/orgs", json={"name": "One", "slug": _uniq("one")}, headers=headers
+    )
+    assert first.status_code == 201
+    second = client.post(
+        "/api/v1/orgs", json={"name": "Two", "slug": _uniq("two")}, headers=headers
+    )
+    assert second.status_code == 409
+    assert "already belongs" in second.json()["error"]["message"]
+
+
+def test_self_service_rejects_a_taken_slug(client):
+    _, email = _make_user()
+    token = _api_login(client, email)
+    slug = _uniq("taken")
+    assert client.post(
+        "/api/v1/orgs",
+        json={"name": "First", "slug": slug},
+        headers={"Authorization": f"Bearer {token}"},
+    ).status_code == 201
+
+    _, other_email = _make_user()
+    other_token = _api_login(client, other_email)
+    dup = client.post(
+        "/api/v1/orgs",
+        json={"name": "Second", "slug": slug},
+        headers={"Authorization": f"Bearer {other_token}"},
+    )
+    assert dup.status_code == 409
+    assert "already in use" in dup.json()["error"]["message"]
+
+
+def test_self_service_requires_authentication(client):
+    resp = client.post("/api/v1/orgs", json={"name": "Anon", "slug": _uniq("anon")})
+    assert resp.status_code == 401
+
+
+def test_self_service_validates_the_slug(client):
+    _, email = _make_user()
+    token = _api_login(client, email)
+    resp = client.post(
+        "/api/v1/orgs",
+        json={"name": "Bad", "slug": "No Spaces Allowed"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 400
+    assert "lower-case" in resp.json()["error"]["message"]
+
+
+def test_self_service_org_is_visible_to_a_platform_admin(client):
+    """A trial must not be invisible to the people who have to convert it."""
+    _ui_login(client)  # reuse the module-level platform admin session
+    _, email = _make_user()
+    token = _api_login(client, email)
+    slug = _uniq("convert-me")
+    client.post(
+        "/api/v1/orgs",
+        json={"name": "Convert Me", "slug": slug},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    page = client.get("/admin/orgs")
+    assert page.status_code == 200
+    assert "Convert Me" in page.text
+    assert "trial" in page.text

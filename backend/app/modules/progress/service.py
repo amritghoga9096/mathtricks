@@ -761,7 +761,7 @@ def complete_session(
     rewards: dict = {"xp": None, "coin": None, "duplicate": False}
     if level is not None and progress is not None and progress.status == "completed":
         rewards = gamification.award_level_rewards(db, level, session)
-    new_badges = gamification.evaluate_rewards(db, user.id)
+    new_badges = gamification.evaluate_rewards(db, user.id, session.organization_id)
 
     db.commit()
     return {

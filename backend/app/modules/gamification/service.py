@@ -250,7 +250,9 @@ def update_streak(db: Session, user_id: uuid.UUID) -> UserStreak:
 # ---------------------------------------------------------------------------
 
 
-def evaluate_rewards(db: Session, user_id: uuid.UUID) -> list[str]:
+def evaluate_rewards(
+    db: Session, user_id: uuid.UUID, organization_id: uuid.UUID | None = None
+) -> list[str]:
     """Grant every published badge/achievement whose condition now
     holds. Returns the keys newly granted (idempotent)."""
     streak = repo.get_streak(db, user_id)
@@ -261,7 +263,7 @@ def evaluate_rewards(db: Session, user_id: uuid.UUID) -> list[str]:
     have_achievements = repo.granted_achievement_ids(db, user_id)
 
     granted: list[str] = []
-    for badge in repo.list_badges(db, status="published"):
+    for badge in repo.list_badges(db, status="published", organization_id=organization_id):
         if badge.id in have_badges:
             continue
         if not evaluate_condition(
@@ -284,7 +286,7 @@ def evaluate_rewards(db: Session, user_id: uuid.UUID) -> list[str]:
         except IntegrityError:
             continue  # already granted (race/duplicate)
 
-    for ach in repo.list_achievements(db, status="published"):
+    for ach in repo.list_achievements(db, status="published", organization_id=organization_id):
         if ach.id in have_achievements:
             continue
         if not evaluate_condition(

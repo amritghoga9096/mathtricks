@@ -95,8 +95,12 @@ def badges_home(request: Request, error: str | None = None, saved: str | None = 
             request,
             "rewards_list.html",
             {
-                "badges": repo.list_badges(db),
-                "achievements": repo.list_achievements(db),
+                "badges": repo.list_badges(
+                    db, organization_id=getattr(request.state, "organization_id", None)
+                ),
+                "achievements": repo.list_achievements(
+                    db, organization_id=getattr(request.state, "organization_id", None)
+                ),
                 "error": error,
                 "saved": saved,
             },

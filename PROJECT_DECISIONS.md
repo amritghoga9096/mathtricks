@@ -1738,3 +1738,45 @@ passes against the restricted `mathtricks_app` role.
 
 This is the difference worth keeping: §5 was a *recommendation*; this is a
 deployment that fails loudly. Backend 241 -> 243 passed, ruff clean.
+
+## PHASE 19 — DEPLOYMENT & OPERATIONS
+
+### D-088 — CI: THE GATE THAT REPLACES "I REMEMBERED TO RUN IT"
+`TESTING_GUIDE.md` has said "CI (Phase 19 wiring): ruff → pytest → alembic
+upgrade on scratch Postgres → build" since Phase 3. There was no `.github/`
+directory at all. Every one of the 243 backend tests and 85 app tests in this
+project has been run by a human who remembered to run it — including D-077,
+where the app shipped a compile error nobody caught because **no test
+constructs `MathTricksApp` and no CI compiles it**.
+
+Three jobs, in the order that wastes the least time:
+
+**`backend.yml`**
+* `lint` — pinned `ruff==0.17.6`, runs in seconds, fails before we spend minutes
+  on Postgres.
+* `test` — a real `postgres:18` service, with `TEST_DATABASE_URL` set so
+  `conftest.py` takes its **CI/real-deployment** branch instead of the embedded
+  `pgserver`. That matters: the embedded server is a convenience for a sandbox,
+  and a test suite that only ever runs against it never exercises the
+  connection path production uses.
+* `migrations` — separate from `test` on purpose. "The tests pass" and "a fresh
+  database can actually be built" are different claims, and only the second one
+  protects a deploy. It does a **full `downgrade base` → `upgrade head`**
+  round trip, not a single step, then asserts `tenant_isolation` policies = 12.
+  A downgrade nobody ever ran is a downgrade that does not work, discovered at
+  the worst possible moment.
+
+**`app.yml`** — Flutter `3.50.2` pinned **exactly** (not `stable`: an unpinned
+SDK turns a green build red on a Tuesday for reasons unrelated to the commit),
+then `pub get` → `build_runner` → `analyze` → `test`. `build_runner` runs first
+because `app_database.g.dart` is **not committed** (verified), so analyze
+without it reports missing-part errors that have nothing to do with the diff.
+
+**Verified locally before committing:** the YAML parses; and the claim the
+`migrations` job makes is true — I ran `downgrade base` → `upgrade head` against
+the sandbox DB and got back 38 tables and 12 policies.
+
+**Honest limitation:** this sandbox cannot execute GitHub Actions, so the
+workflows themselves are unproven until the first run. What I verified is the
+content of each step, not that GitHub runs them. If a job fails on first run the
+fix belongs in the workflow, not in a deleted job.

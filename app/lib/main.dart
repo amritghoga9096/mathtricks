@@ -48,10 +48,16 @@ void main() {
   auth.bootstrap(); // resolves the splash guard → /login or /
 
   // Offline (Phase 13): content cache, sync engine, practice repo.
-  final content = ContentRepositoryImpl(api: api, db: db);
+  // The content cache records the tenant each row was served for (D-113), so
+  // content downloaded inside one school is not served inside another.
+  final content = ContentRepositoryImpl(api: api, db: db, storage: tokens);
   final engine = SyncEngine(
     db: db,
     transport: ApiSyncTransport(api: api),
+    // The engine stamps each queued event with the tenant it was produced in
+    // (D-110), so a queue that survives a tenant switch still syncs into the
+    // right school.
+    storage: tokens,
   );
   final practice = PracticeRepositoryImpl(
     api: api,

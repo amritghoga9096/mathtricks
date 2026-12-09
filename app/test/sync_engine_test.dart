@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mathtricks_app/core/database/app_database.dart';
 import 'package:mathtricks_app/core/errors/app_exception.dart';
+import 'package:mathtricks_app/core/storage/token_storage.dart';
 import 'package:mathtricks_app/core/sync/sync_engine.dart';
 import 'package:mathtricks_app/core/sync/sync_transport.dart';
 
@@ -26,12 +27,29 @@ class FakeTransport implements SyncTransport {
 
   final List<List<Map<String, dynamic>>> batches = [];
 
+  /// Tenant declared on each POST, in order (D-110).
+  final List<String?> batchOrgs = [];
+
+  /// Tenants whose batch the server refuses with 403 (D-111).
+  final Set<String> forbiddenOrgs = <String>{};
+
   @override
   Future<Map<String, dynamic>> postEvents(
     List<Map<String, dynamic>> events,
-    String deviceId,
-  ) async {
+    String deviceId, {
+    String? organizationId,
+  }) async {
     postCalls += 1; // count ATTEMPTS, not successes
+    batchOrgs.add(organizationId);
+    if (forbiddenOrgs.contains(organizationId)) {
+      // The shape the server actually returns (see _batch_context): a whole
+      // batch refused, not per-event results.
+      throw const AppException(
+        'forbidden',
+        'You are not a member of this organization',
+        statusCode: 403,
+      );
+    }
     if (failNetwork) {
       throw const AppException(
         'network',
@@ -192,4 +210,180 @@ void main() {
     expect(rows.single.status, 'synced');
     expect(await queueLength(), 0);
   });
+
+  group('D-110 — queued events carry the tenant they were produced in', () {
+    test('enqueue stamps the active tenant on the row', () async {
+      final storage = _FakeTokenStorage('org-A');
+      final tenantEngine = SyncEngine(db: db, transport: transport, storage: storage);
+      transport.failNetwork = true; // keep the row queued
+
+      await tenantEngine.enqueue(type: 'ATTEMPT', payload: {'x': 1});
+      await pumpEventQueue();
+
+      final rows = await db.select(db.syncQueue).get();
+      expect(rows, hasLength(1));
+      expect(rows.single.organizationId, 'org-A');
+    });
+
+    test('a later tenant switch does not relabel a queued event', () async {
+      final storage = _FakeTokenStorage('org-A');
+      final tenantEngine = SyncEngine(db: db, transport: transport, storage: storage);
+      transport.failNetwork = true;
+
+      await tenantEngine.enqueue(type: 'ATTEMPT', payload: {'x': 1});
+      await pumpEventQueue();
+
+      // The user switches to school B while the event is still queued.
+      storage.org = 'org-B';
+      transport.failNetwork = false;
+
+      // The row itself must still say A: the event belongs to where it
+      // happened, not to where the user happens to be now. Asserted on the
+      // row rather than on what gets POSTed, because batchOrgs also records
+      // the earlier network-failed attempt and would pass either way.
+      final rows = await db.select(db.syncQueue).get();
+      expect(rows.single.organizationId, 'org-A');
+
+      await tenantEngine.drain(force: true);
+      await pumpEventQueue();
+
+      // ...and what goes out says A too, on the request that succeeds.
+      expect(transport.batchOrgs.last, 'org-A');
+    });
+
+    test('a batch split by tenant posts once per tenant', () async {
+      final storage = _FakeTokenStorage('org-A');
+      final tenantEngine = SyncEngine(db: db, transport: transport, storage: storage);
+      transport.failNetwork = true;
+
+      await tenantEngine.enqueue(type: 'ATTEMPT', payload: {'x': 1});
+      await pumpEventQueue();
+      storage.org = 'org-B';
+      await tenantEngine.enqueue(type: 'ATTEMPT', payload: {'x': 2});
+      await pumpEventQueue();
+
+      transport.failNetwork = false;
+      await tenantEngine.drain(force: true);
+      await pumpEventQueue();
+
+      expect(transport.batchOrgs.toSet(), {'org-A', 'org-B'});
+      expect(transport.batches, hasLength(2));
+      // Both rows cleared, not just the first tenant's.
+      expect(await db.select(db.syncQueue).get(), isEmpty);
+    });
+
+    test('one refused tenant does not stop the other tenant draining',
+        () async {
+      // The user has work queued in two schools and is removed from A.
+      final storage = _FakeTokenStorage('org-A');
+      final tenantEngine =
+          SyncEngine(db: db, transport: transport, storage: storage);
+      transport.failNetwork = true;
+
+      await tenantEngine.enqueue(type: 'ATTEMPT', payload: {'x': 1});
+      await pumpEventQueue();
+      storage.org = 'org-B';
+      await tenantEngine.enqueue(type: 'ATTEMPT', payload: {'x': 2});
+      await pumpEventQueue();
+
+      transport
+        ..failNetwork = false
+        ..forbiddenOrgs.add('org-A');
+
+      await tenantEngine.drain(force: true);
+      await pumpEventQueue();
+
+      final left = await db.select(db.syncQueue).get();
+      // B's event went through and is gone.
+      expect(left.map((r) => r.organizationId), ['org-A']);
+      // A's event is parked with its reason, NOT quarantined: a re-invite must
+      // still be able to send it.
+      expect(left.single.status, 'blocked');
+      expect(left.single.lastError, contains('no longer a member'));
+      expect(tenantEngine.blockedCount, 1);
+      expect(tenantEngine.pendingCount, 0);
+
+      // Both tenants were actually attempted — the point of the fix is that B
+      // was not skipped, not merely that A errored.
+      expect(transport.batchOrgs, containsAll(['org-A', 'org-B']));
+    });
+
+    test('a forced sync retries work a tenant refused', () async {
+      final storage = _FakeTokenStorage('org-A');
+      final tenantEngine =
+          SyncEngine(db: db, transport: transport, storage: storage);
+      transport.failNetwork = true;
+      await tenantEngine.enqueue(type: 'ATTEMPT', payload: {'x': 1});
+      await pumpEventQueue();
+
+      transport.failNetwork = false;
+      transport.forbiddenOrgs.add('org-A');
+      await tenantEngine.drain(force: true);
+      await pumpEventQueue();
+      expect((await db.select(db.syncQueue).get()).single.status, 'blocked');
+
+      // Re-invited: the user is a member again and presses "Sync now".
+      transport.forbiddenOrgs.clear();
+      await tenantEngine.drain(force: true);
+      await pumpEventQueue();
+
+      expect(await db.select(db.syncQueue).get(), isEmpty);
+      expect(tenantEngine.blockedCount, 0);
+    });
+
+    test('a background drain does not spin on refused work', () async {
+      final storage = _FakeTokenStorage('org-A');
+      final tenantEngine =
+          SyncEngine(db: db, transport: transport, storage: storage);
+      transport.failNetwork = true;
+      await tenantEngine.enqueue(type: 'ATTEMPT', payload: {'x': 1});
+      await pumpEventQueue();
+
+      transport
+        ..failNetwork = false
+        ..forbiddenOrgs.add('org-A');
+      await tenantEngine.drain(force: true);
+      await pumpEventQueue();
+      final callsAfterRefusal = transport.postCalls;
+
+      // An unforced drain must leave it alone. Re-posting a batch the server
+      // keeps refusing would be a 403 on every app resume.
+      await tenantEngine.drain();
+      await pumpEventQueue();
+      expect(transport.postCalls, callsAfterRefusal);
+    });
+  });
+}
+
+/// Minimal stand-in for the platform keystore — the engine only reads the
+/// active tenant from it (D-110).
+class _FakeTokenStorage implements TokenStorage {
+  _FakeTokenStorage(this.org);
+
+  String? org;
+
+  @override
+  Future<String?> readActiveOrg() async => org;
+
+  @override
+  Future<void> saveActiveOrg(String? organizationId) async => org = organizationId;
+
+  @override
+  Future<String?> readAccess() async => null;
+
+  @override
+  Future<String?> readRefresh() async => null;
+
+  @override
+  Future<void> saveTokens({
+    required String accessToken,
+    required String refreshToken,
+  }) async {}
+
+  @override
+  Future<void> clear() async => org = null;
+
+  // Any other member added to TokenStorage later must be handled here; the
+  // analyzer will say so, which is the point of implementing the interface
+  // rather than faking a narrower one.
 }

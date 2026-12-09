@@ -25,6 +25,17 @@ class SyncBatchIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     device_id: str = Field(min_length=1, max_length=128)
+    # Tenant the events were produced in (D-110). Optional so a client that
+    # predates it keeps working — the request header is used instead, and the
+    # server checks membership either way.
+    #
+    # Why the client has to say: the queue row carries no tenant, so a queue
+    # drained after a tenant switch used to submit a school's events under
+    # whichever tenant happened to be active at drain time — and the server
+    # rejected them as `not_found`, which the app shows as "couldn't sync".
+    # The session belongs to the tenant it was started in, not to the tenant
+    # the user is browsing when the upload finally happens.
+    organization_id: UUID | None = None
     events: list[SyncEventIn] = Field(min_length=1, max_length=100)
 
 

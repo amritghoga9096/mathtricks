@@ -300,7 +300,18 @@ def evaluate_rewards(db: Session, user_id: uuid.UUID) -> list[str]:
     return granted
 
 
-def rewards_payload(db: Session, user: User) -> dict:
+def rewards_payload(
+    db: Session, user: User, organization_id=None
+) -> dict:
+    """Balances, badges and achievements **in this tenant** (D-115).
+
+    All four sources it reads from are tenant-scoped (`xp_ledger`,
+    `coin_ledger`, `badges`, `achievements` all carry `organization_id`), but
+    none of the queries used it. The visible result was a student who earned
+    100 XP in school A and 7 in school B being shown 7 while acting as A --
+    their own balance, from the wrong school -- plus school A's badge appearing
+    inside school B.
+    """
     streak = repo.get_streak(db, user.id)
     badges = [
         {
@@ -311,7 +322,7 @@ def rewards_payload(db: Session, user: User) -> dict:
             "tier": b.tier,
             "awarded_at": ub.awarded_at.isoformat(),
         }
-        for b, ub in repo.user_badges(db, user.id)
+        for b, ub in repo.user_badges(db, user.id, organization_id)
     ]
     achievements = [
         {
@@ -322,11 +333,13 @@ def rewards_payload(db: Session, user: User) -> dict:
             "tier": a.tier,
             "awarded_at": ua.awarded_at.isoformat(),
         }
-        for a, ua in repo.user_achievements(db, user.id)
+        for a, ua in repo.user_achievements(db, user.id, organization_id)
     ]
     return {
-        "xp_balance": repo.last_balance(db, XpLedger, user.id),
-        "coin_balance": repo.last_balance(db, CoinLedger, user.id),
+        "xp_balance": repo.last_balance(db, XpLedger, user.id, organization_id),
+        "coin_balance": repo.last_balance(
+            db, CoinLedger, user.id, organization_id
+        ),
         "streak": {
             "current_daily": streak.current_daily if streak else 0,
             "longest_daily": streak.longest_daily if streak else 0,

@@ -15,6 +15,7 @@ Per-event statuses (DATABASE_SCHEMA §9.1):
 
 import logging
 import re
+from dataclasses import replace
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -61,7 +62,14 @@ def ingest_batch(
     forward to `start_session` (D-105) — the same context the online route
     passes. Optional only so existing direct callers keep working; the HTTP
     route always supplies it.
+
+    The batch's declared `organization_id` wins over the request's active
+    tenant (D-110). They are normally the same; they differ exactly when a
+    queued event is drained after the user switched tenant, and in that case
+    the event must resolve against the tenant it was *produced* in. Letting the
+    header win silently turned a school's offline answers into `not_found`.
     """
+    ctx = _batch_context(db, user, batch, ctx)
     results = [
         _ingest_one(db, user, ev, batch.device_id, ctx) for ev in batch.events
     ]
@@ -157,6 +165,26 @@ def _ingest_one(db: Session, user: User, ev, device_id: str, ctx=None) -> dict:
             "status": "quarantined",
             "reason": "internal_error",
         }
+
+
+def _batch_context(db: Session, user: User, batch: SyncBatchIn, ctx):
+    """Context scoped to the tenant the batch was produced in (D-110)."""
+    declared = getattr(batch, "organization_id", None)
+    if declared is None:
+        return ctx
+    from app.modules.auth import repositories as auth_repo
+
+    # Membership, not just possession of the id: a client must not be able to
+    # aim a batch at a school it does not belong to and have the server resolve
+    # content there. Matches `resolve_organization`'s rule for the header.
+    if declared not in auth_repo.get_user_organizations(db, user.id):
+        raise AppError(403, "forbidden", "Not a member of this organization")
+    if ctx is None:
+        from app.modules.auth.deps import RequestContext
+
+        return RequestContext(ip=None, request_id=None, user_agent=None,
+                              organization_id=declared)
+    return replace(ctx, organization_id=declared)
 
 
 def _new_id() -> UUID:
@@ -370,7 +398,7 @@ def status_payload(db: Session, user: User) -> dict:
 
 
 def changes_payload(
-    db: Session, user: User, since: str | None
+    db: Session, user: User, since: str | None, organization_id=None
 ) -> dict:
     """Full per-user state (D-037): tiny payload, always consistent.
 
@@ -380,16 +408,30 @@ def changes_payload(
     from app.modules.gamification import service as gamification
     from app.modules.progress.service import levels_payload
 
-    levels = levels_payload(db, user)
+    levels = levels_payload(db, user, organization_id)
     unlocked = [
         level["id"] for level in levels if level.get("unlocked")
     ]
+
+    # Narrowed to the active tenant (D-114). This is a version list, so it
+    # disclosed the ids and versions of every other school's content too.
+    if organization_id is None:
+        node_scope = ContentNode.organization_id.is_(None)
+        question_scope = Question.organization_id.is_(None)
+    else:
+        node_scope = ContentNode.organization_id.is_(None) | (
+            ContentNode.organization_id == organization_id
+        )
+        question_scope = Question.organization_id.is_(None) | (
+            Question.organization_id == organization_id
+        )
 
     nodes = db.execute(
         select(ContentNode.id, ContentNode.content_version)
         .where(
             ContentNode.status == "published",
             ContentNode.deleted_at.is_(None),
+            node_scope,
         )
         .order_by(ContentNode.id)
     ).all()
@@ -398,6 +440,7 @@ def changes_payload(
         .where(
             Question.status == "published",
             Question.deleted_at.is_(None),
+            question_scope,
         )
         .order_by(Question.id)
     ).all()
@@ -409,7 +452,9 @@ def changes_payload(
         "since": since,
         "levels": levels,
         "unlocked_level_ids": unlocked,
-        "rewards": gamification.rewards_payload(db, user),
+        "rewards": gamification.rewards_payload(
+            db, user, organization_id
+        ),
         "content_versions": {
             "nodes": [
                 {"id": str(row.id), "content_version": row.content_version}

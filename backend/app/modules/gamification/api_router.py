@@ -13,11 +13,15 @@ router = APIRouter(prefix="/api/v1/me", tags=["me"])
 
 @router.get("/rewards")
 def my_rewards(
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict:
-    """XP/coin balances, streak, granted badges & achievements."""
-    return service.rewards_payload(db, user)
+    """XP/coin balances, streak, granted badges & achievements in the active
+    tenant (D-115)."""
+    return service.rewards_payload(
+        db, user, getattr(request.state, "organization_id", None)
+    )
 
 
 # Separate router: the leaderboard is not a "/me" resource (D-050).

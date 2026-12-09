@@ -348,3 +348,91 @@ Remaining, unchanged:
   would remove `'unsafe-inline'` for styles too — see
   `backend/app/static/vendor/VENDOR.md` "Known limitation".
 - Everything else in §5.
+
+---
+
+## 8. Post-Phase-24 update (D-110)
+
+Phase 24 turned the audit on the **client** for the first time (Phases 2–23 were
+server-only), starting from the question "which state does the app decide late?"
+
+**Verified clean on the client:** tokens live only in the platform keystore /
+keychain, never in SQLite; the active tenant is cleared with the tokens on logout
+and on refresh failure; the interceptor refreshes single-flight and retries once;
+`rejected` events are quarantined rather than retried in a loop; `in_flight` rows
+are reset to `pending` on the next drain so a killed process does not strand a
+row.
+
+**D-110 (functional gap, not a cross-tenant leak — data-loss consequence).** A
+queued event carried no tenant; the tenant was attached at *send* time from
+whatever was active then. Offline in school A → switch to school B → drain: A's
+events arrive as B's, the level is `not_found`, and `rejected` is quarantined, so
+the student's completed practice is silently discarded. The declared tenant is
+membership-checked, so this is never a path to reading another tenant's data —
+the harm is loss and misattribution of the user's own work.
+
+**Residual:** clients older than this change never declare `organization_id`;
+they keep the previous (header) behaviour by design, and remain exposed to the
+same switch-window loss until they upgrade. Nothing server-side can distinguish
+"wrong tenant" from "not found" on their behalf without guessing.
+
+### D-111 — an unrelated refusal stopped a school's sync (functional gap)
+
+D-110 introduced per-tenant batches; D-111 is the failure mode those batches
+created. A user removed from school A kept work queued for A, and A's `403`
+aborted the whole drain — school B's batch was never posted, the changes feed
+never ran, and the engine reported "offline" while online. Nothing leaked: the
+server refuses correctly. The harm was an indefinite stall of *valid* work plus
+a status that pointed the user at the wrong problem. Refused groups are now
+parked as `blocked` with the reason, retried only by an explicit sync, and
+counted separately so the client can say "could not be sent" rather than
+"pending" forever — and so a local session is never marked `synced` for answers
+the server never took.
+
+### D-114 — level list and content-version list were not tenant-scoped
+
+Severity: **low-to-medium, disclosure**. `GET /progress/levels` and
+`GET /sync/changes` both enumerated every published level, node and question in
+the database, so any authenticated user could read the names and ids of other
+schools' curriculum. No escalation was possible — the session entry points had
+been tenant-scoped since D-105 and refused foreign levels with `not_found` — but
+disclosure of another tenant's catalogue is still a cross-tenant event, and the
+UI faithfully offered levels that could not be opened.
+
+The asymmetry is the interesting part: the *enforcement* half had been fixed and
+the *listing* half had not, so the two disagreed loudly enough for a user to see
+it as a bug before anyone looked at it as a security issue.
+
+Residual: `content_versions` is still a full list of what the tenant may see,
+and it is meant to be — it is the client's cache-invalidation feed. Its size
+grows with the tenant's own content, not with the platform's.
+
+### D-115 — rewards were read across tenants
+
+Severity: **medium, integrity of displayed data**. Balances, badges and
+achievements were selected by `user_id` alone; `last_balance` took the newest
+ledger row globally, so the tenant the XP was earned in was silently replaced by
+whichever school wrote last. It is never another user's data — it is the user's
+own rewards, mis-attributed — but the result is that a student cannot see what
+they earned in the school they are looking at, and a school's badge appears
+inside another school. No escalation: nothing is writable through these paths.
+
+Note the difference from D-114, which disclosed foreign *titles*. A wrong number
+in the place a right number belongs is harder to notice and harder to file as a
+bug, which is why it is rated higher despite leaking nothing new.
+
+### D-116 — sessions were never stamped with a tenant
+
+Severity: **low, functional with an information side-effect**. A session opened
+in one school blocked every new session in another (`409 session_in_progress`)
+and the refusal body contained the other school's session id. No cross-user
+access, no data destroyed.
+
+The instructive part is that the fix is a *write*. The tenant column had existed
+on `practice_sessions` since the table was created and was simply never filled,
+so the read-side guard could not have been written correctly — and
+`complete_session`'s existing `get_level(..., session.organization_id)` call had
+been silently degrading to the platform view for every session ever run. A
+filter that is always handed `None` looks like a filter and behaves like
+nothing. Same shape as D-110 (queue) and D-113 (cache): the fact was missing at
+capture time, not at read time.

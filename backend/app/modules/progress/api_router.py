@@ -83,11 +83,18 @@ def _progress_payload(row: UserLevelProgress | None) -> dict | None:
 
 @router.get("/levels")
 def levels(
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> list[dict]:
-    """Published levels with derived unlock/completion state."""
-    return service.levels_payload(db, user)
+    """Published levels in the active tenant, with unlock/completion state.
+
+    The tenant comes from the request (D-114). It used to be absent entirely,
+    so this listed every published level in the database.
+    """
+    return service.levels_payload(
+        db, user, getattr(request.state, "organization_id", None)
+    )
 
 
 @router.post("/sessions", status_code=201)

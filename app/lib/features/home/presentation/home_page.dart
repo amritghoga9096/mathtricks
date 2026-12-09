@@ -87,6 +87,7 @@ class _SyncStatusLine extends StatelessWidget {
       listenable: engine,
       builder: (context, _) {
         final pending = engine.pendingCount;
+        final blocked = engine.blockedCount;
         final syncing = engine.syncing;
         final online = engine.isOnline;
         final last = engine.lastSyncAt;
@@ -96,6 +97,11 @@ class _SyncStatusLine extends StatelessWidget {
           label = 'Syncing…';
         } else if (pending > 0) {
           label = '$pending event${pending == 1 ? '' : 's'} pending';
+        } else if (blocked > 0) {
+          // Refused by a school that no longer includes this account (D-111).
+          // Saying "pending" forever would be a lie; saying nothing would lose
+          // the work quietly, which is what D-110 was about.
+          label = '$blocked event${blocked == 1 ? '' : 's'} could not be sent';
         } else if (online == false) {
           label = 'Offline — will sync when back online';
         } else if (last != null) {

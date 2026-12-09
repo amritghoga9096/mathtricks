@@ -1,4 +1,9 @@
 fastapi==0.165.2
+# Imported directly by 14 modules (error handlers, security headers,
+# route plumbing). It arrives via fastapi, but relying on a transitive
+# dependency for a direct import is how a minor fastapi bump becomes
+# an ImportError at startup (D-117).
+starlette==1.10.0
 uvicorn==0.56.0
 pydantic==2.14.4
 pydantic-settings==2.16.4

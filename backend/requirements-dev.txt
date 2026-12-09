@@ -2,3 +2,5 @@
 pytest==9.2.0
 ruff==0.17.6
 pgserver==0.1.4
+# test_deployment_posture.py parses the deployment YAML (D-117)
+PyYAML==6.0.4

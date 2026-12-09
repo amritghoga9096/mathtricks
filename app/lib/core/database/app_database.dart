@@ -26,7 +26,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -42,6 +42,27 @@ class AppDatabase extends _$AppDatabase {
             await m.createTable(localSessions);
             await m.createTable(appPrefs);
             await m.addColumn(syncQueue, syncQueue.lastError);
+          }
+          // v2 → v3 (D-110): the tenant an event was produced in.
+          //
+          // Existing rows get NULL, which means "platform". That is wrong for
+          // any queued school event, but the alternative — guessing from the
+          // current session — is exactly the bug being fixed. NULL falls back
+          // to the request header, i.e. the behaviour those rows already had.
+          if (from < 3) {
+            await m.addColumn(syncQueue, syncQueue.organizationId);
+          }
+          // v3 → v4 (D-113): the tenant cached content was served for.
+          //
+          // Existing rows get NULL (= platform) and stay visible. That is
+          // deliberate: it keeps content the user downloaded before this
+          // version readable rather than treating it as foreign. The cost is
+          // that anything already cached keeps the old sharing behaviour until
+          // the app re-fetches it online, which is the one case where a stale
+          // NULL is preferable to discarding usable content.
+          if (from < 4) {
+            await m.addColumn(cachedNodes, cachedNodes.organizationId);
+            await m.addColumn(cachedQuestions, cachedQuestions.organizationId);
           }
         },
       );

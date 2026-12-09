@@ -2875,3 +2875,682 @@ release grants `settings.manage` to an org role, that decision has to come back
 to this paragraph.
 
 Backend 352 → 354 passed, ruff clean.
+
+---
+
+## D-110 — A queued event was drained under whatever tenant was active at send time (Phase 24)
+
+**Found by auditing the Flutter client** — the last surface with no review, and
+the first defect this project has found that is *not* server-side.
+
+The client's queue row holds `event_id`, `type`, `payload`, `seq`, `status`,
+`attempts`, `lastError`, `clientTimestamp` — and **no tenant**. The tenant exists
+only on the wire, as the `X-Organization-Id` header that
+`AuthInterceptor.onRequest` attaches when the request is sent.
+
+So a user with two schools, doing nothing unusual:
+
+1. offline, in school A, practise a level and answer questions (events queue);
+2. reopen the app, switch the active tenant to school B (D-076);
+3. the next drain posts A's events with `X-Organization-Id: B`.
+
+```
+drain while active tenant = A : ('processed', None)
+drain while active tenant = B : ('rejected', 'not_found')   <- A's level
+```
+
+The sync engine treats `rejected` as quarantine — "never blindly retried"
+(`sync_engine.dart`, OFFLINE_SYNC_DESIGN §5) — so the completed practice was
+silently discarded and the only surface is a "couldn't sync" count. Silent data
+loss for the student, and a support ticket that looks like a client bug.
+
+**D-105 made this reachable.** Before that fix the sync path had no tenant at
+all, so *every* school level came back `not_found` and the interaction was
+invisible behind a bigger failure. Making the offline path work exposed the case
+where the tenant changes between enqueue and drain. Worth stating plainly: a fix
+can create the conditions for the next bug, and the only defence is testing the
+newly-working path in the states it can now reach.
+
+**Fixed on both sides — client-only would move the bug, server-only cannot work:**
+
+* **client**: the tenant is read from storage *at enqueue time* and stored on the
+  row (`sync_queue.organizationId`, schema v3); `postEvents` carries it as
+  `organization_id`; `drain` groups the batch by tenant and posts one request per
+  group, so a queue spanning a switch syncs both halves correctly.
+* **server**: the batch's declared tenant becomes the ingest context, replacing
+  the header for that request — **after** checking the caller is a member of it.
+
+**What the tests pin, on both sides.** Server: an event drains under its own
+tenant after a switch; a batch naming a non-member tenant is `403`; naming a
+tenant must not let content resolve outside it; and a batch with no declaration
+still follows the header (older clients). Client: `enqueue` stamps the active
+tenant; a later switch does not relabel a queued row; a queue spanning two
+tenants produces two POSTs and clears both.
+
+**Deliberately preserved:** a client that predates the field keeps working —
+`organization_id` is optional, so `attempts` falls back to the header. The
+migration sets existing rows to NULL for the same reason.
+
+**A correction to my own reading of this repo.** While checking the Dart side I
+concluded from `app/.gitignore` ("Generated code … is COMMITTED") that
+`app_database.g.dart` was missing from the repo and would break a fresh clone.
+That comment is stale wording: D-038/D-039 decided the opposite — no codegen is
+committed, and `build_runner` runs locally before `analyze`/`test`, as
+PHASE_PROGRESS and README both say. I stated a conclusion before reconciling it
+with the decision log. Recorded because it is the same error as the bad probes
+earlier: a plausible signal read as proof.
+
+**Client verification: now verified locally (§2.4).** No Flutter or Dart
+toolchain exists in this sandbox, so the Dart half was static-reviewed only
+until the user ran it: `build_runner` wrote 56 outputs, `flutter analyze` was
+clean, and `flutter test` passed **91/91** — 85 from the base tree plus the six
+new tests, on commit `302d87f`.
+
+Getting there took three attempts, and the failures were mine, not the
+machine's. The first two runs reported **+85** because the checkout had not
+moved: `git fetch` updates remote refs, not the local branch, and
+`git checkout` of the branch already checked out changes nothing — the 37
+commits never arrived. The tell was arithmetic I could compute without a Dart
+toolchain: the base tree declares 85 tests, and this branch declares 91. A run
+that reports 85 is describing a tree that does not contain the new tests, and
+no amount of "All tests passed!" makes that a verification. **A green count that
+matches the old baseline is evidence of the wrong checkout, not of passing
+tests.**
+
+**Two weaknesses found in my own Dart tests before handing them over**, both the
+kind that `flutter test` would not have caught:
+
+1. `engineWithOrg(...)` was added to `main()` and then left unused — the D-110
+   tests construct their own engines. Harmless at runtime, but `unused_element`
+   is exactly the warning that gets ignored in a wall of warnings, so I removed
+   it instead of leaving it for the analyzer's first run to surface.
+2. The "switch does not relabel" test asserted `batchOrgs.first == 'org-A'`.
+   `batchOrgs` records *every* POST including the attempt that failed with a
+   network error — so the assertion was satisfied by the pre-switch failure
+   alone, before the drain under B ever happened. It would have passed with the
+   fix reverted, and a fast `flutter test` green would have meant nothing. Now it
+   asserts the queued row still reads `org-A` after the switch, then asserts
+   `batchOrgs.last` (the POST that actually ran post-switch) says `org-A` as
+   well.
+
+The general lesson, already recorded for the Python probes: an assertion that
+can be satisfied by the setup is not a test. `flutter test` cannot tell me
+whether an assertion is the *right* one — that has to be read.
+
+---
+
+## D-111 — One school refusing a batch aborted the whole drain (Phase 24)
+
+**D-110's fix created the reachable state for this one**, which is why it is
+recorded straight after it rather than as a separate sweep.
+
+D-110 made each queued event carry its tenant and made the drain post **one
+batch per tenant**. Before that, a batch could not be refused for a
+tenant-membership reason at all: there was one tenant, the header's, and the
+user had to belong to it to get that far. So the new loop met a new failure —
+and it met it outside any per-group guard.
+
+The case is ordinary: a student has work queued in two schools, and loses their
+place in one (removed by a teacher, or the school stops paying). Probe:
+
+```
+still a member of A, declare A : ('200', 'processed', None)
+still a member of A, declare B : ('200', 'processed', None)
+REMOVED from A,  declare A : ('HTTP', 403, 'forbidden')     <- queued work in A
+REMOVED from A,  declare B : ('200', 'processed', None)     <- B is fine
+```
+
+The server is right to refuse 403 — the user genuinely is not a member. The
+fault is entirely in `drain`, whose group loop sat inside one `try` that wrapped
+the *whole* drain:
+
+1. A's 403 threw out of the loop, so **B's batch was never posted** despite B
+   being perfectly valid. Work for a school the user still belongs to stalled
+   behind an unrelated refusal.
+2. `getChanges` never ran either, so the changes feed stopped for that drain.
+3. The exception was not `network`, so it took the `_backoff()` path — the
+   engine reported **"offline"** (the home screen says "Offline — will sync when
+   back online") when the device was online, and backed off to 5 minutes.
+4. Nothing distinguished the state, so the same batch was retried on every
+   resume, refused 403 again, forever.
+
+**The fix, and the judgement in it.** Each tenant's group now has its own
+`try`; a non-network refusal parks *that group only* and the drain continues.
+`network` still rethrows, because when the transport is down nothing will work
+and backing off is correct.
+
+The refusal is recorded as a new status, **`blocked`**, not `rejected`:
+
+* `rejected` means "this event is bad, never send it again" (§5). Quarantining
+  here would destroy recoverable work — a re-invite makes it sendable again —
+  and silently losing the student's practice is precisely what D-110 was raised
+  to stop. Recreating that loss one commit later, for a better reason, would
+  still be the same bug.
+* `pending` would be wrong the other way: it is re-selected by every drain, so
+  the 403 loop above would remain, just without the abort.
+* `blocked` leaves the normal selection, gets its own `blockedCount`, and is put
+  back to `pending` by an explicit forced sync — the "Sync now" button is the
+  one signal available that the situation may have changed.
+
+Two follow-on decisions that keep the status honest: `blocked` counts as
+*still open* in `_markSyncedLocalSessions` (a local session must not be labelled
+`synced` for answers the server never accepted), and the home indicator gains a
+"could not be sent" state after "pending" — saying "pending" forever would be a
+lie, and saying nothing would be the silent loss again.
+
+**Verification.** The server half is thin here — the 403 is correct behaviour
+and needed no change; the defect is client-side. Three Dart tests cover it (a
+refused tenant does not stop the other; a forced sync retries blocked work; an
+unforced drain does not spin on it), and they now run green locally as part of
+the 91/91 above.
+
+Honest limit: a passing run proves the tests execute, not that they *discriminate*.
+The Python defects each had a reverted run showing specific tests fail; for
+these three I have no equivalent, only the construction argument (without the
+per-group guard B is never posted and no row can reach `blocked`). I could not
+produce the reverted run because there is no Dart toolchain here. Anyone
+touching `drain` should re-do it: flip the guard off, expect these three to
+fail, flip it back.
+
+---
+
+## D-112 — the D-110 tests opened two databases per test (Phase 24)
+
+Found by **reading the output of the run that finally passed**, not by a failing
+signal. `flutter test` printed `+91: All tests passed!` and, six times over, a
+drift warning naming this project's own test file:
+
+```
+WARNING (drift): It looks like you've created the database class AppDatabase
+multiple times. When these two databases use the same QueryExecutor, race
+conditions will occur and might corrupt the database.
+#5  _d110Tests.<anonymous closure>.<anonymous closure>
+    (sync_engine_test.dart:255:12)
+```
+
+Cause, and it was mine: `_d110Tests()` was called at the top of `main()`, and
+`package:test` **cascades a root-level `setUp` into nested groups**. So every
+test in that group built two `AppDatabase` instances on one in-memory executor —
+one from `main()`'s `setUp`, one from the group's own. Drift warns because two
+handles on one executor can genuinely race.
+
+Why it survived three reviews: the warning does not fail anything, and I could
+not run the file, so the one artefact that could have shown it was the artifact
+I did not have. The green count said nothing about it. That is now a pattern
+worth naming — **this phase produced three defects whose only symptom was
+output nobody was required to read**: a test group that could never run (D-110's
+own dead `_d110Tests`), an assertion the setup already satisfied, and this.
+
+Fix: the group is registered inside `main()` after the six existing tests, so it
+inherits the single root `setUp`/`tearDown` like every other test in the file.
+Its engines are named `tenantEngine` — `engine` is `main()`'s `late` field, and
+shadowing it compiles but invites exactly this kind of confusion.
+
+Verified structurally here (12 test declarations, 1 `setUp`, 1 `tearDown`, one
+group, pre-existing tests byte-identical to the backup); the next local run
+should be `+91` with no drift warning.
+
+`practice_flow_test.dart` uses the same "helper called from `main()`" shape for
+`_offlineBannerTests()`. Checked: it constructs no `AppDatabase`, so it produces
+no such warning, and I left it alone rather than tidying a file for symmetry —
+a test file changed for neatness is a test file that needs re-running.
+
+---
+
+## D-113 — the content cache was not scoped to a tenant (Phase 24)
+
+Found by asking the D-110 question of a different table: **which fact does this
+row not carry, that it is silently borrowing from the present?** The queue row
+was missing its tenant. `cached_nodes` and `cached_questions` are missing theirs
+too — they are keyed by content id alone, and content ids are only unique per
+tenant. Platform content is shared (`organization_id IS NULL`), but school A's
+topics and questions are A's.
+
+So, with the network down (the only time the cache is read as the primary
+source, not a fallback):
+
+1. In school A, browse a topic and practise it. A's nodes and questions are
+   cached, **including the answer schema** used for offline adjudication.
+2. Switch to school B. Online, B's tree is fetched and merged over the top of
+   A's (writes are upserts and nothing is deleted), so A's rows stay.
+3. Go offline inside B. `fetchTree`, `fetchNode` and `fetchQuestions` all fall
+   through to the cache, which has no tenant predicate — **A's topics and
+   questions are served inside B**, with A's answers attached.
+
+**What kind of defect this is.** Not a cross-tenant *leak*: it is the same user's
+own device, their own prior session, and every row was content the server had
+already shown them. It is a **tenant-scoping (functional) defect**: content from
+a school they are currently not in is presented as that school's content, which
+mis-attributes work and can put a student on material their current school does
+not assign. The answer schema being cached is what makes it more than a display
+staleness issue — a local verdict is computed from it.
+
+**Fix**, same shape as D-110: the cache records where a row came from.
+
+* `cached_nodes.organization_id` and `cached_questions.organization_id`
+  (schema **v4**), stamped from `TokenStorage.readActiveOrg()` **at fetch
+  time**.
+* Reads take `_belongs(column, org)` — the row's tenant, or platform (`NULL`),
+  which every tenant may see. This mirrors the server's `_visible_to`
+  (`ContentNode.organization_id IS NULL OR = org`), so the cache cannot become
+  more permissive than the API it mirrors.
+* The prune step (`questions removed server-side`) takes `_sameTenant`, so a
+  refresh inside B never deletes A's rows. Getting this one wrong would have
+  re-created the bug in the opposite direction — a cache that empties itself on
+  every tenant switch.
+* `NULL` from `storage == null` (tests, and the pre-upgrade case) means platform,
+  which is the narrower view, matching D-110's choice.
+
+**Migration note:** v4 leaves existing rows `NULL`, i.e. visible to everyone.
+That is a deliberate trade — content downloaded before this version keeps
+working rather than being declared foreign — and it means the sharing behaviour
+persists for already-cached rows until they are re-fetched online.
+
+**Verification: executed locally, on `9e6a187`.** `flutter analyze` clean and
+`flutter test` **96/96** (the 85 the base tree declares, plus 6 for D-110/D-111
+and 5 here). The five tests drive the real repository through a scripted
+`HttpClientAdapter`, so the prune DELETE under test is the repository's own; the
+fourth performs an online refresh that would delete A's row under the old code.
+
+Two rounds were needed, and both failures are worth keeping:
+
+* `flushSync`-style guesswork did not cause the first one — the analyzer did,
+  in one second: I had typed `NullableTextColumn`, which is not a drift class.
+  The generated type for a nullable string column is `GeneratedColumn<String>`.
+  Fixed in `9e6a187`.
+* The count told me nothing about whether the tests *discriminate*. That still
+  rests on the construction argument above, so anyone touching the prune or
+  `_belongs` should revert it and watch these five fail before trusting them.
+
+**Not changed, on purpose:** nothing clears the cache on logout or tenant
+switch. Deleting a student's downloaded content because they glanced at another
+school would be a worse bug than the one being fixed; scoping the reads is
+enough, and the rows stay available if they switch back.
+
+---
+
+## D-114 — the level list was not scoped to a tenant (Phase 24, server)
+
+Found by asking the D-110/D-113 question of the *server* this time: which
+response is built from a query that never learned about tenancy?
+
+`GET /progress/levels` → `levels_payload(db, user)` → `repo.list_levels(db,
+status="published")`. **There is no tenant parameter anywhere in that chain.**
+It lists every published level in the database. The same call feeds
+`GET /sync/changes`, and that endpoint's `content_versions` blocks selected
+every published node and question, also unscoped.
+
+Probe, user is a member of schools A and B, acting as A:
+
+```
+GET /progress/levels  (tenant A)
+  returns: ['LEVEL-a', 'LEVEL-b', 'LEVEL-c']      <- c is a school they are not in
+  A's response == B's response: True              <- the tenant has no effect
+start school C's level (tenant A): 404 not_found  <- enforcement disagrees
+```
+
+**Disclosure, not escalation.** D-105 had already scoped the *session* path —
+`start_session`, `submit_answer`, `complete_session` all resolve the level
+through `get_level(db, level_id, ctx.organization_id)` — so a level from
+another school is refused with `not_found`. What leaked is the list: names,
+ids and content versions of other schools' curriculum, which also made the UI
+offer levels that 404 on tap. Saying "you can play another school's levels"
+would be false; saying it is harmless would be false too, because a student's
+level list is exactly where another school's curriculum gets named.
+
+**Fix.** `list_levels` takes `organization_id` and narrows with
+`IS NULL OR = org` — the same rule the content API already uses, so platform
+content stays shared and a null tenant sees platform only.
+`levels_payload` and `changes_payload` thread it from `request.state`, and both
+routers now take `Request` (neither did, which is *why* the tenant could not
+have been available).
+
+**Pattern count: six.** D-101, D-103, D-105/D-106, D-107, D-110, D-114 — the
+rule applied to one half of a pair. Here the half that was fixed (session
+entry) and the half that was missed (the list that offers it) disagreed so
+completely that the list advertised content the entry point then refused.
+
+**Verification:** `backend/tests/test_levels_tenant_scope.py`, 5 tests,
+**364 passed** overall, ruff clean. Reverting the fix fails **4 of 5**:
+
+```
+test_the_level_list_includes_only_the_active_tenant          FAILED
+test_two_tenants_do_not_get_the_same_level_list             FAILED
+test_platform_view_shows_platform_levels_only               FAILED
+test_sync_changes_content_versions_are_scoped_too           FAILED
+test_starting_a_level_from_another_school_is_still_refused  passed
+```
+
+The fifth passes either way **by design**: it pins D-105's refusal, which was
+never broken, so it must not start failing. A reader who counts failures as
+"proof of coverage" would misread it, so it is called out here.
+
+**Two mistakes of mine in the same hour, both worth recording:**
+
+1. The first version of the probe printed `nodeB in node_ids(cB)` where it meant
+   `cA`. It reported a leak that was not there and would have sent me fixing
+   nothing. Reading four lines of my own probe caught it.
+2. Reverting the fix with `git checkout --` **discarded the uncommitted fix
+   itself**, because nothing in this phase is committed until the end. I had to
+   re-apply it from the patches. The lesson is not "don't revert to prove a
+   test"; it is "commit first, then revert" — a revert is a destructive
+   operation now that the working tree is the only copy.
+
+---
+
+## D-115 — rewards were read across tenants (Phase 24, server)
+
+Found by following `changes_payload` from D-114: it calls
+`gamification.rewards_payload(db, user)`, which had no tenant parameter either.
+
+**Every table it reads carries `organization_id`** — `xp_ledger`,
+`coin_ledger`, `badges`, `achievements` — and none of the queries used it.
+`last_balance` filtered on `user_id` alone and ordered by `created_at DESC`, so
+the **globally newest** ledger row won.
+
+Probe: a student earns 100 XP / 50 coins in school A, then 7 XP / 3 coins in
+school B.
+
+```
+active tenant A : xp=7   coins=3     <- their A balance, replaced by B's
+active tenant B : xp=7   coins=3
+no tenant       : xp=7   coins=3
+```
+
+And a badge whose `organization_id` is A appeared in B's badge list.
+
+**This is worse than D-114, and different in kind.** D-114 disclosed other
+schools' *titles*; this shows the user a *number* that is wrong, in the same
+place a correct number used to be, with nothing on screen saying which school
+it belongs to. A student who earned 100 XP cannot see the 100. The tests for
+rewards could all have passed with any number in it — "did I get a balance
+back" is not the property that matters.
+
+**Fix.** `last_balance`, `user_badges` and `user_achievements` take
+`organization_id` and apply the same `IS NULL OR = org` rule used since D-114,
+so platform rewards stay everyone's and a school's stay its own.
+`rewards_payload` threads it from both callers (`GET /me/rewards` and
+`/sync/changes`), both of which now take `Request`.
+
+**Pattern count: seven.** In the same module, `leaderboard` already scoped its
+XP query by tenant while `rewards_payload` three functions above it did not.
+The rule was understood and applied to one half of a pair — again.
+
+**Verification:** `backend/tests/test_rewards_tenant_scope.py`, 5 tests,
+**369 passed** overall, ruff clean. Reverting the fix fails **3 of 5**; the two
+badge/achievement tests still pass because those are separate queries, so a
+revert of one function is not expected to break them.
+
+**And one of those five was not discriminating at first.** The
+platform-view test seeded the platform row *after* the school row, so
+"newest row wins" happened to return the right answer and the test passed with
+the bug present. It was caught by re-running the revert and noticing the
+failure count had changed between attempts. Fixed by seeding the platform row
+first, which is now documented in a comment in the test itself. That is the
+fourth time this phase has found an assertion its own setup satisfied — the
+most common mistake here is not a wrong fix, it is a test that cannot fail.
+
+---
+
+## D-116 — practice sessions were never stamped with a tenant (Phase 24, server)
+
+Found by sweeping rather than by following one endpoint. Seven instances of the
+same pattern in this phase made the next step obvious: stop looking, start
+enumerating. A script listed every `select(<tenant-bearing model>)` in
+`backend/app/modules/` whose statement never mentions `organization_id` — 34
+candidates, most benign (idempotency lookups, user-by-email). Two were not, and
+one of them led here.
+
+**The defect, as a student meets it.** A student with two schools, working:
+
+```
+start a session in school A                                  : 201
+start school B's level, acting as B                          : 409
+  {"error": "session_in_progress",
+   "details": {"session_id": "<A's session>"}}
+```
+
+An open session in A blocks *every* new session in B, and the 409 hands over
+A's session id. Nothing crosses users and nothing is destroyed: B's work simply
+cannot begin until the student returns to A and finishes or abandons what is
+open there. It is a functional defect with an information side-effect.
+
+**The root cause is a write, not a read.** `start_session` built the session
+without `organization_id` — the column existed from the start and was never
+filled. So the tenant was *unknown*, and the read-side fix could not have been
+made alone: `active_session(db, user.id)` filters on user and status because
+those were the only facts that existed. Worse, `complete_session` already asks
+the tenant-aware question —
+
+```python
+level = repo.get_level(db, session.level_id, session.organization_id)
+```
+
+— and since `session.organization_id` was always `None`, that call silently
+degraded to the platform view for every session ever run. A filter that is
+always given `None` does not fail; it just never narrows.
+
+**Fix.** `start_session` stamps the tenant, `attempts` inherit it,
+`active_session` narrows with `IS NULL OR = org`. Platform sessions remain
+reachable from any tenant so pre-upgrade work is not orphaned.
+
+**Backfill (migration 0015).** Old sessions genuinely do not know their tenant.
+The only surviving evidence is the level they ran against, and `level_id` was
+already tenant-checked at start (D-080), so attributing a session to its level's
+school is sound rather than a guess. Free-practice sessions have no level and
+stay `NULL`; the residual cost is that one such session, left open before the
+upgrade, can still block a new session in a school until it is finished.
+
+**A mistake worth keeping.** My first migration also backfilled
+`user_level_progress`, and my first service patch wrote a tenant onto
+`UserLevelProgress(...)` — a column that does not exist. The sweep had flagged
+`user_level_progress` only because `organization_id` appears elsewhere in that
+file. `pytest` failed loudly on the insert, which is the good outcome; the
+lesson is that the sweep produces *candidates*, and I treated one as a finding
+without checking the model. It also produced a correction: that table needs no
+tenant column at all, because it is keyed by `level_id`, which is already
+scoped.
+
+**Verification:** `backend/tests/test_session_tenant_scope.py`, 4 tests,
+**373 passed** overall, ruff clean. Reverting fails **3 of 4**; the fourth pins
+"the same school still refuses a second session" — the guard that was never
+broken and must keep working, so it passes on both sides by design.
+
+**Pattern count: eight.** And the eighth came from enumeration rather than
+inspiration, which is the point: one-at-a-time discovery found seven, and the
+sweep found the eighth in an hour.
+
+---
+
+## D-117 — a test imported a package no requirement provided (Phase 24, CI)
+
+The CI `test` job had been red on every branch, including `signup-page` before
+this phase, and it was inherited as "known red". The actual cause, once it could
+be read at all:
+
+```
+collected 269 items / 6 errors
+ERROR backend/tests/test_deployment_posture.py
+E   ModuleNotFoundError: No module named 'yaml'
+!!! Interrupted: 6 errors during collection !!!
+```
+
+`PyYAML` was in no requirements file. It worked locally because PyYAML happens
+to be installed on the developer's machine for unrelated reasons — the most
+expensive kind of green. In CI the module failed at **import** time, which pytest
+reports as a *collection error* and exits **2** for. Exit 2 is also what a
+broken workflow step returns, so the check read as "the tests are failing" and
+nobody had the line in front of them.
+
+**Getting to the line took some doing, and that is the transferable part.** The
+Actions job logs live on a blob host this sandbox cannot reach. The check-runs
+annotations API *is* reachable, so a temporary step emitted the failure as
+`::error::` lines — `FAILED`/`ERROR` names, the first traceback lines, and any
+`ModuleNotFoundError`. That turned "red for months" into one line in one run.
+The temporary step is removed in the same change; a diagnostic that outlives its
+question becomes the next person's confusion.
+
+**The fix is not the pin.** Adding `PyYAML==6.0.4` fixes today's instance.
+`backend/tests/test_dependency_declarations.py` fixes the class: it parses every
+module in `backend/tests/` and `backend/app/`, collects the top-level third-party
+imports, and asserts each one is provided by a package declared in
+`requirements*.txt`.
+
+That check immediately found a **second** instance: `starlette` is imported
+directly by fourteen modules (error handlers, security headers, route plumbing)
+and was never declared — it arrived transitively through fastapi. A direct
+import that depends on another package's pin is how a fastapi minor bump becomes
+an `ImportError` at startup. It is now declared, with the reason next to it.
+
+**Verification:** 375 passed, ruff clean. Removing `PyYAML` from
+`requirements-dev.txt` fails **both** new tests, so the guard discriminates
+rather than merely existing.
+
+**What this cost, stated plainly.** I spent a long stretch trying to reproduce
+this failure locally and failed every time — embedded pgserver, a CI-shaped
+`TEST_DATABASE_URL`, CI's exact pytest invocation, clean collection under CI's
+environment. All of that was wasted motion, because I was reasoning about what
+might differ instead of getting the one line of output. The lesson is not "try
+harder to reproduce": it is **make the failure say what it is, first**. Ten
+minutes of instrumenting would have replaced an hour of theorising.
+
+---
+
+## D-118 — the RLS tests had never run in CI (Phase 24, CI)
+
+Second and last reason the CI `test` job was red, found the same way as D-117:
+instrument, then read.
+
+```
+tests/test_rls.py — psycopg.OperationalError:
+password authentication failed for user "postgres"
+```
+
+`_scoped_engine()` built the restricted-role connection by string surgery:
+
+```python
+create_engine(str(engine.url).replace("postgres@", f"{SCOPED_ROLE}@"))
+```
+
+That works only when the URL carries no password:
+
+```
+socket URL : postgres@/postgres?host=...  -> mathtricks_app@/postgres?...   correct
+CI URL     : postgres:postgres@localhost  -> postgres:mathtricks_app@...    wrong
+```
+
+With a password present, the first `postgres@` substring it finds is the one
+formed by *username `postgres`, then `:` , then password `postgres` followed by
+`@`* — so the replacement lands on the **password**, and the test connects as
+`postgres` with the password `mathtricks_app`. Hence "authentication failed for
+user postgres".
+
+**What that means.** The nine RLS tests — which exist precisely to prove the
+safety net is real, per D-079 — have **never executed in CI**. They passed on the
+developer's machine because a passwordless socket URL happens to make the
+substring match the username. This is the same failure shape as D-117 and as the
+green test counts earlier in this phase: an environment that makes a test look
+green without the test doing anything.
+
+Worse, the fixture already contained the assertion that would have caught it:
+
+```python
+assert conn.execute(text("select current_user")).scalar() == SCOPED_ROLE
+```
+
+It never ran, because the connection failed first. A guard that is downstream of
+the failure it guards is not a guard.
+
+**Fix:** `engine.url.set(username=SCOPED_ROLE, password="")`. The `""` matters —
+SQLAlchemy's `URL.set(password=None)` means "leave it unchanged" and would carry
+the superuser's password onto the restricted role. Verified on CI's URL shape:
+old → `username=postgres, password=mathtricks_app`; new →
+`username=mathtricks_app, password=''`.
+
+**Verified locally:** the 9 RLS tests pass, 375 overall. Not verified: that CI
+now goes green end to end — that requires the run itself, which is the next
+thing to look at rather than something to assume.
+
+**Pattern count, and the one that matters more.** Nine defects now. But notice
+what this phase's last three had in common: D-117 (a dependency nobody declared),
+D-118 (a role swap that silently kept the superuser), and the earlier `+85`
+checkouts. **None of them were product bugs. All of them were the test suite
+lying about itself** — and every one was found by making the tool say what
+actually happened rather than by reasoning about it. The most useful thing built
+in this phase may turn out to be the habit of distrusting a green number.
+
+---
+
+## D-119 — the RLS tests need a password when the server asks for one (Phase 24, CI)
+
+D-118 fixed the URL surgery and the tests *started running* in CI for the first
+time. They failed immediately:
+
+```
+connection to server at "127.0.0.1", port 5432 failed: fe_sendauth: no password supplied
+```
+
+Which is the whole point of D-118 being worth doing: the previous bug had been
+hiding this one.
+
+**Cause.** `test_rls.py` creates its restricted role as
+`CREATE ROLE mathtricks_app LOGIN NOSUPERUSER NOBYPASSRLS` — no password — and
+then connects as it. Locally that works because the test server is reached over
+a **unix socket** with `trust` in pg_hba.conf. CI reaches `postgres:18` over
+**TCP**, and that image's pg_hba.conf uses `scram-sha-256` for every role:
+
+```
+local   all  all  trust
+host    all  all  127.0.0.1/32  scram-sha-256
+host    all  all  ::1/128       scram-sha-256
+```
+
+There is no trust rule for host connections at all, so a passwordless role
+cannot log in. Reproduced exactly by flipping a local cluster's host rules to
+`scram-sha-256` and pointing `TEST_DATABASE_URL` at it over TCP — one
+environment difference, one failure, no guessing.
+
+**Fix**, and the principle behind it: the test should not *assume* whether the
+server wants a password, it should read that off the environment it was given.
+
+```python
+def _scoped_password() -> str | None:
+    return engine.url.password or None      # superuser URL carries one -> server wants one
+```
+
+- role created without a password (socket/trust case) → connect with `""`
+- `ALTER ROLE ... PASSWORD` the same password the superuser uses (TCP/scram
+  case) → connect with it
+
+`ALTER ROLE` takes a constant, not a bind parameter, so the value is quoted as a
+literal with `'` doubled. The `ALTER` runs every time, not only when the role is
+new, so a role that outlived a database reset still ends up correct — and running
+the file twice in a row passes (checked).
+
+**Discrimination, done properly this time.** The first revert attempt "passed",
+which looked like the test was not discriminating. It wasn't: the password had
+already been written to `pg_authid` and persisted in the role. The honest
+experiment needs the role dropped too, because that is the state CI is in:
+
+| setup | result |
+|---|---|
+| fixed, clean DB, TCP + scram | **9 passed** |
+| no `ALTER ROLE`, clean DB, TCP + scram | **1 failed, 2 passed, 6 errors** |
+| fixed, socket + trust | 9 passed |
+
+Note the shape of the broken run: `1 failed, 2 passed, 6 errors`. Two tests
+passed without ever touching the scoped role, and six errored at fixture setup
+rather than failing an assertion. **A whole file can look half-green while the
+subject of the file never executed.** That is the third instance of this shape in
+this phase (D-117, D-118, and here) and the reason every claim in this phase
+names which environment it was verified in.
+
+**Verified locally, both shapes:** 375 passed on CI's shape (TCP, scram, real
+password) and 375 passed on the local shape (unix socket, trust). ruff clean.
+Not yet verified: CI itself — that is the next run, not an assumption.
+
+**Credit where it is due:** `test_startup_guard_accepts_the_restricted_role` was
+the one test that failed rather than errored, because it opens the scoped engine
+in the test body instead of a fixture. The failure was legible. Fixtures that
+skip themselves on error turn "this never ran" into "2 passed", and that is a
+pattern worth watching across the rest of the suite.

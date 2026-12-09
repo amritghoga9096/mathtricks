@@ -15,12 +15,26 @@ from app.db.models.gamification import (
 from app.db.models.progress import UserLevelProgress
 
 
-def last_balance(db: Session, model, user_id: uuid.UUID) -> int:
+def last_balance(
+    db: Session, model, user_id: uuid.UUID, organization_id: uuid.UUID | None = None
+) -> int:
+    """Balance as of the most recent ledger row **in this tenant** (D-115).
+
+    Without the tenant filter this returned the globally newest row, so a
+    student who earned 100 XP in school A and 7 in school B was shown 7 while
+    acting as A. The user's own balance, from the wrong school.
+    """
+    stmt = select(model.balance_after).where(model.user_id == user_id)
+    stmt = (
+        stmt.where(model.organization_id.is_(None))
+        if organization_id is None
+        else stmt.where(
+            (model.organization_id.is_(None))
+            | (model.organization_id == organization_id)
+        )
+    )
     row = db.execute(
-        select(model.balance_after)
-        .where(model.user_id == user_id)
-        .order_by(model.created_at.desc(), model.id.desc())
-        .limit(1)
+        stmt.order_by(model.created_at.desc(), model.id.desc()).limit(1)
     ).scalar_one_or_none()
     return int(row or 0)
 
@@ -113,24 +127,50 @@ def granted_achievement_ids(
     return set(rows)
 
 
-def user_badges(db: Session, user_id: uuid.UUID) -> list[tuple]:
-    rows = db.execute(
+def user_badges(
+    db: Session, user_id: uuid.UUID, organization_id: uuid.UUID | None = None
+) -> list[tuple]:
+    """Badges this user holds **as visible in this tenant** (D-115).
+
+    A school's badge is the school's; platform badges (null) are everyone's.
+    """
+    stmt = (
         select(Badge, UserBadge)
         .join(UserBadge, UserBadge.badge_id == Badge.id)
         .where(UserBadge.user_id == user_id)
-        .order_by(UserBadge.awarded_at)
-    ).all()
-    return list(rows)
+    )
+    stmt = (
+        stmt.where(Badge.organization_id.is_(None))
+        if organization_id is None
+        else stmt.where(
+            (Badge.organization_id.is_(None))
+            | (Badge.organization_id == organization_id)
+        )
+    )
+    return list(db.execute(stmt.order_by(UserBadge.awarded_at)).all())
 
 
-def user_achievements(db: Session, user_id: uuid.UUID) -> list[tuple]:
-    rows = db.execute(
+def user_achievements(
+    db: Session, user_id: uuid.UUID, organization_id: uuid.UUID | None = None
+) -> list[tuple]:
+    """Achievements this user holds as visible in this tenant (D-115)."""
+    stmt = (
         select(Achievement, UserAchievement)
-        .join(UserAchievement, UserAchievement.achievement_id == Achievement.id)
+        .join(
+            UserAchievement,
+            UserAchievement.achievement_id == Achievement.id,
+        )
         .where(UserAchievement.user_id == user_id)
-        .order_by(UserAchievement.awarded_at)
-    ).all()
-    return list(rows)
+    )
+    stmt = (
+        stmt.where(Achievement.organization_id.is_(None))
+        if organization_id is None
+        else stmt.where(
+            (Achievement.organization_id.is_(None))
+            | (Achievement.organization_id == organization_id)
+        )
+    )
+    return list(db.execute(stmt.order_by(UserAchievement.awarded_at)).all())
 
 
 def completed_levels_count(db: Session, user_id: uuid.UUID) -> int:

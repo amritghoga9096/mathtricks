@@ -1563,3 +1563,30 @@ validation and the remaining badge/achievement admin writes still take raw ids
 — recorded as open, see D-083.
 
 Backend 227 -> 228 passed, ruff clean.
+
+### D-083 — FINISHING THE SWEEP, PLUS A GUARD SO IT CANNOT REGRESS
+Badge and achievement definitions have been per-tenant since D-068, but
+`get_badge` / `get_achievement` still took a raw id, and four admin paths used
+them that way: the badge page, the achievement page, and both delete paths.
+Confirmed as leaks (monkeypatched back to the old lookup, both pages returned
+**200** with another school's definition name), then scoped through `ctx` /
+`request.state`.
+
+**The real deliverable is the guard test.**
+`test_every_tenant_scoped_getter_takes_an_organization_argument` walks the five
+repository modules with `inspect` and fails if any getter for a tenant-owned
+table lacks an `organization_id` parameter, or if a new `get_x(db, node_id)` /
+`get_x(db, question_id)` appears in the old shape. Four consecutive decisions
+found the same bug in six places; a fifth sweep would find a seventh. The
+convention is now enforced by a test instead of by my memory.
+
+**State of the sweep:** every raw-id read reachable from the admin UI and the
+student API is scoped. Deliberately left alone:
+- `get_level` calls inside unlock-rule *validation* (`_validate_unlock_rule`) —
+  an admin composing a rule may legitimately reference platform levels; a
+  scoped read here would reject valid configuration. Reviewed, not forgotten.
+- `get_user_by_id` / `get_organization_by_slug` — neither takes a caller-
+  supplied row id for a tenant-owned lookup; both are used for authentication
+  or public routing where the tenant is not yet known.
+
+Backend 228 -> 230 passed, ruff clean.

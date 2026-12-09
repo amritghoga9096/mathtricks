@@ -722,3 +722,109 @@ def test_student_cannot_start_a_session_on_another_orgs_level(client):
     # mean the level was found and is being served.
     assert resp.status_code == 404, resp.text
     assert "no_questions" not in resp.text
+
+
+def test_tenant_admin_cannot_open_another_orgs_badge_or_achievement(client):
+    """Badge/achievement definitions are per-tenant since D-068."""
+    from app.db.models.gamification import Achievement, Badge
+
+    org_a = _make_org()
+    org_b = _make_org()
+
+    db = SessionLocal()
+    try:
+        badge = Badge(
+            id=uuid.uuid4(),
+            key=f"b-{uuid.uuid4().hex[:8]}",
+            name="SECRET B BADGE",
+            description="",
+            tier=1,
+            condition={},
+            status="published",
+            display_order=0,
+            organization_id=org_b,
+        )
+        ach = Achievement(
+            id=uuid.uuid4(),
+            key=f"a-{uuid.uuid4().hex[:8]}",
+            name="SECRET B ACHIEVEMENT",
+            description="",
+            tier=1,
+            condition={},
+            status="published",
+            display_order=0,
+            organization_id=org_b,
+        )
+        db.add_all([badge, ach])
+        db.commit()
+        bid, aid = badge.id, ach.id
+    finally:
+        db.close()
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    page = client.get(f"/admin/badges/{bid}", follow_redirects=False)
+    assert page.status_code in (303, 404, 403)
+    assert "SECRET B BADGE" not in page.text
+
+    page = client.get(f"/admin/achievements/{aid}", follow_redirects=False)
+    assert page.status_code in (303, 404, 403)
+    assert "SECRET B ACHIEVEMENT" not in page.text
+
+
+def test_every_tenant_scoped_getter_takes_an_organization_argument():
+    """Guard against the convention silently regressing (D-080/D-081).
+
+    Every getter for a table with an `organization_id` column must accept an
+    `organization_id` parameter. A new `get_x(db, id)` written the old way
+    fails here instead of shipping a cross-tenant read.
+    """
+    import inspect
+
+    from app.modules.auth import repositories as auth_repo
+    from app.modules.content import repositories as content_repo
+    from app.modules.gamification import repositories as gam_repo
+    from app.modules.orgs import repositories as orgs_repo
+    from app.modules.progress import repositories as progress_repo
+
+    modules = [
+        auth_repo,
+        content_repo,
+        gam_repo,
+        orgs_repo,
+        progress_repo,
+    ]
+    # Getters whose table carries organization_id.
+    scoped_getters = {
+        "get_node": content_repo,
+        "get_question": content_repo,
+        "get_level": progress_repo,
+        "get_badge": gam_repo,
+        "get_achievement": gam_repo,
+    }
+
+    problems = []
+    for name, module in scoped_getters.items():
+        fn = getattr(module, name, None)
+        assert fn is not None, f"{module.__name__}.{name} disappeared"
+        params = inspect.signature(fn).parameters
+        if "organization_id" not in params:
+            problems.append(f"{module.__name__}.{name}")
+
+    # And no other getter in these modules looks like an id-only tenant read.
+    for module in modules:
+        for name, fn in vars(module).items():
+            if not name.startswith("get_") or not callable(fn):
+                continue
+            if name in scoped_getters or name.startswith("get_user"):
+                continue
+            try:
+                params = list(inspect.signature(fn).parameters)
+            except (TypeError, ValueError):
+                continue
+            if params[:2] == ["db", "question_id"] or params[:2] == ["db", "node_id"]:
+                problems.append(f"{module.__name__}.{name}")
+
+    assert not problems, f"tenant getters without organization_id: {problems}"

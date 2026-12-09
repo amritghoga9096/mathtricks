@@ -243,7 +243,9 @@ def level_detail(
             lid = uuid.UUID(level_id)
         except ValueError:
             return _redirect("/admin/levels")
-        level = repo.get_level(db, lid)
+        level = repo.get_level(
+            db, lid, getattr(request.state, "organization_id", None)
+        )
         if level is None:
             return _redirect("/admin/levels")
         prereq_ids = set(repo.get_prereq_ids(db, lid))

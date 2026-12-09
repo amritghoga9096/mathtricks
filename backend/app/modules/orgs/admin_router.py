@@ -161,7 +161,11 @@ def org_detail(
     oid = _uid(org_id)
     db = SessionLocal()
     try:
-        org = repo.get_organization(db, oid)
+        # Tenant staff may only open their own org; platform staff (no org
+        # state) may open any. Otherwise this page is an org-enumeration
+        # oracle that leaks other schools' names and member lists (D-080).
+        acting_org = getattr(request.state, "organization_id", None)
+        org = None if (acting_org and acting_org != oid) else repo.get_organization(db, oid)
         if org is None:
             raise AppError(404, "not_found", "Organization not found")
         members = [

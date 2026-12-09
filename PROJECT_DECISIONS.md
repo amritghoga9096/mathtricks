@@ -1486,3 +1486,40 @@ went through endpoints that happened to scope by org already. Attack tests are
 worth writing even when you are sure they will pass — especially then.
 
 Backend 220 -> 224 passed, ruff clean.
+
+### D-081 — THE SAME HOLE, THREE MORE TIMES
+D-080 fixed `get_node`. Before moving on I swept every other repository getter
+that takes a raw id from the URL, and wrote an attack for each. Three more
+leaked:
+
+| page | before fix | after |
+|------|-----------|-------|
+| `/admin/questions/{uuid}` | **200 + the statement text** | 303 out |
+| `/admin/levels/{uuid}` | **200 + the level name** | 303 out |
+| `/admin/orgs/{uuid}` | **200 + another school's name and member list** | 404 |
+
+`get_question`, `get_level` and `get_organization` all filtered on the id
+alone. The question one is the worst of the three: a question row carries
+`answer`, so a foreign statement was not the only thing on the page.
+
+The patterns are the same as D-080 and that is the finding: **this was a
+missing convention, not three independent bugs.** Every "fetch by id" helper
+defaulted to "no scoping" because the original single-tenant code had no
+tenant to scope to. Adding `organization_id` to the first one and stopping
+would have left the convention broken.
+
+**A test that does not fail is not a test.** The question attack initially
+passed against unfixed code — `_question()` in the fixture forgot
+`organization_id=org`, so the row was *platform* content and every tenant was
+entitled to it. I re-ran the three attacks with the scoping monkeypatched back
+to the old behaviour and confirmed they turn 303/404 into 200. Worth doing
+every time: an attack test that passes on the first run is a claim that needs
+checking, not a result. (The `/admin/orgs` one returned 404 either way in that
+run because `org_dep` already refuses the page; the assertion on the school
+name is what makes it meaningful.)
+
+**Fixed:** `get_question(db, id, organization_id)`,
+`get_level(db, id, organization_id)`, and the org page now refuses to open any
+org other than the acting one unless the caller is platform staff.
+
+Backend 224 -> 227 passed, ruff clean.

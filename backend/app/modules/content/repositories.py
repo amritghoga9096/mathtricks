@@ -80,9 +80,24 @@ def questions_in_node(
     return list(db.execute(stmt).scalars().all())
 
 
-def get_question(db: Session, question_id: uuid.UUID) -> Question | None:
-    return db.execute(
-        select(Question).where(
-            Question.id == question_id, Question.deleted_at.is_(None)
+def get_question(
+    db: Session, question_id: uuid.UUID, organization_id: uuid.UUID | None = None
+) -> Question | None:
+    """Question by id, scoped to platform content or [organization_id] (D-080).
+
+    Same hole as `get_node`: the admin question pages fetched by raw uuid, so
+    any tenant admin could read another school's question statement.
+    """
+    stmt = select(Question).where(
+        Question.id == question_id, Question.deleted_at.is_(None)
+    )
+    if organization_id is None:
+        stmt = stmt.where(Question.organization_id.is_(None))
+    else:
+        stmt = stmt.where(
+            or_(
+                Question.organization_id.is_(None),
+                Question.organization_id == organization_id,
+            )
         )
-    ).scalar_one_or_none()
+    return db.execute(stmt).scalar_one_or_none()

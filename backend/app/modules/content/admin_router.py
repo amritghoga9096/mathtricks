@@ -608,7 +608,9 @@ def question_detail(request: Request, question_id: str, error: str | None = None
             qid = uuid.UUID(question_id)
         except ValueError:
             return _redirect("/admin/questions")
-        question = get_question(db, qid)
+        question = get_question(
+            db, qid, getattr(request.state, "organization_id", None)
+        )
         if question is None:
             return _redirect("/admin/questions")
         ctx = _question_form_ctx(db, question)

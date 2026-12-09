@@ -76,6 +76,58 @@ def _login(client, email: str) -> str:
     return resp.json()["access_token"]
 
 
+def _question(node_id, *, prompt: str, org: uuid.UUID | None = None) -> uuid.UUID:
+    from app.db.models.content import Question
+
+    db = SessionLocal()
+    try:
+        q = Question(
+            id=uuid.uuid4(),
+            node_id=node_id,
+            type="mcq",
+            statement=prompt,
+            answer={"value": 4},
+            options=[{"key": "a", "text": "3"}, {"key": "b", "text": "4"}],
+            difficulty="beginner",
+            marks=1,
+            scoring={"mode": "exact"},
+            status="published",
+            language="en",
+            content_version=1,
+            organization_id=org,
+            source="platform",
+            meta={},
+        )
+        db.add(q)
+        db.commit()
+        return q.id
+    finally:
+        db.close()
+
+
+def _level(*, org: uuid.UUID | None, title: str, node_id: uuid.UUID | None = None) -> uuid.UUID:
+    from app.db.models.progress import Level
+
+    if node_id is None:
+        node_id = _node(org=org, title=f"level host {title}")
+    db = SessionLocal()
+    try:
+        lv = Level(
+            id=uuid.uuid4(),
+            node_id=node_id,
+            name=title,
+            display_order=0,
+            question_count=1,
+            min_accuracy_pct=0,
+            organization_id=org,
+        )
+        db.add(lv)
+        db.commit()
+        return lv.id
+    finally:
+        db.close()
+
+
 def _admin_ui_login(client, email: str) -> None:
     """HTML form login — this is what sets the `admin_session` cookie."""
     resp = client.post(
@@ -603,3 +655,47 @@ def test_student_cannot_read_another_orgs_practice_session(client):
     assert client.post(
         f"/api/v1/progress/sessions/{session_id}/complete", headers=headers
     ).status_code == 404
+
+
+def test_tenant_admin_cannot_open_another_orgs_question_in_the_admin_ui(client):
+    """Question/level/badge pages had the same raw-uuid fetch as nodes."""
+    org_a = _make_org()
+    org_b = _make_org()
+    foreign_node = _node(org=org_b, title="B node holding a question")
+    qid = _question(foreign_node, prompt="SECRET B QUESTION PROMPT", org=org_b)
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    page = client.get(f"/admin/questions/{qid}", follow_redirects=False)
+    assert page.status_code == 303
+    assert "SECRET B QUESTION PROMPT" not in page.text
+
+
+def test_tenant_admin_cannot_open_another_orgs_level_in_the_admin_ui(client):
+    org_a = _make_org()
+    org_b = _make_org()
+    lid = _level(org=org_b, title="SECRET B LEVEL")
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    page = client.get(f"/admin/levels/{lid}", follow_redirects=False)
+    assert page.status_code == 303
+    assert "SECRET B LEVEL" not in page.text
+
+
+def test_tenant_admin_cannot_open_another_org_in_the_admin_ui(client):
+    """`/admin/orgs/{uuid}` should not be an org-enumeration oracle."""
+    org_a = _make_org()
+    org_b = _make_org()
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    page = client.get(f"/admin/orgs/{org_b}", follow_redirects=False)
+    assert page.status_code in (303, 403, 404)
+    assert "SECRET B SCHOOL" not in page.text

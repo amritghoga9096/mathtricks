@@ -1408,6 +1408,7 @@ admin editor so copy ships without a deploy.
 | D-078 | Phase 18 scope: RLS + attack tests (roadmap) | ✅ Approved-by-default |
 | D-079 | RLS implemented + tested as restricted role (220 passed) | ✅ Implemented |
 | D-080 | Attack tests found admin-UI cross-tenant hole; fixed both layers (224 passed) | ✅ Implemented |
+| D-081 | Same hole in questions/levels/orgs; convention fixed, attacks proven to discriminate (227 passed) | ✅ Implemented |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

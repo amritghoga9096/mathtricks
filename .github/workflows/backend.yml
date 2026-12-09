@@ -103,8 +103,17 @@ jobs:
           alembic downgrade base
           alembic upgrade head
       - name: RLS policies survived the round trip
+        # `DATABASE_URL` is a SQLAlchemy URL (postgresql+psycopg://...), which
+        # psql cannot parse. It has to be converted before use — otherwise psql
+        # exits non-zero, `count` is empty, and `test "" -eq 12` fails with
+        # exit 2, which reads in the log like "RLS policies disappeared".
         run: |
-          count=$(psql "$DATABASE_URL" -tAc \
+          PSQL_URL="${DATABASE_URL/postgresql+psycopg:/postgresql:}"
+          count=$(psql "$PSQL_URL" -tAc \
             "select count(*) from pg_policies where policyname='tenant_isolation'")
           echo "tenant_isolation policies: $count"
+          if [ -z "$count" ]; then
+            echo "::error::the policy query returned nothing — psql failed, not a migration problem"
+            exit 1
+          fi
           test "$count" -eq 12

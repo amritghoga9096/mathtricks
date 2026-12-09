@@ -476,7 +476,12 @@ def start_session(
             raise AppError(400, "invalid_request", "node_id is required")
         from app.modules.content.repositories import get_node
 
-        if get_node(db, node_id) is None:
+        # Scope to the caller's tenant, like the level branch above (D-106).
+        # The old call passed no tenant, and `get_node(None)` means
+        # platform-only, so free practice on a school's own topic returned
+        # `not_found` — for members, online. The narrowed default was right;
+        # forgetting to widen it for a member was the bug.
+        if get_node(db, node_id, getattr(ctx, "organization_id", None)) is None:
             raise AppError(404, "not_found", "Topic not found")
         node_ids = repo.descendant_node_ids(db, node_id)
         available = repo.published_questions_in(db, node_ids)

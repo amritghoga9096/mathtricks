@@ -1427,6 +1427,16 @@ admin editor so copy ships without a deploy.
 | D-097 | Single-use tokens were a read-then-write race; now a conditional UPDATE (300 passed) | ✅ Verified |
 | D-098 | Login limiter: botnet bypass + shared-IP lockout fixed; account lockout recorded not fixed (305 passed) | ✅ Verified |
 | D-099 | Refresh rotation was the same guard-free claim; one token made two sessions (306 passed) | ✅ Verified |
+| D-101 | A TOTP code could be replayed — same code, two live session families, on both MFA entry points (313 passed) | ✅ Verified |
+| D-102 | Invite page was an account-existence oracle by timing (12.8x); message was generic, the work was not (316 passed) | ✅ Verified |
+| D-103 | Invite page showed one org/role and `accept_invite` joined another (D-096's other half); page now agrees with the action (321 passed) | ✅ Verified |
+| D-104 | Password reset only spent the presented link — an attacker's older link re-took the account after recovery (326 passed) | ✅ Verified |
+| D-105 | Offline sync resolved levels with no tenant — a school's own level was `not_found` via sync while the online path returned 201 (330 passed) | ✅ Verified |
+| D-106 | Free practice ignored the tenant in the branch next to D-105's — a member got 404 on their own school's topic, online (335 passed) | ✅ Verified |
+| D-107 | Admin write routes weren't bound to the caller's tenant — an org owner could invite/suspend/re-role another school (340 passed) | ✅ Verified |
+| D-108 | Tenant switcher absent from the dashboard (gate never set `admin_user`); its no-JS fallback 500'd and was the only admin page with unescaped HTML (347 passed) | ✅ Verified |
+| D-109 | A crash mid-send left the outbox row `sending` forever — verification/reset mail lost silently; stale claims now requeued (352 passed) | ✅ Verified |
+| D-108b | Tenant-switcher page moved from concatenated HTML to a Jinja template — removes the class, not just the instance (354 passed) | ✅ Verified |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

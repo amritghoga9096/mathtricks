@@ -439,6 +439,34 @@ def consume_auth_token(db: Session, token: AuthToken) -> bool:
     return True
 
 
+def consume_auth_tokens_for_purpose(
+    db: Session, user_id: uuid.UUID, purpose: str
+) -> int:
+    """Spend every live token of one purpose for a user. Returns how many.
+
+    Used when a password actually changes (D-104): reset links are mailed out
+    one per request, several can be outstanding at once, and a password reset
+    is supposed to end the attacker's access to the account. Consuming only the
+    token that was presented left the others alive, so a second link from the
+    same mailbox — the one the attacker had already taken — still worked
+    *after* the account owner had reset their password.
+
+    Conditional on `used_at IS NULL`, like `consume_auth_token`: re-running it
+    is harmless and a concurrently-consumed row is not double-counted.
+    """
+    result = db.execute(
+        update(AuthToken)
+        .where(
+            AuthToken.user_id == user_id,
+            AuthToken.purpose == purpose,
+            AuthToken.used_at.is_(None),
+        )
+        .values(used_at=_now())
+        .execution_options(synchronize_session=False)
+    )
+    return int(result.rowcount or 0)
+
+
 # --- MFA ---
 
 def set_mfa_secret(db: Session, user: User, ciphertext: bytes, nonce: bytes) -> None:

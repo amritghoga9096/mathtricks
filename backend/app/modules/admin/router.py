@@ -136,7 +136,7 @@ def login_submit(
                 raise AppError(403, "forbidden", "Not an admin account")
             from app.modules.admin.sessions import verify_mfa_and_issue
 
-            cookie_value, family_id = verify_mfa_and_issue(user, code or "")
+            cookie_value, family_id = verify_mfa_and_issue(db, user, code or "")
         else:
             user = repo.get_user_by_email(db, email)
             if user is None:
@@ -202,7 +202,12 @@ def logout(request: Request):
 # Dashboard
 # --------------------------------------------------------------------------
 
-@router.get("/admin/", dependencies=[Depends(get_admin_user)])
+# Every admin role holds `users.view` (0002 seed), so this is the permission
+# that means "may land on the admin home". `get_admin_user` alone was wrong
+# for a different reason: it never sets `request.state.admin_user`, and
+# `admin_scope` bails out without that attribute — so the tenant switcher
+# silently vanished from the one page everyone starts on (D-108).
+@router.get("/admin/", dependencies=[Depends(require_admin_permission("users.view"))])
 def dashboard(request: Request):
     db = SessionLocal()
     try:

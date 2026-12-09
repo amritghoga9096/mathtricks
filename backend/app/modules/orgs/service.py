@@ -341,13 +341,22 @@ def invite_headline(db: Session, token: str) -> dict | None:
 
     Takes the caller's session (no hidden connection) and reads only what the
     page shows; it never mutates and never consumes the token.
+
+    Resolved through `_member_for_invite` on the token's own organization, not
+    `_member_awaiting_invite` (D-103). The latter returns the *most recent*
+    pending membership, so with two live invitations this page named one org
+    and `accept_invite` joined another — the token for org A showed "Join org
+    B" and then made the person a member of org A, in this case in a higher
+    role than the one displayed. A page that misstates what someone is
+    agreeing to is not a cosmetic bug; D-096 fixed the join and left the
+    sentence describing it wrong.
     """
     row = auth_repo.get_auth_token(db, hash_opaque_token(token), "org_invite")
     if row is None or row.used_at is not None:
         return None
     if row.expires_at <= _now():
         return None
-    member = _member_awaiting_invite(db, row.user_id)
+    member = _member_for_invite(db, row.user_id, row.organization_id)
     if member is None:
         return None
     org = repo.get_organization(db, member.organization_id)

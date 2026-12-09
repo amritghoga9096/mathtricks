@@ -292,7 +292,14 @@ def mfa_challenge(db: Session, data: dict, ctx: RequestContext) -> dict:
     if not roles.intersection(PRIVILEGED_ROLES):
         raise AppError(403, "not_privileged", "This account cannot use the admin login")
     secret = decrypt_secret(user.mfa_secret_ciphertext, user.mfa_secret_nonce)
-    if not pyotp.TOTP(secret).verify(data["code"], valid_window=1):
+    from app.modules.auth import mfa as mfa_guard
+
+    # Single-use (D-101): the code is spent here, so a replay of the same
+    # digits — or of the same 5-minute `mfa_token` — cannot mint a second
+    # session family.
+    if not mfa_guard.verify_single_use(
+        db, user_id=user.id, secret=secret, code=data["code"]
+    ):
         write_audit(
             action="auth.mfa_failed",
             actor_user_id=str(user.id),
@@ -465,6 +472,11 @@ def reset_password(db: Session, token: str, new_password: str, ctx: RequestConte
     if user is None or user.status != "active":
         raise AppError(400, "invalid_token", "This reset link is invalid or expired")
     repo.set_password_hash(db, user, hash_password(new_password))
+    # Spend every other outstanding reset link too (D-104). Only the presented
+    # token was consumed before, so a second link from the same mailbox — one
+    # already in an attacker's hands — still worked after the owner had
+    # recovered the account, and could set the password straight back.
+    repo.consume_auth_tokens_for_purpose(db, user.id, "password_reset")
     repo.revoke_all_for_user(db, user.id)  # kill all sessions on reset
     db.commit()
     write_audit(

@@ -2273,3 +2273,605 @@ handling) · email outbox (`FOR UPDATE SKIP LOCKED`). Not every guard-free write
 is a bug; most are covered by a constraint, which is the better place for it.
 
 Backend 305 -> 306 passed, ruff clean.
+
+---
+
+## D-101 — An MFA code is a one-time password (Phase 21)
+
+**Found by an attack, not by reading code.** Phase 20 left a list of leads; the
+first one ("admin login/MFA challenge replay") was written down as a suspicion.
+Turning it into an HTTP request took four minutes and it worked on the first
+try:
+
+```
+TOTP code: 943874
+admin login: 200 mfa_required: True
+challenge #1 (legit):                200  session family issued: True
+challenge #2 (SAME code replayed):   200  session family issued: True
+replayed session can call /auth/me:  200
+```
+
+The same six digits, with the same `mfa_token`, minted a second *independent*
+session family. Not a reuse of the first session — a fresh one, which the
+replayed holder then owns.
+
+**Why the hole existed.** Both entry points asked the only question they knew
+to ask:
+
+```python
+if not pyotp.TOTP(secret).verify(code, valid_window=1):
+    raise AppError(401, ...)
+```
+
+That is "is this code correct", and the answer stays yes for about 90 seconds
+(the step plus a neighbour either side). Nothing anywhere recorded that a given
+code had been *spent*, and the `mfa_pending` token lives 5 minutes, so the
+window for replay was the whole of it. A one-time password that can be used
+more than once is a password.
+
+The attack this enables is boring rather than exotic: shoulder-surf the code,
+or read it with a browser extension, or relay it through a phishing proxy and
+keep a copy. MFA's promise is that a stolen code is worthless once used. Here
+it was worth a session, and could be used again.
+
+**Fixed** with `mfa_used_steps`, primary key `(user_id, step)`. Claiming a step
+is an `INSERT` that can only succeed once, so the database — not the process —
+decides. That mattered: an in-memory set would have been a one-line fix and
+wrong the moment the app runs more than one worker, which it does in
+production. Same shape as D-097/D-099, deliberately: a security claim should
+live somewhere that survives being wrong about the deployment.
+
+Which step a code belongs to is identified before spending it (`totp.at(...)`
+over the same three steps `valid_window=1` allows), because spending the
+*current* step when the caller sent the *previous* one would leave the current
+step free and would reject a perfectly legitimate login a step later.
+
+**Both entry points go through one module** (`app/modules/auth/mfa.py`):
+`/api/v1/auth/admin/mfa/challenge` and the admin website login
+(`admin/sessions.verify_mfa_and_issue`). Two copies of a security check is how
+one of them gets forgotten; the phase that finds a bug in copy A usually finds
+it still in copy B six months later.
+
+**A fix that would have passed its own test and done nothing.** The admin
+website route never commits its request session — `issue_admin_session` opens
+its own. Putting the claim on the caller's session therefore rolled it back on
+close: replay stayed possible in the code that "fixed" it. Caught by reverting
+the commit and watching the website test fail on its own:
+
+```
+--- claim removed entirely ---      4 failed  (API + web + row + shared-guard)
+--- commit removed, claim kept ---  1 failed  (shared-guard/web test only)
+--- both restored ---               0 failed
+```
+
+The middle line is the useful one. It says the `db.commit()` is load-bearing,
+and that the test notices the difference between "the code looks right" and
+"the code works". 7 tests added; backend 306 → 313 passed, ruff clean.
+
+**Not fixed here, deliberately:** the MFA *setup/enable/disable* codes use the
+same `valid_window=1` check with no single-use rule. Replaying one of those
+re-runs an operation the account owner already performed on themselves, so the
+impact is a repeated no-op rather than a new session — recorded in
+SECURITY_REVIEW §5 instead of bundled in, because mixing "grants a session" and
+"confirms a setting" in one change makes both harder to review.
+
+---
+
+## D-102 — The invite page's generic message was honest; its clock was not (Phase 21)
+
+**Second attack of the phase, second lead from the Phase 20 list.** The invite
+landing page (`/invite`) asks for the invitee's email and password on the page
+itself, and its docstring states the constraint plainly:
+
+> Deliberately generic failure text: this page must not become an
+> account-existence oracle for a token someone else's mail carried.
+
+The text is generic. The status code is generic. The HTML is byte-identical.
+So the comment was true and the protection was absent anyway:
+
+```
+REAL  account, wrong password:  median 113.12 ms
+GHOST account, same password:   median   8.83 ms
+DELTA = 104.29 ms   RATIO = 12.8x
+```
+
+Argon2 only runs when there is a hash to verify. An address with no account
+skips the expensive step entirely and answers in template-render time. One
+request per candidate sorts a list of addresses into "has an account" and "does
+not" — and no valid invitation token is needed, because the password check runs
+before the token is consulted (`test_a_wrong_invite_token_does_not_leak_the_account_either`
+pins this).
+
+**Fixed** with the equaliser that already exists for exactly this reason:
+`auth_service._timing_dummy_verify`. Login and admin login both
+call it on an unknown address; this page was the one credential path that had
+the comment and not the call. After: median 154 ms vs 134 ms, ratio 1.1x.
+
+**The lesson is about a class of bug, not this page.** "Generic error message"
+is the standard mitigation for enumeration and it only addresses the *response*.
+Every place that branches on existence still has to make the *work* the same.
+The cheapest way to audit that is to grep for the message and check each site
+actually reaches the equaliser — which is how this was found, by reading the
+comment and looking for the line that should have followed it.
+
+**Where else the question was asked and answered "no":** `forgot-password`,
+`resend-verification`, `login`, `register`, and `admin/login` all equalise (the
+first four were verified byte-identical and timing-equal in Phase 20; the last
+uses its own dummy hash). No other branch-on-existence path without an equaliser
+was found by grepping the auth surface.
+
+3 tests added. Backend 313 → 316 passed, ruff clean.
+
+---
+
+## D-103 — The invitation page must describe the invitation it accepts (Phase 21)
+
+**Third defect, and the first one found by re-reading my own earlier fix.** D-096
+established that an invite token is authoritative about its organization:
+`accept_invite` resolves the membership through
+`_member_for_invite(row.user_id, row.organization_id)`. The phase added a
+migration, a column, `RLS_EXEMPT` reasoning and six tests — and changed one of
+the two places that resolve this membership. The landing page kept calling
+`_member_awaiting_invite`, the "most recent pending" lookup that D-096 had just
+declared wrong.
+
+With two live invitations (org A as teacher, then org B as student):
+
+```
+token A headline -> org='Org-D0Aa5224B4' role='student'   (that is org B)
+token A SHOULD show: Org-09Daeaa3D5 / teacher
+accept(token A) actually joined: org A, role 'teacher'
+```
+
+The page said **"Join Org B as a student."** The person typed their password
+into that page. They became a **teacher in Org A**. This is a consent failure
+and the role direction makes it an understatement: the page promised *less*
+access than was granted, in a *different* organization. D-096 fixed the join and
+left the sentence describing the join wrong, so the fix made the product safer
+and the UI more misleading at the same time.
+
+**Fixed** by using the same lookup on both paths. The test asserts the
+invariant directly — *the page never disagrees with what accepting does* — rather
+than re-listing the expected org and role. That phrasing is the point: D-096
+tested only the half it changed, which is exactly why the other half drifted.
+
+**The reusable lesson (now the second time this phase).** A fix is not "the
+code that computes X is corrected"; it is "every caller of X agrees". D-101 had
+the same shape in miniature — two MFA entry points, one fixed and one forgotten
+until both were routed through a single module. When a phase changes *meaning*
+(scoping a token to an org, making a code single-use), the audit is over
+**readers**, not over the function that was edited. Grep the old helper's name
+after replacing it; if it still has callers, the phase is not done.
+
+4 of 5 tests fail when the old lookup is restored to `invite_headline` only.
+5 tests added. Backend 316 → 321 passed, ruff clean.
+
+---
+
+## D-104 — A password reset must spend every outstanding reset link (Phase 22)
+
+**The defect, and why it is the worst of the five found so far.** Requesting a
+reset mints a new token and leaves earlier ones live for their full hour — that
+part is right, a double-click should not break the first email. What was missing
+was the other end: completing a reset spent *one* token.
+
+```
+forgot #1 -> token1        (attacker has mailbox access, or took the link)
+forgot #2 -> token2        (victim notices, requests a reset, uses it)
+reset with token2: 200     -> victim's password is New-Pass-1
+ATTACKER's older token1 used AFTER that: 200
+  -> attacker password now works: 200
+  -> victim's password still works: 401
+```
+
+The recovery did not recover. The attacker set a third password with a link
+they already held and put the victim back out of their own account — while the
+victim believed the incident was closed. Every other defect this project has
+found costs an attacker time or a session; this one makes the *remedy* the
+attack, and it silently undoes the one action a user is told to take after a
+compromise.
+
+**Fixed** by spending every unconsumed `password_reset` token for that user, in
+the same transaction as the password change
+(`repo.consume_auth_tokens_for_purpose`). Deliberately **not** fixed by
+invalidating older links at mint time: that punishes the ordinary two-emails
+case to defend a case the completion path can defend properly.
+
+**Four neighbours probed and found correct** — this phase's value is partly
+knowing what *not* to change:
+
+1. **`logout-all` reaches everything.** Three API sessions: all three 401 after,
+   refresh also 401. And it reaches the separate admin-web system: the cookie
+   session drops to 303 and can no longer write. The two credential systems
+   share `refresh_tokens`, so a single `revoke_all_for_user` covers both.
+2. **A password reset invalidates the admin website cookie** too — same
+   mechanism, verified by attempting an admin write after the reset.
+3. **MFA survives a reset.** An admin with TOTP enabled: the reset succeeds, the
+   secret is untouched, and the next admin login answers `mfa_required: True`
+   with no access token. Recovery is not a path around the second factor.
+4. **Existing single-use rules hold**: expired reset token → 400 (from the SQL
+   predicate, not just the Python guard), and replaying one token → 200 then
+   400.
+
+**Left alone on purpose:** a *new* reset request still does not kill the older
+unused link (deliberate, above); and a password reset does **not** spend
+outstanding *invite* tokens — an invitation is the inviter's intent, not the
+invitee's credential, and destroying it because someone reset their password
+would cancel other people's work for no security gain.
+
+5 tests added; the two reproduction tests fail when the fix is reverted, while
+the three "already correct" assertions pass either way — which is what makes
+them worth having. Backend 321 → 326 passed, ruff clean.
+
+---
+
+## D-105 — Offline sync resolved content in the wrong tenant (Phase 23)
+
+**First defect outside the auth surface**, after three phases of auth work. The
+brief was breadth: sync, gamification, admin CRUD.
+
+**The defect.** `progress.start_session` scopes level lookups by the request's
+active tenant:
+
+```python
+level = repo.get_level(db, level_id, getattr(ctx, "organization_id", None))
+```
+
+and `repo.get_level` with `None` matches **only** platform content
+(`Level.organization_id IS NULL`). That is the right fail-closed default. The
+online route passes the context; the offline route did not:
+
+```python
+session = progress.start_session(db, user, ..., source="offline")   # no ctx
+```
+
+so a school's own level was unreachable through sync:
+
+```
+online  POST /api/v1/progress/sessions {"mode":"level","level_id":<school level>} -> 201
+offline same level via POST /api/v1/sync/events                                   -> rejected not_found
+```
+
+The app shows per-event `rejected` as "couldn't sync". A student inside a school
+could start a level in the app and it worked, but the same level answered while
+offline never synced. Platform content was unaffected, which is exactly why it
+survived four phases of testing: every test and every manual check used platform
+levels.
+
+**Not a cross-tenant leak, and worth saying so.** Passing `None` *narrows* to
+platform-only; it does not widen to another tenant's rows. So this is a
+functional gap, not a security hole. Classification matters: calling it a
+vulnerability would be the same overclaim D-098 caught earlier, and it would
+have pushed the fix toward "add a permission check" when the actual bug was a
+forgotten argument.
+
+**Fixed** by threading the request context from the sync route through
+`ingest_batch` → `_ingest_one` → `_handle_attempt` → `start_session`, the same
+context the online route passes. `ctx` stays optional on the service functions
+so direct callers keep working; the HTTP route always supplies it.
+
+**The tests assert symmetry, not statuses.** "The offline path accepts what the
+online path accepts" and, crucially, "the offline path *refuses* what the online
+path refuses" — the second one stops the fix from degrading into "offline
+ignores tenancy". A third test pins platform content (the case that never broke),
+and a fourth pins that unlock rules still apply offline.
+
+**A wrong test caught by being suspicious of a pass.** My first lock test
+created a `level_prerequisites` edge and expected `level_locked`. It passed
+without the lock existing (`processed`) — because `_is_unlocked` reads
+`level.unlock_rule`, not the edge table; the edge alone means nothing. The
+fixture was wrong, not the code. Recorded because "the test passed" is not
+evidence when the test is what's broken, and this one failed *loudly* only
+because it asserted `rejected` rather than `processed`.
+
+4 tests added; 2 fail when the context threading is reverted, and the two
+"already correct" assertions pass either way. Backend 326 → 330 passed, ruff
+clean. Phase 23 continues: gamification and admin CRUD are next.
+
+---
+
+## D-106 — Free practice ignored the tenant, in the branch next to the fixed one (Phase 23)
+
+**Found by following D-105 one line further instead of stopping at the fix.**
+`start_session` has two branches. The level branch scopes its lookup to the
+caller's tenant; the free-practice branch did not:
+
+```python
+# level branch
+level = repo.get_level(db, level_id, getattr(ctx, "organization_id", None))
+
+# free branch  <- D-106
+if get_node(db, node_id) is None:      # no tenant => platform-only
+    raise AppError(404, "not_found", "Topic not found")
+```
+
+`get_node(None)` matches platform content only — the correct fail-closed
+default — so, like D-105, this was never a leak. It meant a school member could
+not practise a topic their own school had published:
+
+```
+FREE practice on an ORG topic (online, member): 404 not_found
+```
+
+Worse than D-105 in one respect: this one was reachable **online**, and the
+content browser listed the topic as available. The UI offered it and the API
+refused it.
+
+**Fixed** by passing the active tenant, mirroring the sibling branch immediately
+above. Two branches of one function disagreeing about tenancy *is* the bug.
+
+**Why this is recorded separately rather than folded into D-105.** The first fix
+threaded `ctx` through the sync path. That change would have silently routed
+sync's free-practice branch into the same `not_found` — it would have fixed one
+path and left the other, which is the pattern D-103 already caught once. Testing
+the free branch *after* changing what it receives is the only way to notice.
+
+**The generalisable rule, now confirmed three times this project** (D-101's two
+MFA entry points, D-103's two membership lookups, D-105/D-106's two
+`start_session` branches): when a function takes a context that changes *which
+rows are visible*, audit **every branch inside it**, not only the branch the
+caller happened to be exercising. If two branches of one function look up
+"related content", they must receive the same scoping argument.
+
+5 tests added; 3 fail when the scoping is reverted, while "a non-member still
+cannot" and "platform content still works" pass either way — the two assertions
+that would catch an over-correction. Backend 330 → 335 passed, ruff clean.
+
+---
+
+## D-107 — Admin writes were not bound to the caller's tenant (Phase 23)
+
+**The only cross-tenant *write* found in this project so far.** Earlier tenant
+work (D-079–D-084, Phase 18) attacked isolation hard, and Phase 23's brief was
+the least-visited surface: admin CRUD.
+
+`require_admin_permission("org.manage")` answers one question — does this user
+hold `org.manage` *somewhere*. It does not bind the request to a tenant. The
+`org_detail` GET knew that and said so in a comment:
+
+```python
+# Tenant staff may only open their own org; platform staff (no org
+# state) may open any. Otherwise this page is an org-enumeration
+# oracle that leaks other schools' names and member lists (D-080).
+acting_org = getattr(request.state, "organization_id", None)
+org = None if (acting_org and acting_org != oid) else repo.get_organization(db, oid)
+```
+
+None of the **six write routes beside it** had the equivalent. An `org_owner` of
+school A:
+
+```
+POST /admin/orgs/<school B>/invite  ->  303  saved=Invitation+sent
+victim membership in TARGET org after attack: ('teacher', 'invited')
+```
+
+Reading school B's page was 404. Writing a member into it worked, with the
+audit line recording it as a normal invite. The same gap covered `status`
+(suspend another school), `plan`, `members`, and `members/{id}/role` — the last
+one meaning an org owner could change the **role of another school's member**.
+
+**Fixed** with one helper, `_assert_acting_org`, called by every org-scoped
+write: platform staff (no active tenant) act anywhere, tenant staff act only
+inside their own tenant. Refusal is **404, not 403** — a 403 would confirm the
+id belongs to a real organization, which is the enumeration D-080 was guarding
+against on the read side.
+
+**Why a helper and not five inline checks.** D-080's check was written inline in
+the GET and that is precisely why the POSTs never got one: the rule lived in a
+route, not in the code that all routes share. Now a route that forgets to call
+the helper is caught by a table-driven test that enumerates the write routes and
+asserts each refuses a foreign org — so the next route added fails in CI rather
+than in production.
+
+**Third instance of the same pattern in this project** (after D-101's two MFA
+entry points and D-103's two membership lookups, and D-105/D-106's two
+`start_session` branches): a rule applied to *one* of a pair. The recorded
+lesson is unchanged and now has a fourth data point — when a rule is about
+"which tenant/user does this affect", put it in a function every handler calls,
+never inline in the handler that happened to need it first.
+
+5 tests added; 3 fail when the guard is stubbed out, including the table-driven
+coverage test. Backend 335 → 340 passed, ruff clean.
+
+### Phase 23 sweep — what the rest of the admin surface already does right
+
+D-107 was found in `orgs/admin_router.py`, so the interesting follow-up question
+was whether the same shape existed in the other five admin routers. Probed as an
+`org_owner` of school A holding ids that belong to school B, with the tenant
+cookie pinned to A:
+
+| Surface | Attempted against another school | Result |
+|---|---|---|
+| `/admin/levels/{id}/publish`,`unpublish`,`delete` | y | `error=Level not found`, nothing changed |
+| `/admin/content/{id}/publish`,`delete` | y | `error=Node not found`, nothing changed |
+| `/admin/badges/{id}`, `/delete` | service → `get_badge(…, org)` | scoped |
+| `/admin/questions`, achievement routes | `_scoped_node` / `get_achievement(…, org)` | scoped |
+| `/admin/orgs/*` (6 writes) | y | **was open — D-107** |
+
+The reason the others were safe is worth recording, because it is the same
+lesson as D-107 stated positively: each of them fetches the object **through a
+tenant-aware getter inside the service** (`repo.get_level(db, id, org)`,
+`_scoped_node`, `repo.get_badge(db, id, org)`), so the check cannot be forgotten
+by a handler. The orgs router was the outlier — it took `org_id` from the URL and
+passed it straight to the service as the subject, with no getter in between.
+
+**Rule of thumb this phase settles:** a route that accepts an id from the URL
+must load the object through the same scoped getter used elsewhere before acting
+on it. If the id is the *subject* of the call rather than something looked up,
+that is the smell.
+
+---
+
+## D-108 — The tenant switcher: invisible on the dashboard, and unescaped where it did render (Phase 23)
+
+**Two defects on one feature**, found by chasing D-107's neighbourhood into
+`admin/switch_org.py`.
+
+**Defect 1 — the switcher was missing from the page everyone lands on.**
+`/admin/` was gated on `get_admin_user` alone. That dependency validates the
+cookie and returns the user, but unlike `require_admin_permission` it never sets
+`request.state.admin_user`, and `admin_scope` builds the switcher from exactly
+that attribute:
+
+```python
+user = getattr(request.state, "admin_user", None)
+if user is None:
+    return {"active_org": None, "org_options": []}
+```
+
+So a user in two schools got no switcher on the dashboard and had to navigate
+somewhere else before they could change tenant. The graceful degradation is
+correct for pages rendered outside the gate — what made the bug invisible is
+that it degrades to *nothing* rather than to an error.
+
+**Defect 2 — the no-JS fallback answered 500 to every request.** Same mistake,
+one level down: `/admin/switch-org` GET depends only on `get_admin_user` and
+read `request.state.admin_user.id` directly, so it raised `AttributeError`.
+Nothing links to it (`base.html`'s `<noscript>` shows a button; the `<select>`
+is what submits), so it was dead code that could not have worked if reached.
+
+**Defect 3 — that same page is the only admin page without autoescaping.**
+Every other admin page renders through Jinja. This one concatenates HTML:
+
+```python
+f'<button>{o.name}</button>'                                  # org name, raw
+f'<input type="hidden" name="next" value="{_safe_next(next)}">'  # attribute, raw
+```
+
+An organization name is admin-supplied text that reaches every other admin's
+browser, so raw interpolation there is **stored XSS inside the admin panel** —
+the exact class Phase 18 fixed in the CMS markdown renderer (D-082/T12), in the
+one place that does not go through the escaping template engine. `next` is
+equally unescaped and lands inside a `value="..."`, so a quote breaks out of the
+attribute.
+
+Neither of these was reachable through the UI, which is why they survived:
+one page is unlinked, the other failure is a silent omission.
+
+**Fixed:** dashboard gated on `require_admin_permission("users.view")` — held by
+every non-student role in the 0002 seed, so it means "may land on the admin
+home"; the fallback reads the injected dependency instead of the attribute; and
+all three interpolations are entity-escaped with `html.escape(..., quote=True)`.
+
+**Deliberately not fixed:** the fallback is still not linked from anywhere.
+Wiring it into the `<noscript>` block is a UI decision and the `<select>` already
+submits without JS via its `<noscript>` button. What is fixed is that it is no
+longer a 500 and no longer unescaped, so it is safe the day someone links it.
+
+**The lesson, which is about *where* a fix belongs.** D-107's guard went into a
+helper so no handler can forget it. This one goes further: the correct
+conclusion from "one page out of thirty concatenates HTML" is not "escape that
+page" but "no page should concatenate HTML". Left the string-building in place
+because it is self-contained and now escaped, and recorded that a Jinja
+`switch_org.html` is the real fix — the same reason the rest of the admin
+panel was right by default and this one was not.
+
+7 tests added; 6 fail when both fixes are reverted, including the 500. Backend
+340 → 347 passed, ruff clean.
+
+---
+
+## D-109 — A crash mid-send stranded the email forever (Phase 23)
+
+**Found in the email admin surface**, the last of the six admin routers.
+
+`drain` claims a row by committing `status="sending"` *before* calling SMTP, and
+only the `except` arm puts it back:
+
+```python
+row.status = "sending"; row.attempts += 1; db.commit()
+try:
+    sender.send(...)
+except Exception:
+    row.status = "queued"     # never runs if the process dies
+```
+
+The `except` arm covers exceptions. It does not cover the process ceasing to
+exist — `os._exit`, SIGKILL, a container eviction, a host reboot, a worker
+restart during the call. Then:
+
+```
+after a crash mid-send, status = sending (orphan)
+drain summary: {'sent': 0, 'failed': 0, 'skipped': 0}    # not even selected
+row still: sending - drained again? NO
+```
+
+`drain` selects only `queued`/`failed`, so the row is invisible to every future
+run. For a verification or password-reset mail that is **a user permanently
+locked out**, with no error logged and nothing red in the admin.
+
+**Why the admin retry button did not already cover this.** It lists `sending`
+under the status filter — so the row *looks* actionable — but `retry_now` never
+resets a live send, and it should not: resetting a genuinely in-flight row is
+how you double-send. Recovery had to be automatic and time-based, because the
+person who notices the problem is the user who never got the mail.
+
+**Fixed** by ageing the claim: `sending` older than `STALE_CLAIM_MINUTES` (15)
+returns to `queued` at the start of each drain, before new work is claimed.
+
+**The two obvious-looking alternatives, and why not:**
+
+1. *Add a `claimed_at` / heartbeat column.* The table has no `updated_at`, so
+   age has to come from `created_at` — but a schema change to solve what a
+   bounded timeout solves is unjustified, and the timeout errs in the safe
+   direction (a possible duplicate attempt) rather than the unsafe one (a
+   permanently stuck queue entry). Recorded so the next reader does not
+   re-litigate it.
+2. *Have the admin retry reset `sending` rows.* Rejected: it cannot tell a dead
+   claim from a live one, so a human clicking "retry" during a slow SMTP call is
+   a double-send.
+
+**Note the shape is the same as D-101/D-104**: state was written to the database
+to claim work, and nothing was responsible for un-claiming it if the claimer
+died. Any `status = 'in_progress'` that a *process* sets needs a timeout, unless
+a lease is held. That is now written down.
+
+5 tests added. Two fail without the fix. The other three pass either way on
+purpose: they assert a **fresh** claim is not stolen, an already-`sent` row is
+not re-sent, and a failing sender still leaves the row retryable — the three
+ways a recovery mechanism can do more harm than the bug it fixes.
+
+Backend 347 → 352 passed, ruff clean.
+
+### D-108 follow-up — removing the pattern, not just the instance
+
+D-108 fixed the stored XSS by escaping three interpolations in a page that was
+built with f-strings. That is the wrong altitude, and the decision recorded it as
+such. Done properly now: `switch_org.html` is a Jinja template extending the
+shared admin layout, and the router returns
+`templates.TemplateResponse(...)` like every other admin page. The hand-built
+HTML is deleted, so there is no longer a route in the admin panel where
+autoescaping does not apply.
+
+**Why this matters more than it looks.** The escaped version and the templated
+version behave identically today. The difference is what happens next: an
+escaped string is safe only until someone adds a fourth interpolation and forgets
+the `html.escape` call, and the code gives no hint that it was ever needed. A
+template makes safety the default — the reviewer of a future edit sees
+`{{ org.name }}` and nothing about it looks dangerous, because it is not.
+
+**Two guards, at two different levels:**
+
+* `test_the_fallback_is_rendered_through_the_template_engine` asserts behaviour
+  only the template path produces (`<!doctype html>`, the shared nav), so a
+  regression to concatenation fails.
+* `test_no_admin_module_builds_html_by_concatenation` greps the whole
+  `app/modules` tree for `HTMLResponse(f"` and friends. It cannot prove a new
+  page is safe; it proves nobody reintroduced the pattern that made escaping
+  opt-in.
+
+The grep guard is deliberately crude — a determined author could evade it. That
+is fine: it is there to catch the *accidental* reintroduction, which is how
+D-108 happened, not to defeat someone trying to bypass it.
+
+**Also verified in this pass, and left alone:** the roles matrix
+(`/admin/roles`, `POST /admin/roles/{id}/permissions`) rewrites *global* role
+permissions with no tenant scoping — which looked like a privilege-escalation
+path. Probed it: `settings.manage` is held only by the platform roles in the 0002
+seed, so an `org_owner` gets 403 and no change is written. The missing scoping is
+real but currently unreachable, so it is recorded here rather than "fixed" with a
+guard that would be dead code today and untested by construction. If a future
+release grants `settings.manage` to an org role, that decision has to come back
+to this paragraph.
+
+Backend 352 → 354 passed, ruff clean.

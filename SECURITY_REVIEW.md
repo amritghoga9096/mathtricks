@@ -80,6 +80,21 @@ page, `/admin/orgs/{uuid}`, badge/achievement pages, and
 superuser in the test DB; production must use a `NOBYPASSRLS` role or the net is
 absent. Recorded in §5.
 
+### T1b — Cross-tenant *write* through the admin panel (severity: critical) · **found and fixed**
+
+The read side of the admin org page was guarded (D-080: tenant staff may only
+open their own org). The six write routes beside it were not — `require_
+admin_permission("org.manage")` only asks whether the permission is held
+*somewhere*. An `org_owner` of one school could invite members into another
+school, suspend it, change its plan, and change the **role of its members**.
+Verified end to end; fixed in D-107 with a single guard every org-scoped write
+calls, plus a table-driven test that enumerates the routes.
+
+Notable because Phase 18 attacked cross-tenant *reads* thoroughly and this was
+the write mirror of an already-known-bad pattern — the guard existed and simply
+was not applied to the mutations. See also T6b/D-103 for the same "one half of a
+pair" shape.
+
 ### T2 — The app sends credentials or ids it was given (severity: high) · **verified**
 
 Ids arrive in JSON bodies (`level_id`, `node_id`), paths (`/admin/content/{id}`)
@@ -96,6 +111,21 @@ and headers (`X-Organization-Id`). Every one is re-resolved server-side;
 * **Gap:** the Flutter app stores tokens via `flutter_secure_storage`
   (Keychain/Keystore). That is correct on a non-rooted device and is *not*
   protection on a rooted one — accepted, documented, not fixable in-app.
+
+### T4b — Stored XSS in the admin tenant switcher (severity: high) · **found and fixed**
+
+`/admin/switch-org` GET is the only admin page built with string concatenation
+instead of Jinja, and therefore the only one without autoescaping. It
+interpolated an organization name — text any org owner can set, rendered in
+every other admin's browser — directly into a `<button>`, and a `next` parameter
+directly into a `value="..."` attribute. Fixed in D-108 with explicit escaping
+in all three slots.
+
+Same class as T12 (the CMS markdown renderer): the escaping was right everywhere
+except the one path that bypassed the template engine. Also fixed on the same
+page: it answered 500 to every request, and the dashboard's tenant switcher was
+missing because its route used a dependency that never sets
+`request.state.admin_user`.
 
 ### T4 — XSS in server-rendered pages (severity: high) · **found and fixed**
 
@@ -132,16 +162,69 @@ message (`{"code":"unauthorized","message":"Invalid email or password"}`)
 verified live, so the response is not an account-existence oracle. Argon2id
 hashing.
 
+### T6a — Account enumeration by timing (severity: medium) · **found and fixed**
+
+The invite page carries a comment saying it must not become an
+account-existence oracle, and its response text is identical either way. Its
+*clock* was not: 113 ms for a real address, 8.8 ms for an unknown one (12.8x),
+because Argon2 never runs when there is no hash. Fixed in D-102 with the same
+dummy-verify equaliser the login paths use.
+
+The general lesson is recorded because this is a class, not a page: a "generic
+error message" mitigates the *response* only. Every branch on account existence
+must also make the *work* indistinguishable. Re-audited across `login`,
+`register`, `forgot-password`, `resend-verification`, `admin/login` — all
+equalise.
+
+### T6b — Misstated consent on the invitation page (severity: medium) · **found and fixed**
+
+With two live invitations the landing page named the *most recent* pending
+invitation rather than the one the token belonged to, while `accept_invite`
+used the token's own organization (D-096). Result: "Join Org B as a student"
+followed by membership as a **teacher in Org A** — the page understated the
+access granted, in the wrong organization, and the person entered their
+password on the strength of it. Fixed in D-103; the test now asserts that the
+page and the action agree, which is the property D-096 should have added.
+
+### T7a — Reset did not undo the intruder's access (severity: high) · **found and fixed**
+
+Requesting a reset leaves previous links live for an hour (by design). Completing
+a reset spent only the token presented, so an attacker holding an earlier link
+could set the password again *after* the victim had recovered — and lock them
+back out. Verified end to end; fixed in D-104 by spending every outstanding
+reset token in the same transaction as the change.
+
+Worth stating plainly because it inverts the usual calculus: this is not an
+attacker costing the victim a session, it is the **remedy failing while the
+victim believes it worked**. A user who follows the advice and still loses the
+account has no path left to try.
+
+Verified as *not* broken while fixing it: reset revokes all API sessions, the
+admin web cookie, and leaves MFA enabled. Recovery cannot be used to strip a
+second factor.
+
 ### T7 — Phishing the reset flow (severity: medium) · **accepted**
 
 Reset emails point at the web origin; the token is single-use and expiring. Not
 in scope to harden further before launch.
 
-### T8 — Admin MFA bypass (severity: medium) · **partial**
+### T8 — Admin MFA bypass (severity: medium) · **partial, one hole closed**
 
 TOTP MFA exists for admin roles. It is **not enforced** for every admin — a role
 without MFA enrolled can still sign in. Enforcing it is a product decision, not
 a code gap; flagged in §5.
+
+**Fixed in D-101:** a code could be *replayed*. The same six digits with the
+same `mfa_pending` token minted a second, independent session family on both
+MFA entry points (API challenge and admin website login). A one-time password
+that works twice is a password; the attack is eavesdropping, not cryptanalysis.
+Codes are now single-use per `(user, time-step)` in `mfa_used_steps`, claimed by
+an INSERT so the database serialises it across workers.
+
+Still open, by choice: MFA is optional for privileged roles (above), and the
+*setup/enable/disable* confirmation codes accept a replay — those re-run an
+operation the owner already performed on themselves, so there is no new
+capability to gain, but it is listed in §5 rather than left unsaid.
 
 ### T9 — Secrets at rest (severity: medium) · **verified**
 
@@ -172,6 +255,18 @@ and `javascript/vbscript/data/file/blob` are rewritten to `#`, for `href` **and*
 payloads.
 
 *Tests:* `tests/test_markdown_safety.py` (25).
+
+### T11a — Silent loss of verification/reset mail (severity: medium) · **found and fixed**
+
+`drain` commits `status='sending'` before the SMTP call and restores it only in
+the `except` arm. A process death during that call leaves the row `sending`
+forever — `drain` selects only `queued`/`failed`, so it is never retried, and
+the admin retry button cannot tell a dead claim from a live one. For a
+verification or password-reset email that is a user locked out with no error
+anywhere. Fixed in D-109 by ageing claims out after 15 minutes.
+
+Recorded as a security item rather than an ops nit because the lost mail is a
+*recovery* mail: the failure mode is "account inaccessible, nobody knows".
 
 ### T11 — Denial of service (severity: low, pre-launch) · **accepted**
 
@@ -208,7 +303,12 @@ mitigation.
    work: creating that dedicated role and granting it. The code now fails
    loudly instead of silently.
 2. **Enforce MFA for platform-admin roles** (T8), or state explicitly that it is
-   optional.
+   optional. (Code replay within MFA was fixed in D-101; this item is about
+   requiring enrolment at all.)
+2b. **MFA setup/enable/disable codes are not single-use** (D-101 scope note).
+   Replaying one repeats an action the account owner already took on their own
+   account — a no-op, not an escalation — so it was left out of that change
+   rather than merged into a security review of "grants a session".
 3. **Drop `unsafe-eval`** by building Tailwind instead of using the CDN build
    (T4).
 4. **Restore rehearsal** — `SYSTEM_ARCHITECTURE.md` §10 asks for it in Phase

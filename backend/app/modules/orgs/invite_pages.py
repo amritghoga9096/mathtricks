@@ -23,6 +23,7 @@ from app.core.ratelimit import rate_limit_dependency
 from app.core.security import verify_password
 from app.db.session import SessionLocal
 from app.modules.auth import repositories as auth_repo
+from app.modules.auth import service as auth_service
 from app.modules.orgs import service
 
 router = APIRouter(tags=["invite"])
@@ -75,9 +76,18 @@ def invite_accept(
         # Deliberately generic failure text: this page must not become an
         # account-existence oracle for a token someone else's mail carried.
         user = auth_repo.get_user_by_email(db, (email or "").strip())
-        verified = user is not None and verify_password(
-            user.password_hash or "", password or ""
-        )
+        if user is None:
+            # Burn the same Argon2 work before answering (Phase 21, D-102).
+            # `verified` below is False either way, so the *response* was
+            # already identical — but the timing was not: 113 ms for a real
+            # account against 8.8 ms for an unknown one, a 12.8x gap that
+            # turns this page into the account-existence oracle its own
+            # docstring says it must not be. Same equaliser the login and
+            # admin-login paths already use, for the same reason.
+            auth_service._timing_dummy_verify(password or "")
+            verified = False
+        else:
+            verified = verify_password(user.password_hash or "", password or "")
         if not verified:
             heading = service.invite_headline(db, token) or {}
             return _render(

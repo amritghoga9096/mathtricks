@@ -19,9 +19,9 @@ forever.
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.db.models.email_outbox import EmailOutbox
@@ -62,6 +62,52 @@ def enqueue(
     return row
 
 
+# A row claimed as `sending` whose process died is indistinguishable, from the
+# database alone, from one that is being sent right now. `updated_at` does not
+# exist on this table, so age is the only signal available — and a claim older
+# than this window is not a live send by any reading of the code below (the
+# claim is committed, SMTP runs, and the row is updated in the same call).
+STALE_CLAIM_MINUTES = 15
+
+
+def _recover_stale_claims(db) -> int:
+    """Return orphaned `sending` rows to the queue. Returns how many.
+
+    **The defect (D-109).** `drain` commits `status="sending"` *before* calling
+    the sender, and only the `except` arm puts the row back:
+
+    ```python
+    row.status = "sending"; row.attempts += 1; db.commit()
+    try:
+        sender.send(...)
+    except Exception:
+        row.status = "queued"   # <- never runs if the process dies
+    ```
+
+    `os._exit`, a SIGKILL, a container eviction or a worker restart during the
+    SMTP call skips that arm, and the row stays `sending` forever: `drain`
+    only selects `queued`/`failed`, so it is never picked up again. The admin
+    retry button does not rescue it either — it lists the row under the
+    `sending` filter but never resets a live send.
+
+    For a verification or password-reset mail this is a user locked out with no
+    error anywhere. Fixed by ageing the claim out. Deliberately **not** fixed by
+    adding a heartbeat column for this one state: the window only has to be
+    longer than the slowest SMTP call, and 15 minutes is comfortably past that.
+    """
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=STALE_CLAIM_MINUTES)
+    result = db.execute(
+        update(EmailOutbox)
+        .where(
+            EmailOutbox.status == "sending",
+            EmailOutbox.created_at < cutoff,
+        )
+        .values(status="queued", next_attempt_at=None)
+        .execution_options(synchronize_session=False)
+    )
+    return int(result.rowcount or 0)
+
+
 def _due_filter(now_sql):
     return or_(
         EmailOutbox.next_attempt_at.is_(None),
@@ -71,7 +117,20 @@ def _due_filter(now_sql):
 
 def drain(limit: int = 50, *, sender_factory=get_email_sender) -> dict[str, int]:
     """Send up to ``limit`` due emails. Returns a small summary."""
-    summary = {"sent": 0, "failed": 0, "skipped": 0}
+    summary = {"sent": 0, "failed": 0, "skipped": 0, "recovered": 0}
+
+    # Requeue anything orphaned by a dead process before claiming new work, so
+    # a single crash cannot permanently strand a user's verification mail.
+    recovery_db = SessionLocal()
+    try:
+        summary["recovered"] = _recover_stale_claims(recovery_db)
+        recovery_db.commit()
+    except Exception:  # noqa: BLE001 — recovery must not stop the drain
+        recovery_db.rollback()
+        logger.exception("outbox_stale_recovery_failed")
+    finally:
+        recovery_db.close()
+
     sender = None
 
     # Claim + send in short transactions so one slow SMTP call does not hold

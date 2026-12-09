@@ -194,3 +194,27 @@ def test_backup_and_recovery_doc_exists_and_names_the_rpo():
     assert "RPO" in text
     # The grants are not in a --no-privileges dump; the doc must say so.
     assert "grant-app-role.sql" in text
+
+
+# --- Health contract (D-092) -------------------------------------------------
+
+
+def test_readyz_reports_per_dependency_and_503s_when_anything_is_down(client):
+    """The runbook tells operators to watch /readyz, so its shape is a contract.
+
+    Liveness must stay dependency-free: a Redis blip should not make Docker
+    restart a healthy API. Readiness must fail, or load balancers keep sending
+    traffic to an instance that cannot serve it.
+    """
+    live = client.get("/healthz")
+    assert live.status_code == 200
+    assert live.json()["status"] == "ok"
+
+    ready = client.get("/readyz")
+    body = ready.json()
+    assert set(body["checks"]) == {"database", "redis"}
+    all_ok = all(v == "ok" for v in body["checks"].values())
+    assert ready.status_code == (200 if all_ok else 503), (
+        "status code must agree with the per-dependency map"
+    )
+    assert body["status"] == ("ready" if all_ok else "not_ready")

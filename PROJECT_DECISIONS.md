@@ -1890,3 +1890,41 @@ and prints `app role OK: superuser=f, bypassrls=f, policies=12`.
 **§7 lists what is still missing**, and the first item is the one that matters:
 no automated restore verification. The rehearsal is a script a human runs. A
 nightly run against the latest dump would turn a ritual into a guarantee.
+
+### D-092 — DEPLOYMENT RUNBOOK, WITH VERIFIED AND UNVERIFIED MARKED
+`SYSTEM_ARCHITECTURE.md` §13 lists "Provider-specific deployment runbook (Phase
+19)" as out of scope until now. `DEPLOYMENT.md` closes it.
+
+**The document's main feature is that it distinguishes what I ran from what I
+could not.** Every step is marked ✅ (executed in the sandbox, output quoted) or
+⚠️ (no Docker daemon / no public DNS / no CA — written from the repo config,
+first run is the real test). An appendix table lists each claim with its method.
+A runbook that presents nine verified steps and four guesses as thirteen
+identical steps is worse than no runbook, because the operator cannot tell which
+failure is theirs.
+
+Verified claims behind it:
+* migration round trip — `downgrade base` → `upgrade head`, 38 tables, 12 policies.
+* app role — `rolsuper=f rolbypassrls=f`, DDL refused, row reads work.
+* grant script — prints `app role OK: superuser=f, bypassrls=f, policies=12`.
+* restore rehearsal — fresh DB, 12 policies, 3 indexes, matched counts.
+* backup failure leaves **0** files; rotation keeps exactly N.
+* `/readyz` shape — and this one is worth a note, see below.
+
+**A live finding while writing step 7.** The sandbox has no Redis, so
+`/readyz` currently returns **503** `{"database":"ok","redis":"error"}`. That is
+the endpoint behaving correctly, and it is exactly what an operator will see on
+a half-broken deploy — so the runbook says to watch `/readyz`, not `/healthz`,
+and a new test pins the contract: the status code must agree with the
+per-dependency map, and `/healthz` must stay dependency-free (a Redis blip must
+not make Docker restart a healthy API).
+
+**Configuration that fails silently gets its own table**, because those are the
+ones that survive a deploy: `DATABASE_URL` pointing at the owner means the app
+works perfectly with no tenant isolation. Everything else on that list fails
+visibly; that one does not.
+
+`.env.example` gained a production section for the two Phase 19 innovations
+(`POSTGRES_OWNER_PASSWORD`, `BACKUP_*`), each with the reason it exists.
+
+Backend 255 -> 261 passed, ruff clean.

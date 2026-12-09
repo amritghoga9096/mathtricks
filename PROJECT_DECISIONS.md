@@ -2185,3 +2185,41 @@ leaves the token usable (the atomic path must not burn it). Reverting the fix
 fails the first.
 
 Backend 298 -> 300 passed, ruff clean.
+
+### D-098 — LOGIN LIMITER: ONE OF TWO PROBLEMS FIXED, AND SAYING WHICH
+The limiter counted hits per IP and nothing else:
+
+```python
+key = f"rl:{bucket}:{ip}"
+```
+
+Two different problems hide behind that line, and it matters that they are
+separate because only one is fixable here.
+
+**Fixed — the botnet bypass.** A distributed attempt (one address per request)
+never tripped any key, so the only defence against credential stuffing was that
+the attacker had to be polite. Now the same call also counts against the
+account being acted on, so the budget follows the target, not the source.
+
+**Fixed — the shared-address lockout.** Five wrong passwords from a school, an
+office or a NAT used to lock out *everyone* behind it, because the per-IP budget
+is what the tight limit was attached to. The tight limit is per account now and
+the IP keeps a loose backstop, so a noisy neighbour cannot spend a stranger's
+budget.
+
+**Not fixed — the lockout weapon.** One attacker address can still spend the
+victim's account budget and keep them out for the window. I verified this after
+the fix: locked out at 5–6 wrong attempts, correct password returns 429. It is
+inherent to any account-keyed throttle. The answers are an unlock link by
+verified email or a CAPTCHA after N failures, both of which are product
+decisions with email-flow implications — so they are recorded in
+`SECURITY_REVIEW.md` §5 item 0 instead of improvised at the end of a slice.
+
+**This is the part worth keeping.** My first version of the slice claimed the
+lockout was fixed. Reverting the fix failed only *one* of the four new tests,
+which is what exposed the overclaim: three of them passed under the old code, so
+they were not testing what I thought. The docstring in
+`tests/test_login_lockout.py` now states plainly which half is fixed, and the
+"not fixed" note sits next to the test that would prove it if it ever is.
+
+Backend 300 -> 305 passed, ruff clean.

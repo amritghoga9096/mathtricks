@@ -208,7 +208,7 @@ second factor.
 Reset emails point at the web origin; the token is single-use and expiring. Not
 in scope to harden further before launch.
 
-### T8 — Admin MFA bypass (severity: medium) · **partial, one hole closed**
+### T8 — Admin MFA bypass (severity: medium) · **closed (D-124)**
 
 TOTP MFA exists for admin roles. It is **not enforced** for every admin — a role
 without MFA enrolled can still sign in. Enforcing it is a product decision, not
@@ -305,9 +305,13 @@ mitigation.
 2. **Enforce MFA for platform-admin roles** (T8), or state explicitly that it is
    optional. (Code replay within MFA was fixed in D-101; this item is about
    requiring enrolment at all.)
-2b. **MFA setup/enable/disable codes are not single-use** (D-101 scope note).
-   Replaying one repeats an action the account owner already took on their own
-   account — a no-op, not an escalation — so it was left out of that change
+2b. ~~**MFA setup/enable/disable codes are not single-use**~~ (closed by D-124).
+   The D-101 scope note reasoned that a replay "repeats an action the account
+   owner already took — a no-op, not an escalation". That was wrong, and only
+   for one of the three: `mfa_disable`. Replaying *enable* is indeed a no-op.
+   Replaying *disable* is the escalation — one glimpsed enrolment code turns MFA
+   off. The note was correct about the pair it was thinking of and did not
+   consider that the pair has a direction.
    rather than merged into a security review of "grants a session".
 3. **Drop `unsafe-eval`** by building Tailwind instead of using the CDN build
    (T4).
@@ -540,3 +544,30 @@ lookup helpers, and no visibility into inline queries. It is a net for the class
 that produced half of this document, not a proof of correctness — and it reports
 8 violations against the pre-D-120 tree, which is the only reason to believe it
 works.
+
+---
+
+### D-124 — a code could enable MFA and then disable it (MFA bypass, **found and fixed**)
+
+Severity: **high**. T8 (admin MFA bypass) is reopened and closed.
+
+D-101 made TOTP codes single-use so they could not mint session after session,
+and `auth/mfa.py` was written as the one place that does the claiming. Two of the
+four code-verifying paths were migrated. `mfa_enable` and `mfa_disable` were not:
+they called `pyotp.TOTP(secret).verify(code, valid_window=1)` directly.
+
+Demonstrated: one code enables MFA, and the same digits — same 30-second step,
+inside the 90-second validity window — disable it again. An attacker who sees a
+code during enrolment can turn MFA **off** on the account being protected.
+
+**Fixed:** both operations use `mfa_guard.verify_or_raise`; all four call sites
+now share the implementation. Verified: 407 passed on both database shapes; 3 of
+4 new tests fail on revert.
+
+**What this says about the review itself:** T8 was marked "partial, one hole
+closed". The hole that remained was not in the verification logic — it was in the
+*count of call sites*. When a security control is centralised, the audit question
+is not "is the control correct" but "is the control reached from everywhere",
+and that requires grepping for the primitive (`TOTP(...).verify`, in this case)
+rather than inspecting the abstraction. The abstraction looked right because it
+was right; it was just not called.

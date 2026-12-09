@@ -2616,3 +2616,59 @@ caller happened to be exercising. If two branches of one function look up
 5 tests added; 3 fail when the scoping is reverted, while "a non-member still
 cannot" and "platform content still works" pass either way — the two assertions
 that would catch an over-correction. Backend 330 → 335 passed, ruff clean.
+
+---
+
+## D-107 — Admin writes were not bound to the caller's tenant (Phase 23)
+
+**The only cross-tenant *write* found in this project so far.** Earlier tenant
+work (D-079–D-084, Phase 18) attacked isolation hard, and Phase 23's brief was
+the least-visited surface: admin CRUD.
+
+`require_admin_permission("org.manage")` answers one question — does this user
+hold `org.manage` *somewhere*. It does not bind the request to a tenant. The
+`org_detail` GET knew that and said so in a comment:
+
+```python
+# Tenant staff may only open their own org; platform staff (no org
+# state) may open any. Otherwise this page is an org-enumeration
+# oracle that leaks other schools' names and member lists (D-080).
+acting_org = getattr(request.state, "organization_id", None)
+org = None if (acting_org and acting_org != oid) else repo.get_organization(db, oid)
+```
+
+None of the **six write routes beside it** had the equivalent. An `org_owner` of
+school A:
+
+```
+POST /admin/orgs/<school B>/invite  ->  303  saved=Invitation+sent
+victim membership in TARGET org after attack: ('teacher', 'invited')
+```
+
+Reading school B's page was 404. Writing a member into it worked, with the
+audit line recording it as a normal invite. The same gap covered `status`
+(suspend another school), `plan`, `members`, and `members/{id}/role` — the last
+one meaning an org owner could change the **role of another school's member**.
+
+**Fixed** with one helper, `_assert_acting_org`, called by every org-scoped
+write: platform staff (no active tenant) act anywhere, tenant staff act only
+inside their own tenant. Refusal is **404, not 403** — a 403 would confirm the
+id belongs to a real organization, which is the enumeration D-080 was guarding
+against on the read side.
+
+**Why a helper and not five inline checks.** D-080's check was written inline in
+the GET and that is precisely why the POSTs never got one: the rule lived in a
+route, not in the code that all routes share. Now a route that forgets to call
+the helper is caught by a table-driven test that enumerates the write routes and
+asserts each refuses a foreign org — so the next route added fails in CI rather
+than in production.
+
+**Third instance of the same pattern in this project** (after D-101's two MFA
+entry points and D-103's two membership lookups, and D-105/D-106's two
+`start_session` branches): a rule applied to *one* of a pair. The recorded
+lesson is unchanged and now has a fourth data point — when a rule is about
+"which tenant/user does this affect", put it in a function every handler calls,
+never inline in the handler that happened to need it first.
+
+5 tests added; 3 fail when the guard is stubbed out, including the table-driven
+coverage test. Backend 335 → 340 passed, ruff clean.

@@ -51,6 +51,26 @@ def _page(request: Request, name: str, ctx: dict, status: int = 200) -> HTMLResp
     return templates.TemplateResponse(request, name, ctx, status_code=status)
 
 
+def _assert_acting_org(request: Request, oid: uuid.UUID) -> None:
+    """Org-scoped staff may only act on their own org (D-107).
+
+    `org_detail` (GET) carried this check since D-080 — with a comment
+    explaining that without it the page is an org-enumeration oracle — but the
+    *write* routes beside it did not, and `require_admin_permission("org.manage")`
+    only asks whether the caller holds that permission **somewhere**. An
+    `org_owner` of school A could therefore invite a member into school B:
+
+        POST /admin/orgs/<school B>/invite  ->  303 saved=Invitation+sent
+
+    and the roster row was written. Reading it is a 404, writing it worked.
+    The rule is the same on both sides: platform staff (no active tenant) may
+    act anywhere; tenant staff may act only inside their own tenant.
+    """
+    acting_org = getattr(request.state, "organization_id", None)
+    if acting_org is not None and acting_org != oid:
+        # 404, not 403: never confirm that an id belongs to a real org.
+        raise AppError(404, "not_found", "Organization not found")
+
 def _redirect(location: str) -> RedirectResponse:
     return RedirectResponse(location, status_code=303)
 
@@ -159,6 +179,7 @@ def org_detail(
     saved: str | None = None,
 ):
     oid = _uid(org_id)
+    _assert_acting_org(request, oid)
     db = SessionLocal()
     try:
         # Tenant staff may only open their own org; platform staff (no org
@@ -196,6 +217,7 @@ def org_status(
 ):
     ctx = get_request_context(request)
     oid = _uid(org_id)
+    _assert_acting_org(request, oid)
     db = SessionLocal()
     try:
         service.set_status(db, org_id=oid, status=status)
@@ -226,6 +248,7 @@ def org_plan(
 ):
     ctx = get_request_context(request)
     oid = _uid(org_id)
+    _assert_acting_org(request, oid)
     db = SessionLocal()
     try:
         service.set_plan(db, org_id=oid, plan_key=(plan_key or "").strip() or None)
@@ -258,6 +281,7 @@ def org_invite(
     """Invite by email — roster + token + queued mail in one transaction."""
     ctx = get_request_context(request)
     oid = _uid(org_id)
+    _assert_acting_org(request, oid)
     db = SessionLocal()
     try:
         service.invite_member(
@@ -292,6 +316,7 @@ def org_add_member(
 ):
     ctx = get_request_context(request)
     oid = _uid(org_id)
+    _assert_acting_org(request, oid)
     db = SessionLocal()
     try:
         user = auth_repo.get_user_by_email(db, email.strip())
@@ -338,6 +363,7 @@ def org_member_role(
 ):
     ctx = get_request_context(request)
     oid = _uid(org_id)
+    _assert_acting_org(request, oid)
     uid = _uid(user_id, "Member")
     db = SessionLocal()
     try:
@@ -371,6 +397,7 @@ def org_remove_member(
 ):
     ctx = get_request_context(request)
     oid = _uid(org_id)
+    _assert_acting_org(request, oid)
     uid = _uid(user_id, "Member")
     db = SessionLocal()
     try:

@@ -80,6 +80,21 @@ page, `/admin/orgs/{uuid}`, badge/achievement pages, and
 superuser in the test DB; production must use a `NOBYPASSRLS` role or the net is
 absent. Recorded in §5.
 
+### T1b — Cross-tenant *write* through the admin panel (severity: critical) · **found and fixed**
+
+The read side of the admin org page was guarded (D-080: tenant staff may only
+open their own org). The six write routes beside it were not — `require_
+admin_permission("org.manage")` only asks whether the permission is held
+*somewhere*. An `org_owner` of one school could invite members into another
+school, suspend it, change its plan, and change the **role of its members**.
+Verified end to end; fixed in D-107 with a single guard every org-scoped write
+calls, plus a table-driven test that enumerates the routes.
+
+Notable because Phase 18 attacked cross-tenant *reads* thoroughly and this was
+the write mirror of an already-known-bad pattern — the guard existed and simply
+was not applied to the mutations. See also T6b/D-103 for the same "one half of a
+pair" shape.
+
 ### T2 — The app sends credentials or ids it was given (severity: high) · **verified**
 
 Ids arrive in JSON bodies (`level_id`, `node_id`), paths (`/admin/content/{id}`)

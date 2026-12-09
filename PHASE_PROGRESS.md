@@ -1433,6 +1433,7 @@ admin editor so copy ships without a deploy.
 | D-104 | Password reset only spent the presented link — an attacker's older link re-took the account after recovery (326 passed) | ✅ Verified |
 | D-105 | Offline sync resolved levels with no tenant — a school's own level was `not_found` via sync while the online path returned 201 (330 passed) | ✅ Verified |
 | D-106 | Free practice ignored the tenant in the branch next to D-105's — a member got 404 on their own school's topic, online (335 passed) | ✅ Verified |
+| D-107 | Admin write routes weren't bound to the caller's tenant — an org owner could invite/suspend/re-role another school (340 passed) | ✅ Verified |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

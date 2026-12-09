@@ -28,13 +28,15 @@ from __future__ import annotations
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
-# Tailwind's browser build evals at runtime and htmx/alpine inject attributes,
-# so the script policy has to allow what those CDNs need without opening
-# inline scripts. Styles need 'unsafe-inline' for the <style> blocks.
+# Vendored assets (D-093) mean the policy no longer has to trust a third-party
+# CDN, and Tailwind 4.3.5's browser build contains no eval/new Function (checked
+# in the vendored file), so 'unsafe-eval' is gone too. What remains is
+# 'unsafe-inline' for *styles* only, because the templates use <style> blocks;
+# scripts stay strict.
 CSP = (
     "default-src 'self'; "
-    "script-src 'self' https://cdn.jsdelivr.net 'unsafe-eval'; "
-    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: https:; "
     "font-src 'self' data:; "
     "connect-src 'self'; "

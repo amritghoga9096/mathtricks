@@ -1928,3 +1928,45 @@ visibly; that one does not.
 (`POSTGRES_OWNER_PASSWORD`, `BACKUP_*`), each with the reason it exists.
 
 Backend 255 -> 261 passed, ruff clean.
+
+### D-093 — VENDORED ASSETS, AND A CSP THAT CAN FINALLY BE STRICT
+`D-010` pinned `cdn.jsdelivr.net` URLs for Tailwind, htmx and Alpine, with
+"self-host in Phase 19" attached since Phase 5. Done.
+
+**The interesting part is what it unlocked.** `D-085` had to write
+`script-src 'self' https://cdn.jsdelivr.net 'unsafe-eval'` — that is a CSP that
+permits the two things an XSS payload most wants: a third-party origin that
+could serve anything, and `eval`. It was the best available then. Now:
+
+```
+script-src 'self'
+```
+
+No third-party origin, no `unsafe-eval`, no inline. This took checking an
+assumption rather than believing it: Tailwind's browser build was *assumed* to
+need `unsafe-eval`, and the vendored `tailwind-browser-4.3.5.js` contains
+**zero** occurrences of `eval(` or `new Function` — counted, not assumed.
+
+**Files** (unmodified upstream npm artifacts, SHA-256 recorded):
+htmx 2.0.11 (52 KB), Alpine 3.17.6 (56 KB), Tailwind browser 4.3.5 (287 KB).
+`VENDOR.md` documents provenance, the exact tarball URLs, an update procedure,
+and — importantly — the **known limitation**: Tailwind's runtime build generates
+CSS in the browser, which is why `style-src` still needs `'unsafe-inline'`. A
+build step is the correct fix and it changes the asset pipeline for every
+template, so it is recorded rather than done under cover of a vendoring commit.
+
+**`.dockerignore` added.** There was none, so `COPY . .` was shipping `tests/`,
+`__pycache__`, `.ruff_cache` and `requirements-dev.txt` into the production
+image. Tests are not merely bloat there: the fixtures create users and
+organizations, and they would be readable inside the running container. Verified
+that app code, the vendored assets and migrations survive while tests and caches
+do not.
+
+**Tests (7, `tests/test_static_assets.py`):** each file exists and is not a
+stub (size floor + a marker string, because a 0-byte or error-page asset is
+served with a perfectly happy 200) · no template references a third-party CDN ·
+the CSP has neither a CDN nor `unsafe-eval` and `script-src` is exactly
+`'self'` · the `/static` mount actually serves the files · `nosniff` reaches
+them.
+
+Backend 261 -> 268 passed, ruff clean.

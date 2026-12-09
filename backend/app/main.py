@@ -3,10 +3,12 @@
 import logging
 import time
 import uuid
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app import __version__
 from app.api.router import api_router
@@ -78,6 +80,14 @@ def create_app() -> FastAPI:
         )
         response.headers["X-Request-ID"] = request_id
         return response
+
+    # Vendored assets (Phase 19, D-093): Tailwind/htmx/Alpine served from this
+    # app instead of a CDN. See app/static/vendor/VENDOR.md for provenance.
+    app.mount(
+        "/static",
+        StaticFiles(directory=Path(__file__).parent / "static"),
+        name="static",
+    )
 
     register_error_handlers(app)
     app.include_router(api_router)

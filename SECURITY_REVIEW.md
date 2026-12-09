@@ -199,3 +199,18 @@ cd backend
 If those four suites pass and §5 item 1 is solved in the deployment config, the
 claims above hold. If any of them starts failing, this document is out of date
 before the code is.
+
+---
+
+## 7. Post-Phase-19 update (D-093)
+
+The CSP tightened after Phase 18: assets are now vendored (`D-093`), so
+`script-src` is `'self'` with **no** `cdn.jsdelivr.net` and **no**
+`'unsafe-eval'`. §5 item 3 is therefore closed, and T4's residual risk drops to
+`style-src 'unsafe-inline'` only.
+
+Remaining, unchanged:
+- Tailwind's runtime build still generates CSS in the browser. A build step
+  would remove `'unsafe-inline'` for styles too — see
+  `backend/app/static/vendor/VENDOR.md` "Known limitation".
+- Everything else in §5.

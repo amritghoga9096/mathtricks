@@ -3166,3 +3166,72 @@ Two rounds were needed, and both failures are worth keeping:
 switch. Deleting a student's downloaded content because they glanced at another
 school would be a worse bug than the one being fixed; scoping the reads is
 enough, and the rows stay available if they switch back.
+
+---
+
+## D-114 — the level list was not scoped to a tenant (Phase 24, server)
+
+Found by asking the D-110/D-113 question of the *server* this time: which
+response is built from a query that never learned about tenancy?
+
+`GET /progress/levels` → `levels_payload(db, user)` → `repo.list_levels(db,
+status="published")`. **There is no tenant parameter anywhere in that chain.**
+It lists every published level in the database. The same call feeds
+`GET /sync/changes`, and that endpoint's `content_versions` blocks selected
+every published node and question, also unscoped.
+
+Probe, user is a member of schools A and B, acting as A:
+
+```
+GET /progress/levels  (tenant A)
+  returns: ['LEVEL-a', 'LEVEL-b', 'LEVEL-c']      <- c is a school they are not in
+  A's response == B's response: True              <- the tenant has no effect
+start school C's level (tenant A): 404 not_found  <- enforcement disagrees
+```
+
+**Disclosure, not escalation.** D-105 had already scoped the *session* path —
+`start_session`, `submit_answer`, `complete_session` all resolve the level
+through `get_level(db, level_id, ctx.organization_id)` — so a level from
+another school is refused with `not_found`. What leaked is the list: names,
+ids and content versions of other schools' curriculum, which also made the UI
+offer levels that 404 on tap. Saying "you can play another school's levels"
+would be false; saying it is harmless would be false too, because a student's
+level list is exactly where another school's curriculum gets named.
+
+**Fix.** `list_levels` takes `organization_id` and narrows with
+`IS NULL OR = org` — the same rule the content API already uses, so platform
+content stays shared and a null tenant sees platform only.
+`levels_payload` and `changes_payload` thread it from `request.state`, and both
+routers now take `Request` (neither did, which is *why* the tenant could not
+have been available).
+
+**Pattern count: six.** D-101, D-103, D-105/D-106, D-107, D-110, D-114 — the
+rule applied to one half of a pair. Here the half that was fixed (session
+entry) and the half that was missed (the list that offers it) disagreed so
+completely that the list advertised content the entry point then refused.
+
+**Verification:** `backend/tests/test_levels_tenant_scope.py`, 5 tests,
+**364 passed** overall, ruff clean. Reverting the fix fails **4 of 5**:
+
+```
+test_the_level_list_includes_only_the_active_tenant          FAILED
+test_two_tenants_do_not_get_the_same_level_list             FAILED
+test_platform_view_shows_platform_levels_only               FAILED
+test_sync_changes_content_versions_are_scoped_too           FAILED
+test_starting_a_level_from_another_school_is_still_refused  passed
+```
+
+The fifth passes either way **by design**: it pins D-105's refusal, which was
+never broken, so it must not start failing. A reader who counts failures as
+"proof of coverage" would misread it, so it is called out here.
+
+**Two mistakes of mine in the same hour, both worth recording:**
+
+1. The first version of the probe printed `nodeB in node_ids(cB)` where it meant
+   `cA`. It reported a leak that was not there and would have sent me fixing
+   nothing. Reading four lines of my own probe caught it.
+2. Reverting the fix with `git checkout --` **discarded the uncommitted fix
+   itself**, because nothing in this phase is committed until the end. I had to
+   re-apply it from the patches. The lesson is not "don't revert to prove a
+   test"; it is "commit first, then revert" — a revert is a destructive
+   operation now that the working tree is the only copy.

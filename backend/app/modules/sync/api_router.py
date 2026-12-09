@@ -42,6 +42,7 @@ def get_status(
 
 @router.get("/changes")
 def get_changes(
+    request: Request,
     since: str | None = Query(
         default=None,
         description="client's last watermark (echoed; full state returned)",
@@ -51,4 +52,6 @@ def get_changes(
 ):
     """Server truth for the client: progress, unlocks, rewards,
     content versions (full per-user snapshot, D-037)."""
-    return service.changes_payload(db, user, since)
+    return service.changes_payload(
+        db, user, since, getattr(request.state, "organization_id", None)
+    )

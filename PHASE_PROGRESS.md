@@ -1441,6 +1441,7 @@ admin editor so copy ships without a deploy.
 | D-111 | One tenant's 403 aborted the entire drain (other tenant's batch + changes feed never sent) and was misreported as offline; groups now fail independently into a `blocked` state that a forced sync retries (client: 91/91, verified locally) | ✅ Verified |
 | D-112 | The new tests opened two `AppDatabase` instances per test (root `setUp` cascades into groups) — drift warned about racy handles six times in a green run; group moved into `main()` | ✅ Verified |
 | D-113 | The content cache had no tenant — offline inside school B, school A's topics and questions (with their answer schema) were served from the cache; rows now carry the tenant they were fetched for (schema v4), reads mirror the server's platform-or-tenant visibility, prune is scoped (`flutter test` 96/96 + `flutter analyze` clean locally) | ✅ Verified |
+| D-114 | `GET /progress/levels` and `GET /sync/changes` listed every published level/node/question regardless of tenant — other schools' curriculum disclosed to any user; `list_levels` now narrows by tenant (364 passed, 4 of 5 new tests fail on revert) | ✅ Verified |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

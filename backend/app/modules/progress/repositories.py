@@ -36,12 +36,27 @@ def list_levels(
     db: Session,
     status: str | None = None,
     node_id: uuid.UUID | None = None,
+    organization_id: uuid.UUID | None = None,
 ) -> list[Level]:
+    """List levels, narrowed to a tenant (D-114).
+
+    `organization_id=None` means the platform view, which shows platform
+    content only -- the same narrowing rule the content API uses
+    (`organization_id IS NULL OR = org`), so a tenant can never see a level
+    belonging to a school it has no claim on.
+    """
     stmt = select(Level)
     if status:
         stmt = stmt.where(Level.status == status)
     if node_id:
         stmt = stmt.where(Level.node_id == node_id)
+    if organization_id is None:
+        stmt = stmt.where(Level.organization_id.is_(None))
+    else:
+        stmt = stmt.where(
+            (Level.organization_id.is_(None))
+            | (Level.organization_id == organization_id)
+        )
     stmt = stmt.order_by(Level.display_order, Level.name)
     return list(db.execute(stmt).scalars().all())
 

@@ -398,7 +398,7 @@ def status_payload(db: Session, user: User) -> dict:
 
 
 def changes_payload(
-    db: Session, user: User, since: str | None
+    db: Session, user: User, since: str | None, organization_id=None
 ) -> dict:
     """Full per-user state (D-037): tiny payload, always consistent.
 
@@ -408,16 +408,30 @@ def changes_payload(
     from app.modules.gamification import service as gamification
     from app.modules.progress.service import levels_payload
 
-    levels = levels_payload(db, user)
+    levels = levels_payload(db, user, organization_id)
     unlocked = [
         level["id"] for level in levels if level.get("unlocked")
     ]
+
+    # Narrowed to the active tenant (D-114). This is a version list, so it
+    # disclosed the ids and versions of every other school's content too.
+    if organization_id is None:
+        node_scope = ContentNode.organization_id.is_(None)
+        question_scope = Question.organization_id.is_(None)
+    else:
+        node_scope = ContentNode.organization_id.is_(None) | (
+            ContentNode.organization_id == organization_id
+        )
+        question_scope = Question.organization_id.is_(None) | (
+            Question.organization_id == organization_id
+        )
 
     nodes = db.execute(
         select(ContentNode.id, ContentNode.content_version)
         .where(
             ContentNode.status == "published",
             ContentNode.deleted_at.is_(None),
+            node_scope,
         )
         .order_by(ContentNode.id)
     ).all()
@@ -426,6 +440,7 @@ def changes_payload(
         .where(
             Question.status == "published",
             Question.deleted_at.is_(None),
+            question_scope,
         )
         .order_by(Question.id)
     ).all()

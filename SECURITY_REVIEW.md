@@ -388,3 +388,21 @@ parked as `blocked` with the reason, retried only by an explicit sync, and
 counted separately so the client can say "could not be sent" rather than
 "pending" forever — and so a local session is never marked `synced` for answers
 the server never took.
+
+### D-114 — level list and content-version list were not tenant-scoped
+
+Severity: **low-to-medium, disclosure**. `GET /progress/levels` and
+`GET /sync/changes` both enumerated every published level, node and question in
+the database, so any authenticated user could read the names and ids of other
+schools' curriculum. No escalation was possible — the session entry points had
+been tenant-scoped since D-105 and refused foreign levels with `not_found` — but
+disclosure of another tenant's catalogue is still a cross-tenant event, and the
+UI faithfully offered levels that could not be opened.
+
+The asymmetry is the interesting part: the *enforcement* half had been fixed and
+the *listing* half had not, so the two disagreed loudly enough for a user to see
+it as a bug before anyone looked at it as a security issue.
+
+Residual: `content_versions` is still a full list of what the tenant may see,
+and it is meant to be — it is the client's cache-invalidation feed. Its size
+grows with the tenant's own content, not with the platform's.

@@ -26,6 +26,7 @@ class AuthInterceptor extends Interceptor {
   final Dio _refreshDio;
 
   static const _header = 'Authorization';
+  static const _orgHeader = 'X-Organization-Id';
   static const _retriedKey = 'auth_retried';
 
   Future<_TokenPair>? _inFlightRefresh;
@@ -38,6 +39,13 @@ class AuthInterceptor extends Interceptor {
     final token = await storage.readAccess();
     if (token != null && token.isNotEmpty) {
       options.headers[_header] = 'Bearer $token';
+    }
+    // Tenant the user is acting in (Phase 17, D-076). Sent on every request
+    // so the server scopes content, the leaderboard and permissions to it;
+    // absent means the platform view, which is the narrower one.
+    final org = await storage.readActiveOrg();
+    if (org != null && org.isNotEmpty) {
+      options.headers[_orgHeader] = org;
     }
     handler.next(options);
   }

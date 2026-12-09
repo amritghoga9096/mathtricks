@@ -20,6 +20,36 @@
       <div class="text-white font-semibold">MathTricks</div>
       <div class="text-xs text-slate-400">Admin SaaS</div>
     </div>
+
+    {# Tenant switcher (D-071). Every page that passes `org_options` gets it;
+       pages rendered outside the permission gate simply omit the block. #}
+    {% if org_options is defined and (org_options or active_org) %}
+    <form method="post" action="/admin/switch-org" class="px-3 py-3 border-b border-slate-800">
+      <label class="block text-[11px] uppercase tracking-wide text-slate-400 mb-1"
+             for="org-switcher">Working in</label>
+      <input type="hidden" name="next" value="{{ request.url.path }}">
+      <select id="org-switcher" name="org_id" onchange="this.form.submit()"
+              class="w-full rounded bg-slate-800 border border-slate-700 px-2 py-1.5 text-sm text-slate-100">
+        <option value="platform" {% if not active_org %}selected{% endif %}>Platform view</option>
+        {% for org in org_options %}
+        <option value="{{ org.id }}" {% if active_org and active_org.id == org.id %}selected{% endif %}>
+          {{ org.name }}{% if org.status != 'active' %} ({{ org.status }}){% endif %}
+        </option>
+        {% endfor %}
+      </select>
+      <noscript>
+        <button class="mt-2 w-full rounded bg-slate-700 px-2 py-1 text-xs">Switch</button>
+      </noscript>
+    </form>
+    {% if active_org %}
+    <div class="px-3 pb-2 -mt-1">
+      <span class="text-[11px] rounded-full px-2 py-0.5
+        {% if active_org.status == 'active' %}bg-emerald-900 text-emerald-200
+        {% elif active_org.status == 'trial' %}bg-amber-900 text-amber-200
+        {% else %}bg-rose-900 text-rose-200{% endif %}">{{ active_org.status }}</span>
+    </div>
+    {% endif %}
+    {% endif %}
     <nav class="flex-1 px-2 py-3 space-y-1">
       {% for id, href, label in nav %}
       <a href="{{ href }}"

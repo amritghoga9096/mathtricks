@@ -1,6 +1,9 @@
 """Admin dependencies: cookie auth, permission gates, CSRF origin check."""
 
+import uuid
+
 from fastapi import Depends, Request
+from sqlalchemy import select
 
 from app.core.exceptions import AppError
 from app.db.models.user import User
@@ -30,10 +33,22 @@ def get_admin_user(request: Request) -> User:
 
 
 def require_admin_permission(*permission_keys: str):
-    def _dep(user: User = Depends(get_admin_user)) -> User:
+    """Admin gate with tenant scoping (Phase 17, D-068).
+
+    The admin surface is cookie-authenticated, so the tenant comes from the
+    same request state the API uses: an org-scoped grant only satisfies a
+    page inside that org.
+    """
+
+    def _dep(request: Request, user: User = Depends(get_admin_user)) -> User:
         db = SessionLocal()
         try:
-            perms = set(repo.get_user_permission_keys(db, user.id))
+            org_id = getattr(request.state, "organization_id", None)
+            if org_id is None:
+                org_id = resolve_admin_tenant(request, user, db)
+            perms = set(repo.get_user_permission_keys(db, user.id, org_id))
+            request.state.organization_id = org_id
+            request.state.admin_user = user
         finally:
             db.close()
         if not perms.intersection(permission_keys):
@@ -57,3 +72,83 @@ def csrf_origin_check(request: Request) -> None:
     expected = str(request.base_url).rstrip("/")
     if origin.rstrip("/") != expected:
         raise AppError(403, "forbidden", "Invalid request origin")
+
+
+# --- tenant switcher (Phase 17 slice 3, D-071) ------------------------------
+#
+# The chosen tenant lives in a cookie scoped to /admin, so it survives every
+# admin page without threading a query parameter through six nav bars. It is
+# only a *hint*: `resolve_admin_tenant` re-validates membership on each
+# request and falls back to the safe (platform) view otherwise.
+
+ORG_COOKIE_NAME = "admin_org"
+
+
+def resolve_admin_tenant(request: Request, user: User, db) -> uuid.UUID | None:
+    """Tenant for this admin request: explicit choice → membership → platform.
+
+    "Platform view" has to be a *choice*, not a fallback. An org teacher holds
+    no platform grants, so defaulting them to it produces a 403 on the very
+    pages their role exists for (found by test, D-071). The default is
+    therefore the user's first membership in a stable order — always a tenant
+    they genuinely belong to, so it can never widen access — and platform only
+    when they belong to none, or asked for it explicitly.
+    """
+    memberships = sorted(repo.get_user_organizations(db, user.id), key=str)
+
+    raw = request.headers.get("X-Organization-Id") or request.cookies.get(
+        ORG_COOKIE_NAME
+    )
+    if raw:
+        if raw == "platform":
+            return None
+        try:
+            wanted = uuid.UUID(raw)
+        except ValueError:
+            wanted = None  # garbage cookie: ignore it, do not 500 the page
+        if wanted is not None:
+            # A tenant the user is not in is ignored, never trusted.
+            return wanted if wanted in memberships else None
+    return memberships[0] if memberships else None
+
+
+def admin_scope(request: Request) -> dict:
+    """Template context for the switcher: which tenant is active, and what else.
+
+    Every admin page already receives `request`; the switcher reads the
+    tenant off `request.state` (set by `require_admin_permission`) and asks
+    for the membership list once, here, instead of in each router.
+    """
+    cached = getattr(request.state, "admin_scope_cache", None)
+    if cached is not None:
+        return cached
+    user = getattr(request.state, "admin_user", None)
+    if user is None:
+        return {"active_org": None, "org_options": []}
+    db = SessionLocal()
+    try:
+        from app.db.models.organization import Organization
+
+        ids = repo.get_user_organizations(db, user.id)
+        options = (
+            list(
+                db.execute(
+                    select(Organization)
+                    .where(Organization.id.in_(ids))
+                    .order_by(Organization.name)
+                ).scalars()
+            )
+            if ids
+            else []
+        )
+        active_id = getattr(request.state, "organization_id", None)
+        active = next((o for o in options if o.id == active_id), None)
+        scope = {
+            "active_org": active,
+            "org_options": options,
+            "platform_view": active is None,
+        }
+        request.state.admin_scope_cache = scope
+        return scope
+    finally:
+        db.close()

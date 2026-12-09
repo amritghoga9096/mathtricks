@@ -30,6 +30,7 @@ from app.db.models.auth import AuditLog, Permission, Role, RolePermission
 from app.db.models.user import User
 from app.db.session import SessionLocal, get_db
 from app.modules.admin.deps import (
+    admin_scope,
     csrf_origin_check,
     get_admin_user,
     require_admin_permission,
@@ -52,6 +53,7 @@ admin_login_limiter = rate_limit_dependency("admin_ui_login", limit=5, window_se
 
 NAV = [
     ("dashboard", "/admin/", "Dashboard"),
+    ("orgs", "/admin/orgs", "Organizations"),
     ("users", "/admin/users", "Users"),
     ("content", "/admin/content", "Content"),
     ("questions", "/admin/questions", "Questions"),
@@ -71,7 +73,7 @@ def _page(
     ctx: dict,
     status: int = 200,
 ) -> HTMLResponse:
-    ctx = {**ctx, "request": request, "nav": NAV, "active": name}
+    ctx = {**ctx, **admin_scope(request), "request": request, "nav": NAV, "active": name}
     return templates.TemplateResponse(request, name, ctx, status_code=status)
 
 
@@ -128,7 +130,9 @@ def login_submit(
             user = repo.get_user_by_id(db, uuid.UUID(claims["sub"]))
             if user is None or user.status != "active":
                 raise AppError(401, "unauthorized", "Invalid email or password")
-            if not set(repo.get_user_role_keys(db, user.id)).intersection(PRIVILEGED_ROLES):
+            if not set(repo.get_admin_role_keys(db, user.id)).intersection(
+                PRIVILEGED_ROLES
+            ):
                 raise AppError(403, "forbidden", "Not an admin account")
             from app.modules.admin.sessions import verify_mfa_and_issue
 
@@ -143,7 +147,9 @@ def login_submit(
                 raise AppError(401, "unauthorized", "Invalid email or password")
             if user.status != "active" or user.deleted_at is not None:
                 raise AppError(403, "account_disabled", "This account is not active")
-            if not set(repo.get_user_role_keys(db, user.id)).intersection(PRIVILEGED_ROLES):
+            if not set(repo.get_admin_role_keys(db, user.id)).intersection(
+                PRIVILEGED_ROLES
+            ):
                 raise AppError(403, "forbidden", "Not an admin account")
             if user.mfa_enabled:
                 return _page(

@@ -1,6 +1,6 @@
 """App-facing rewards endpoint — balances, streak, granted rewards."""
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from app.db.models.user import User
@@ -26,15 +26,25 @@ leaderboard_router = APIRouter(prefix="/api/v1", tags=["leaderboard"])
 
 @leaderboard_router.get("/leaderboard")
 def leaderboard(
+    request: Request,
     days: int = 7,
     limit: int = 10,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict:
-    """Top learners by recent XP — display names only (D-050)."""
+    """Top learners by recent XP — display names only (D-050).
+
+    Scoped to the caller's tenant (D-074): showing every school's learners on
+    one board leaks the existence and activity of other customers' students,
+    and makes "top of the school" impossible to express.
+    """
     days = max(1, min(days, 30))
     limit = max(1, min(limit, 50))
+    org_id = getattr(request.state, "organization_id", None)
     return {
         "days": days,
-        "entries": service.leaderboard(db, days=days, limit=limit),
+        "organization_id": str(org_id) if org_id else None,
+        "entries": service.leaderboard(
+            db, days=days, limit=limit, organization_id=org_id
+        ),
     }

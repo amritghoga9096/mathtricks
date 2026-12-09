@@ -16,7 +16,7 @@ from app.db.models.content import ContentNode
 from app.db.models.progress import Level
 from app.db.models.user import User
 from app.db.session import SessionLocal
-from app.modules.admin.deps import csrf_origin_check, require_admin_permission
+from app.modules.admin.deps import admin_scope, csrf_origin_check, require_admin_permission
 from app.modules.auth.deps import get_request_context
 from app.modules.content.repositories import list_all_nodes
 from app.modules.progress import repositories as repo
@@ -32,6 +32,7 @@ content_post_dep = content_dep + [Depends(csrf_origin_check)]
 
 NAV = [
     ("dashboard", "/admin/", "Dashboard"),
+    ("orgs", "/admin/orgs", "Organizations"),
     ("users", "/admin/users", "Users"),
     ("content", "/admin/content", "Content"),
     ("questions", "/admin/questions", "Questions"),
@@ -46,7 +47,7 @@ NAV = [
 
 
 def _page(request: Request, name: str, ctx: dict, status: int = 200) -> HTMLResponse:
-    ctx = {**ctx, "request": request, "nav": NAV, "active": "levels"}
+    ctx = {**ctx, **admin_scope(request), "request": request, "nav": NAV, "active": "levels"}
     return templates.TemplateResponse(request, name, ctx, status_code=status)
 
 

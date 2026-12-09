@@ -4,6 +4,7 @@ import 'package:mathtricks_app/app/di/app_scope.dart';
 import 'package:mathtricks_app/app/router/app_router.dart';
 import 'package:mathtricks_app/app/theme/app_theme.dart';
 import 'package:mathtricks_app/core/database/app_database.dart';
+import 'package:mathtricks_app/core/events/tenant_change_bus.dart';
 import 'package:mathtricks_app/core/network/api_client.dart';
 import 'package:mathtricks_app/core/storage/token_storage.dart';
 import 'package:mathtricks_app/core/sync/sync_engine.dart';
@@ -37,7 +38,12 @@ void main() {
   final db = AppDatabase(driftDatabase(name: 'mathtricks'));
 
   // Auth (Phase 11): repository + cubit + auth-aware router.
-  final auth = AuthCubit(AuthRepositoryImpl(api: api, storage: tokens));
+  // Phase 17: a switch notifies tenant-scoped pages to re-fetch (D-076).
+  final tenantChanges = TenantChangeBus();
+  final auth = AuthCubit(
+    AuthRepositoryImpl(api: api, storage: tokens),
+    onTenantChanged: tenantChanges.notifyChanged,
+  );
   final router = buildRouter(auth);
   auth.bootstrap(); // resolves the splash guard → /login or /
 
@@ -105,6 +111,7 @@ class MathTricksApp extends StatelessWidget {
       content: content,
       practice: practice,
       rewards: rewards,
+      tenantChanges: tenantChanges,
       // Account pages (reset/verify) are served by the same backend origin.
       publicSiteUrl: const String.fromEnvironment(
         'PUBLIC_SITE_URL',

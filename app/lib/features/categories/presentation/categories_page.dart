@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:mathtricks_app/app/di/app_scope.dart';
+import 'package:mathtricks_app/core/events/tenant_change_bus.dart';
 import 'package:mathtricks_app/features/categories/domain/content_models.dart';
 import 'package:mathtricks_app/features/categories/presentation/content_tree_cubit.dart';
 import 'package:go_router/go_router.dart';
@@ -22,6 +23,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
 
   @override
   void dispose() {
+    _tenantBus?.removeListener(_onTenantChanged);
     _owned?.close();
     super.dispose();
   }
@@ -32,13 +34,21 @@ class _CategoriesPageState extends State<CategoriesPage> {
     return _owned!;
   }
 
+  TenantChangeBus? _tenantBus;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_started) return; // load exactly once per page entry
     _started = true;
     _resolve(context).load();
+    // Content is tenant-scoped (Phase 17): a switch must re-fetch, otherwise
+    // the tree keeps showing the previous school's topics (D-076).
+    _tenantBus = AppScope.maybeOf(context)?.tenantChanges;
+    _tenantBus?.addListener(_onTenantChanged);
   }
+
+  void _onTenantChanged() => _resolve(context).load();
 
   @override
   Widget build(BuildContext context) {

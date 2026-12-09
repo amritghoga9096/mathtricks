@@ -1,6 +1,7 @@
 import 'package:mathtricks_app/core/errors/app_exception.dart';
 import 'package:mathtricks_app/features/auth/domain/auth_repository.dart';
 import 'package:mathtricks_app/features/auth/domain/auth_user.dart';
+import 'package:mathtricks_app/features/auth/domain/organization.dart';
 import 'package:mathtricks_app/features/categories/domain/content_models.dart';
 import 'package:mathtricks_app/features/categories/domain/content_repository.dart';
 import 'package:mathtricks_app/features/practice/domain/practice_models.dart';
@@ -93,6 +94,32 @@ class FakeAuthRepository implements AuthRepository {
       throw error;
     }
     return 'Email verified successfully';
+  }
+
+  // --- Phase 17 tenants ---
+
+  List<OrganizationMembership> organizations = const [];
+  String? activeOrg;
+  Object? orgError;
+
+  @override
+  Future<List<OrganizationMembership>> myOrganizations() async {
+    calls.add('orgs');
+    final error = orgError;
+    if (error != null) {
+      orgError = null;
+      throw error;
+    }
+    return organizations;
+  }
+
+  @override
+  Future<String?> readActiveOrganization() async => activeOrg;
+
+  @override
+  Future<void> selectOrganization(String? organizationId) async {
+    calls.add('selectOrg:${organizationId ?? 'platform'}');
+    activeOrg = organizationId;
   }
 
   @override

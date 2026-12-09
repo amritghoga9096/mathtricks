@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'package:mathtricks_app/core/database/app_database.dart';
+import 'package:mathtricks_app/core/events/tenant_change_bus.dart';
 import 'package:mathtricks_app/core/network/api_client.dart';
 import 'package:mathtricks_app/core/storage/token_storage.dart';
 import 'package:mathtricks_app/core/sync/sync_engine.dart';
@@ -24,6 +25,7 @@ class AppScope extends InheritedWidget {
     required this.content,
     required this.practice,
     required this.rewards,
+    required this.tenantChanges,
     this.publicSiteUrl = 'http://localhost:8000',
     required super.child,
   });
@@ -36,6 +38,9 @@ class AppScope extends InheritedWidget {
   final ContentRepository content;
   final PracticeRepository practice;
   final RewardsRepository rewards;
+
+  /// Fires when the user switches organization (D-076).
+  final TenantChangeBus tenantChanges;
 
   /// Where the backend serves the account pages the auth emails link to
   /// (Phase 16). Same origin as the API by default.
@@ -61,5 +66,6 @@ class AppScope extends InheritedWidget {
       content != oldWidget.content ||
       practice != oldWidget.practice ||
       rewards != oldWidget.rewards ||
+      tenantChanges != oldWidget.tenantChanges ||
       publicSiteUrl != oldWidget.publicSiteUrl;
 }

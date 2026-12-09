@@ -81,7 +81,25 @@ def _make_user(email: str, password: str = PASSWORD) -> uuid.UUID:
         db.close()
 
 
+def _purge_due_rows() -> None:
+    """Remove every other queued row before a drain test.
+
+    `drain()` is deliberately global — it exists to pick up whatever is due —
+    so a test that leaves a queued row behind (invitations, contact form) can
+    steal the drain's `limit` slot. Isolation belongs on this side: assert
+    exactly what this test queued, not what the rest of the suite left lying
+    around.
+    """
+    db = SessionLocal()
+    try:
+        db.execute(delete(EmailOutbox).where(EmailOutbox.status == "queued"))
+        db.commit()
+    finally:
+        db.close()
+
+
 def _enqueue_clean_row(*, status: str = "queued", attempts: int = 0):
+    _purge_due_rows()
     db = SessionLocal()
     try:
         row = outbox.enqueue(

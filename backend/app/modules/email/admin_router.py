@@ -11,7 +11,7 @@ from starlette.templating import Jinja2Templates
 from app.db.models.email_outbox import EmailOutbox
 from app.db.models.user import User
 from app.db.session import get_db
-from app.modules.admin.deps import csrf_origin_check, require_admin_permission
+from app.modules.admin.deps import admin_scope, csrf_origin_check, require_admin_permission
 from app.modules.audit.service import write_audit
 from app.modules.email import outbox
 
@@ -25,6 +25,7 @@ email_post_dep = email_dep + [Depends(csrf_origin_check)]
 
 NAV = [
     ("dashboard", "/admin/", "Dashboard"),
+    ("orgs", "/admin/orgs", "Organizations"),
     ("users", "/admin/users", "Users"),
     ("content", "/admin/content", "Content"),
     ("questions", "/admin/questions", "Questions"),
@@ -45,7 +46,7 @@ _STATUSES = ("queued", "sending", "sent", "failed")
 
 
 def _page(request: Request, ctx: dict, status: int = 200) -> HTMLResponse:
-    payload = {**ctx, "request": request, "nav": NAV, "active": "outbox"}
+    payload = {**ctx, **admin_scope(request), "request": request, "nav": NAV, "active": "outbox"}
     return templates.TemplateResponse(
         request, "outbox_list.html", payload, status_code=status
     )

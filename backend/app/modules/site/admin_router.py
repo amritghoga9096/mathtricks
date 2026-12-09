@@ -20,7 +20,7 @@ from app.db.models.email_outbox import EmailOutbox
 from app.db.models.site import BlogPost, ContactMessage, Page
 from app.db.models.user import User
 from app.db.session import get_db
-from app.modules.admin.deps import csrf_origin_check, require_admin_permission
+from app.modules.admin.deps import admin_scope, csrf_origin_check, require_admin_permission
 from app.modules.audit.service import write_audit
 from app.modules.site import repositories as repo
 from app.modules.site import seo
@@ -40,6 +40,7 @@ cms_post_dep = cms_dep + [Depends(csrf_origin_check)]
 
 NAV = [
     ("dashboard", "/admin/", "Dashboard"),
+    ("orgs", "/admin/orgs", "Organizations"),
     ("users", "/admin/users", "Users"),
     ("content", "/admin/content", "Content"),
     ("questions", "/admin/questions", "Questions"),
@@ -67,7 +68,7 @@ def _page(
     active: str,
     status: int = 200,
 ) -> HTMLResponse:
-    payload = {**ctx, "request": request, "nav": NAV, "active": active}
+    payload = {**ctx, **admin_scope(request), "request": request, "nav": NAV, "active": active}
     return templates.TemplateResponse(
         request, name, payload, status_code=status
     )

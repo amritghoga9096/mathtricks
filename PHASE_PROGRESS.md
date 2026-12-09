@@ -1394,6 +1394,16 @@ admin editor so copy ships without a deploy.
 | D-060 | Implementation result (139 passed, ruff clean) | ✅ Accepted by user ("jo tumhe sahi lage woh kardo") |
 | D-064 | Phase 16 implementation (167 passed, ruff clean) | ⏳ Awaiting phase approval |
 | D-065 | Flutter account flows (forgot/reset/verify screens) | ✅ Delivered in-phase |
+| D-067 | Phase 17 audit: two tenancy defects found | ✅ Approved (audit) |
+| D-068 | Phase 17 scope: enforcement first, no payments | ✅ Approved-by-default |
+| D-069 | Tenant enforcement slice 1 (176 passed) | ✅ Implemented |
+| D-070 | Organizations: members, plans, suspension (188 passed) | ✅ Implemented |
+| D-071 | Tenant switcher + default-tenant fix (194 passed) | ✅ Implemented |
+| D-072 | Invite by email (205 passed) | ✅ Implemented |
+| D-073 | App reads organization_id from /me | ✅ Implemented |
+| D-074 | Leaderboard tenant-scoped (207 passed) | ✅ Implemented |
+| D-075 | Self-service organizations (213 passed) | ✅ Implemented |
+| D-076 | App tenant switcher (82 app tests) | ✅ Implemented |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED
@@ -1447,7 +1457,10 @@ transactional email delivery reliable instead of synchronous.
       router entries + `authScreens` guard, "Forgot password?" on sign-in
       and "Resend verification" after registration, `AppScope.publicSiteUrl`
       (`PUBLIC_SITE_URL` define). Tests: 7 new + guard matrix.
-      Python sanity passed; `flutter analyze`/`test` remain user-run (§2.4).
+      🔎 **Locally verified on the user's machine**: `flutter analyze` →
+      No issues found! · `flutter test` → **72/72 passed**. One lint the
+      sandbox could not catch was fixed on the way (`prefer_const_constructors`
+      in the resend form, commit `8bc5e9f`).
 
 ### Not done (deliberately)
 - Ads (ad-network + store-policy decision required) and push

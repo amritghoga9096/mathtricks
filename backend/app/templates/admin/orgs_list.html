@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Organizations{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-2">Organizations</h1>
+<p class="text-sm text-slate-500 mb-6">
+  Tenants. A suspended organization locks its members out immediately — the
+  check runs on every request, not just at login.
+</p>
+
+{% if error %}
+<div class="mb-4 rounded border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{{ error }}</div>
+{% endif %}
+
+<section class="mb-8 rounded-lg bg-white p-4 shadow">
+  <h2 class="mb-3 font-medium">Create organization</h2>
+  <form method="post" action="/admin/orgs" class="grid gap-3 sm:grid-cols-4">
+    <label class="text-sm">
+      <span class="block text-slate-600">Name</span>
+      <input name="name" required class="mt-1 w-full rounded border border-slate-300 px-2 py-1.5">
+    </label>
+    <label class="text-sm">
+      <span class="block text-slate-600">Slug</span>
+      <input name="slug" required placeholder="springfield-high"
+             class="mt-1 w-full rounded border border-slate-300 px-2 py-1.5">
+    </label>
+    <label class="text-sm">
+      <span class="block text-slate-600">Plan</span>
+      <select name="plan_key" class="mt-1 w-full rounded border border-slate-300 px-2 py-1.5">
+        <option value="">No plan</option>
+        {% for plan in plans %}
+        <option value="{{ plan.key }}">{{ plan.name }}{% if plan.price_cents == 0 %} (free){% endif %}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="text-sm">
+      <span class="block text-slate-600">Owner email (optional)</span>
+      <input name="owner_email" type="email" class="mt-1 w-full rounded border border-slate-300 px-2 py-1.5">
+    </label>
+    <div class="sm:col-span-4">
+      <button class="rounded bg-indigo-600 px-4 py-1.5 text-sm text-white hover:bg-indigo-500">Create</button>
+    </div>
+  </form>
+</section>
+
+<div class="overflow-hidden rounded-lg bg-white shadow">
+  <table class="min-w-full divide-y divide-slate-200 text-sm">
+    <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+      <tr>
+        <th class="px-4 py-2">Organization</th>
+        <th class="px-4 py-2">Status</th>
+        <th class="px-4 py-2">Plan</th>
+        <th class="px-4 py-2">Members</th>
+        <th class="px-4 py-2"></th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-slate-100">
+      {% for row in rows %}
+      <tr>
+        <td class="px-4 py-2">
+          <a href="/admin/orgs/{{ row.org.id }}" class="font-medium text-indigo-700 hover:underline">{{ row.org.name }}</a>
+          <div class="text-xs text-slate-500">{{ row.org.slug }}</div>
+        </td>
+        <td class="px-4 py-2">
+          <span class="rounded-full px-2 py-0.5 text-xs
+            {% if row.org.status == 'active' %}bg-emerald-100 text-emerald-700
+            {% elif row.org.status == 'trial' %}bg-amber-100 text-amber-700
+            {% else %}bg-rose-100 text-rose-700{% endif %}">{{ row.org.status }}</span>
+        </td>
+        <td class="px-4 py-2">{{ row.plan_name or '—' }}</td>
+        <td class="px-4 py-2">{{ row.member_count }}</td>
+        <td class="px-4 py-2 text-right">
+          <a href="/admin/orgs/{{ row.org.id }}" class="text-indigo-700 hover:underline">Manage</a>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="px-4 py-6 text-center text-slate-500">No organizations yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

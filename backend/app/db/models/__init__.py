@@ -28,6 +28,7 @@ from app.db.models.gamification import (
     XpLedger,
 )
 from app.db.models.organization import Organization
+from app.db.models.orgs import OrgMember, SubscriptionPlan
 from app.db.models.progress import (
     Attempt,
     Level,
@@ -71,6 +72,8 @@ __all__ = [
     "RolePermission",
     "SyncEvent",
     "SyncState",
+    "OrgMember",
+    "SubscriptionPlan",
     "SystemSetting",
     "User",
     "UserIdentity",

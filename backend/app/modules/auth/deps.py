@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from fastapi import Depends, Request
 from fastapi.security import OAuth2PasswordBearer
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
@@ -44,6 +45,67 @@ def get_request_context(request: Request) -> RequestContext:
     )
 
 
+# --- tenant context (Phase 17, D-068) ---------------------------------------
+#
+# The active tenant is resolved per request and cached on `request.state`, so
+# a permission check and a handler in the same request can never disagree
+# about which tenant they are acting in.
+
+ORG_HEADER = "X-Organization-Id"
+
+
+def _assert_org_usable(db: Session, org_id: uuid.UUID) -> None:
+    """A suspended tenant locks its members out (D-068 §3).
+
+    Checked on every request rather than only at login, so that suspending a
+    school ends existing sessions too — otherwise a 12-hour access token
+    would keep a suspended tenant running until it expired.
+    """
+    from app.db.models.organization import Organization
+
+    org = db.execute(
+        select(Organization).where(Organization.id == org_id)
+    ).scalar_one_or_none()
+    if org is None:
+        raise AppError(403, "forbidden", "Organization not found")
+    if org.status == "suspended":
+        raise AppError(403, "org_suspended", "This organization is suspended")
+
+
+def resolve_organization(request: Request, user: User, db: Session) -> uuid.UUID | None:
+    """Tenant for this request: the header when the user belongs to it.
+
+    Absent header + exactly one membership ⇒ that tenant (a single-school
+    teacher should not have to send a header). Otherwise the request stays
+    platform-scoped, which is the *narrower* view, never the wider one.
+    """
+    cached = getattr(request.state, "organization_id", None)
+    if cached is not None:
+        return cached
+    memberships = repo.get_user_organizations(db, user.id)
+    chosen: uuid.UUID | None = None
+    raw = request.headers.get(ORG_HEADER)
+    if raw:
+        try:
+            wanted = uuid.UUID(raw)
+        except ValueError:
+            raise AppError(400, "validation_error", "Invalid organization id") from None
+        if wanted not in memberships:
+            # Not a member → do not fall back silently, it hides bugs.
+            raise AppError(403, "forbidden", "Not a member of this organization")
+        chosen = wanted
+    elif len(memberships) == 1:
+        chosen = memberships[0]
+    if chosen is not None:
+        _assert_org_usable(db, chosen)
+    request.state.organization_id = chosen
+    return chosen
+
+
+def get_active_organization(request: Request, user: User, db: Session) -> uuid.UUID | None:
+    return resolve_organization(request, user, db)
+
+
 def get_current_user(
     request: Request,
     token: str = Depends(oauth2_scheme),
@@ -66,15 +128,22 @@ def get_current_user(
     # Immediate revocation: access tokens die with their refresh family.
     if not repo.family_has_active_token(db, fam, user.id):
         raise AppError(401, "unauthorized", "Session revoked")
+    # Tenant context for this request (D-068). Resolved once, cached on state.
+    resolve_organization(request, user, db)
     return user
+
+
+def _active_org(request: Request, user: User, db: Session) -> uuid.UUID | None:
+    return resolve_organization(request, user, db)
 
 
 def require_roles(*role_keys: str):
     def _dep(
+        request: Request,
         user: User = Depends(get_current_user),
         db: Session = Depends(get_db),
     ) -> User:
-        keys = set(repo.get_user_role_keys(db, user.id))
+        keys = set(repo.get_user_role_keys(db, user.id, _active_org(request, user, db)))
         if not keys.intersection(role_keys):
             raise AppError(403, "forbidden", "Insufficient permissions")
         return user
@@ -84,10 +153,11 @@ def require_roles(*role_keys: str):
 
 def require_privileged():
     def _dep(
+        request: Request,
         user: User = Depends(get_current_user),
         db: Session = Depends(get_db),
     ) -> User:
-        keys = set(repo.get_user_role_keys(db, user.id))
+        keys = set(repo.get_user_role_keys(db, user.id, _active_org(request, user, db)))
         if not keys.intersection(PRIVILEGED_ROLES):
             raise AppError(403, "forbidden", "Insufficient permissions")
         return user
@@ -97,10 +167,13 @@ def require_privileged():
 
 def require_permission(*permission_keys: str):
     def _dep(
+        request: Request,
         user: User = Depends(get_current_user),
         db: Session = Depends(get_db),
     ) -> User:
-        perms = set(repo.get_user_permission_keys(db, user.id))
+        perms = set(
+            repo.get_user_permission_keys(db, user.id, _active_org(request, user, db))
+        )
         if not perms.intersection(permission_keys):
             raise AppError(403, "forbidden", "Insufficient permissions")
         return user
@@ -108,13 +181,14 @@ def require_permission(*permission_keys: str):
     return _dep
 
 
-def user_out(db: Session, user: User) -> dict:
+def user_out(db: Session, user: User, organization_id: uuid.UUID | None = None) -> dict:
     return {
         "id": str(user.id),
         "email": user.email,
         "display_name": user.display_name,
         "email_verified": user.email_verified_at is not None,
         "mfa_enabled": bool(user.mfa_enabled),
-        "roles": sorted(repo.get_user_role_keys(db, user.id)),
-        "permissions": repo.get_user_permission_keys(db, user.id),
+        "organization_id": str(organization_id) if organization_id else None,
+        "roles": sorted(repo.get_user_role_keys(db, user.id, organization_id)),
+        "permissions": repo.get_user_permission_keys(db, user.id, organization_id),
     }

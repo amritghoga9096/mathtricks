@@ -160,7 +160,7 @@ class _VerifyEmailPageState extends State<VerifyEmailPage> {
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 8),
-          Text(
+          const Text(
             'Enter your email and we will send a fresh verification link.',
             textAlign: TextAlign.center,
           ),

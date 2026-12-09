@@ -976,3 +976,386 @@ way to reach them, so the app side was completed in the same phase.
 - Python sanity over the app tree: brace/paren balance, imports-before-
   declarations, no stale references. **`flutter analyze`/`flutter test` are
   still user-run (§2.4)** — not claimed here.
+
+### D-066 — PHASE 16 CLOSED ✅ (local app verification)
+`flutter analyze` → **No issues found**; `flutter test` → **72/72 passed**
+on the user's machine, at commit `8bc5e9f`. Backend remains **167 passed**
+with `ruff check .` clean.
+- Totals: **239 automated tests** (167 backend + 72 app) across the project.
+- The one lint the sandbox could not see (`prefer_const_constructors` on the
+  resend form's `Text`) was found and fixed on the real toolchain — which is
+  exactly why §2.4 keeps Flutter runs on the user's machine. Sandbox-side
+  grep heuristics under-report this rule, so **no sandbox check substitutes
+  for `flutter analyze`**.
+- Phase 16 delivered: account-completion pages (`/reset-password`,
+  `/verify-email`), durable `email_outbox` with backoff and admin surface,
+  and the app-side entry points (forgot / reset hand-off / verify + resend).
+- Deliberately not done: ads, push notifications, HTML mail templates,
+  per-user transactional opt-out.
+
+---
+
+## PHASE 17 — MULTI-TENANT SAAS (ORGANIZATIONS) · DISCOVERY
+
+### D-067 — WHAT THE SCHEMA ALREADY OWES US (audit, before writing code)
+D-004 put tenancy in the schema from day one. Audit against the shipped code:
+
+| Piece | State |
+|---|---|
+| `organizations`, `users.organization_id` | ✅ modelled + migrated (0001) |
+| `roles`, `permissions`, `role_permissions`, `user_roles.organization_id` | ✅ modelled + migrated + seeded (0002) |
+| `org_members`, `organizations.branding/settings`, status `trial` | ❌ no feature reads them |
+| `subscription_plans` + `organizations.plan_id` FK | ❌ never created (blank comment in the model) |
+| `content_nodes.organization_id` | ⚠️ column exists, **`/api/v1/math/*` ignores it** |
+
+**Two real defects found, not invented scope:**
+
+1. **Cross-tenant privilege escalation.** `get_user_role_keys` and
+   `get_user_permission_keys` join `user_roles` *without* looking at
+   `user_roles.organization_id`, and `get_current_user` never selects a
+   tenant. So an `org_owner` grant in tenant A silently satisfies
+   `require_permission("content.manage")` for **every** request, in every
+   tenant, and on the platform admin surface. The column that D-004
+   introduced is currently decorative — which is worse than not having it,
+   because it *looks* enforced. RBAC filters must be tenant-aware **before**
+   an admin UI is allowed to hand out org-scoped grants.
+2. **Cross-tenant content leak.** `/api/v1/math/nodes/{id}` and
+   `/nodes/{id}/questions` filter on `status`/`deleted_at` but not on
+   `organization_id`. Any signed-in student who knows or guesses a node UUID
+   reads another school's private content.
+
+### D-068 — PHASE 17 SCOPE (recommended; approval-by-default per "jo tumhe sahi lgta hai")
+Ordered so that nothing hands out a grant the enforcement cannot honour:
+
+1. **Tenant-context enforcement (security first).** `RequestContext` carries
+   the active `organization_id` (from the user's membership, resolved per
+   request, `X-Organization-Id` respected only when the user is a member).
+   `get_user_role_keys` / `get_user_permission_keys` take that context:
+   platform-scope grants (`organization_id IS NULL`) still apply everywhere,
+   org-scope grants apply **only inside their tenant**. `require_permission`
+   and the admin gate both go through it. Tests prove tenant A's owner
+   cannot satisfy a permission in tenant B.
+2. **Content visibility.** API reads become `platform content OR my org's`;
+   detail/questions routes check the same rule. Admin content lists gain an
+   org filter so a tenant admin only sees their own tree.
+3. **Organizations as a feature.** `org_members` model + migration (the
+   DATABASE_SCHEMA table that was never created), org CRUD on the admin
+   surface (`org.manage`), member invite/role-assign/remove, org status
+   (`trial`/`active`/`suspended`) with suspended tenants refused at login.
+4. **Subscription plans (schema only, honest).** `subscription_plans` table +
+   the FK the model already claims, plan assignment on the org page. **No
+   payment provider** — billing needs a vendor decision and PCI/PII review;
+   pretending to bill is worse than not billing.
+5. **Tenant isolation test suite** — the item `TESTING_GUIDE.md` promised for
+   Phase 17: two orgs, prove read/write isolation across content, members,
+   roles, and admin pages.
+
+Deliberately out: payments/invoicing, per-tenant branding on the public
+website, per-tenant email domains, SSO, usage metering.
+
+### D-069 — PHASE 17 SLICE 1 IMPLEMENTED: TENANT ENFORCEMENT
+The two defects from D-067 are closed and both were real, not theoretical:
+
+**1. Privilege escalation (fixed).** `get_user_role_keys` /
+`get_user_permission_keys` now take the active tenant: platform grants
+(`organization_id IS NULL`) apply everywhere, org grants apply only inside
+their org. Passing `None` is the platform-only view — the narrow one — so an
+`org_owner` row can never satisfy a platform-scoped check.
+- `RequestContext`-side resolution lives in `auth/deps.py`:
+  `resolve_organization()` reads `X-Organization-Id`, **validates membership**
+  (403 if not a member, 400 if malformed), auto-selects a sole membership,
+  and caches the result on `request.state` so a permission check and the
+  handler can never disagree.
+- `/auth/me` now reports `organization_id` so the app can tell tenant
+  content from platform content.
+- The admin cookie surface goes through `require_admin_permission`, which
+  resolves the org the same way (`get_admin_organization`: sole membership,
+  else platform view).
+
+**2. Cross-tenant content leak (fixed).** `/api/v1/math/*` applies
+`_visible_to(org)`: platform content **plus** my org's. Another tenant's
+node returns **404, not 403** — a 403 would confirm the UUID exists.
+Admin `/admin/content` is scoped the same way, with `?scope=platform` for
+the read-only platform view.
+
+**3. Third defect found while testing (the interesting one).** Making RBAC
+tenant-aware broke *who may log in*: admin login and the admin session
+resolver both called `get_user_role_keys(db, user_id)`, which is now the
+platform-only view, so every `org_owner` was refused by the very surface
+built for them. Fixed with two small, explicit helpers that are **not**
+permission sources: `get_admin_role_keys` (platform rows + privileged
+org-scoped rows) answers "may this account hold an admin session", and
+`get_all_user_role_keys` stays for the login-time privileged check. Login
+happens before a tenant exists — that question is inherently
+tenant-independent; enforcement never uses either helper.
+
+**Tests:** `tests/test_tenant_isolation.py` (9) — org grant invisible
+outside its tenant, platform grant visible everywhere, header validation
+(403/400), sole-membership auto-select, `/me` platform scoping, student
+blocked from another tenant's node *and* its questions (404), tree
+composition both ways, tenant admin page scoped, privileged-without-
+`content.manage` refused. **Backend now 176 passed** (was 167),
+`ruff check .` clean.
+
+**Still open for Phase 17 (D-068 §3–5):** `org_members` table + invite/role
+management UI, `subscription_plans` + FK, org status enforcement
+(trial/suspended at login), tenant switcher for multi-org staff.
+
+### D-070 — PHASE 17 SLICE 2 IMPLEMENTED: ORGANIZATIONS AS A FEATURE
+The tables DATABASE_SCHEMA.md promised were missing; they exist now and are
+wired to behaviour.
+
+**Schema (migration 0010).**
+- `subscription_plans` + the FK on `organizations.plan_id` the model has
+  claimed since Phase 2. Seeded `free`/`school`, **both at zero price** —
+  no payment provider is integrated, so nothing pretends to bill (D-068 §4).
+  The admin page says "catalogue only".
+- `org_members` (org, user, role_key, status, invited_by, joined_at) with
+  FK cascade, unique (org, user) and the status set from the schema doc.
+- `organizations.status` finally constrained to `active|trial|suspended`.
+
+**Membership is deliberately modelled twice, and documented so.** `user_roles`
+is the *authorization* fact; `org_members` is the *roster* fact. They are
+written together by `orgs/service.py` — a roster row with no role grants
+nothing, and a role with no roster row would be invisible on the members page.
+This is exactly the split that made the D-067 escalation invisible, so the
+service enforces it in one place instead of trusting each caller.
+
+**Lifecycle rules (service, not router).**
+- Adding/removing/changing a member rewrites the org-scoped `user_roles` row
+  in the same transaction. "Removed" means **no grants at all** in that org.
+- **Last owner guard:** an org can never lose its final owner by removal or
+  demotion — otherwise nobody could manage it again.
+- `suspended` tenants are checked **on every request**, not at login, so
+  suspending a school ends live sessions instead of waiting out a 12-hour
+  token. Proven by test: a token that works immediately returns
+  `403 org_suspended` after the status change, and works again on reactivate.
+
+**Surface.** `/admin/orgs` (list + create), `/admin/orgs/{id}` (status, plan,
+members, roles), all behind `org.manage` + CSRF origin check, every write
+audited. Nav entry added to all six admin navs.
+
+**Tests:** `tests/test_orgs.py` (12) — create/list, slug validation and
+duplicates, seeded plans are genuinely free, owner added with roster *and*
+grant, add/remove keeps grants in sync, last-owner guard fires with the owner
+unchanged, removal allowed when a second owner exists, suspension blocks live
+tokens, plan assign/clear, unknown plan rejected.
+**Backend now 188 passed** (was 176), `ruff check .` clean.
+
+**Still open for Phase 17:** tenant switcher for multi-org staff, invite-by-
+email (needs an outbox template + accept token), self-service org signup,
+per-tenant branding on the public site, real billing.
+
+### D-071 — PHASE 17 SLICE 3 IMPLEMENTED: TENANT SWITCHER
+Multi-org staff could switch tenants only by sending `X-Organization-Id` by
+hand; the admin UI had no notion of "which school am I in".
+
+**Mechanism.** The choice lives in an `admin_org` cookie scoped to `/admin`
+(same lifetime/scope as the admin session, `httponly`, `samesite=lax`). It is
+a **UI preference, not an authorization fact**: `resolve_admin_tenant`
+re-validates membership on every request, so a stale or forged value can only
+fall back to a tenant the user genuinely belongs to — never widen access.
+A cookie rather than `?org=` on every link: six nav bars and ~30 pages would
+otherwise carry it forever.
+
+**A fallback that had to change (found by test).** The first implementation
+defaulted multi-org users to the platform view when no choice was made. That
+is the *narrow* view, so it looked safe — but an `org_owner` holds no platform
+grants, so a two-school teacher landed on a **403 on the pages their role
+exists for**. Default is now the user's first membership in a stable order
+(always a real membership, so still can't over-grant); platform is a
+deliberate choice or the no-membership case. Explicit
+`X-Organization-Id`/cookie `platform` still selects it.
+
+**Surfaces.**
+- `POST /admin/switch-org` (CSRF-checked) sets the cookie and redirects back;
+  `next` is restricted to `/admin…` paths, so it cannot become an open
+  redirect. Non-members and garbage values are ignored, never 500.
+- `GET /admin/switch-org` renders a plain form for `<noscript>`.
+- `base.html` grows a "Working in" select + status badge, fed by
+  `admin_scope(request)` — one helper, cached on `request.state`, injected by
+  every admin router's `_page` (all seven), so new pages get it for free.
+
+**Tests:** 6 new in `tests/test_tenant_isolation.py` (15 total) — cookie
+selects a member tenant, a foreign tenant is ignored, the cookie actually
+changes what `/admin/content` lists, open-redirect attempts land on `/admin/`,
+a garbage cookie leaves the dashboard working, and no session ⇒ login
+redirect. **Backend now 194 passed**, `ruff check .` clean.
+Live-verified: login → `/admin/content` shows both orgs, switch to A,
+`selected` attribute follows, explicit platform works.
+
+### D-072 — PHASE 17 SLICE 4 IMPLEMENTED: INVITE BY EMAIL
+Until now an org admin could only add **existing accounts** by typing an
+email into a members box — there was no invitation at all, and no way to bring
+someone in who had not already registered.
+
+**Flow.** `POST /admin/orgs/{id}/invite` writes, in one transaction:
+roster row `invited` + a single-use `org_invite` token (7 days) + a queued
+outbox email. `GET/POST /invite?token=…` on the public site is where the link
+lands.
+
+**Pending invitations grant nothing.** `_sync_grants` only writes a
+`user_roles` row for `status == "active"`, so an invited person holds **no**
+permissions until they accept. A pending roster row that already granted
+access would be a hole the moment an admin mistyped an address.
+
+**The page asks for a password, and that is deliberate.** The website has no
+end-user session (people sign in through the app, and the invitation was
+mailed to an address, not a browser). The alternatives were worse: a
+"set a password from a link without logging in" path would be a second
+authentication mechanism shaped exactly like phishing. So the page verifies
+the account's email + password on the spot — the token decides *which*
+invitation, the password decides *who you are*, and the two must agree.
+
+**Account-existence oracle, closed twice.** First pass returned
+`403 "This invitation is for another account"` when a stranger's credentials
+met someone else's token — which confirms a live invitation exists for that
+address. Now it returns the same generic `400 invalid or expired` as any bad
+token. The test asserts the *specific* sentence is absent, not just the status
+code, which is how the leak was caught after the status was already right.
+
+**Unknown addresses are refused with guidance** rather than creating a ghost
+user (`auth_tokens.user_id` is NOT NULL, and inventing users for invitations
+would pollute every count and login path). Message says "ask them to sign up
+first". Declining changes nothing; the token simply expires.
+
+**Surfaces.** Invite form on `/admin/orgs/{id}` (`org.manage` + CSRF, audited),
+`/invite` + `/invite/decline` public, rate-limited 10/5min per IP, `noindex`.
+
+**Tests:** `tests/test_invites.py` (11) — mail queued + roster `invited` with
+no grants, accept with the right password grants the role, wrong password does
+not consume the token, another account cannot spend it, single use, expired
+link refused, unknown token, no ghost users, no double invite, decline is
+inert, `org.manage` required.
+
+**Test-isolation fix.** Invitations left queued mail behind and
+`test_outbox.py::test_drain_sends_due_email` started failing **only in the
+full suite** (`drain()` is global by design and the stray rows stole its
+`limit` slots). Fixed on both sides: that test now purges due rows before it
+runs, and the invite suite cleans its `org_invite` mail afterwards.
+
+**Backend now 205 passed** (was 194), `ruff check .` clean. Live-verified:
+invite → link → landing (org name, password field, noindex) → accept → role
+granted.
+
+### D-073 — APP READS THE TENANT (small, so the API change is not invisible)
+Phase 17 moved authorization to a per-tenant model, and `/auth/me` now
+reports `organization_id` (D-069). The Flutter app ignored the field, which
+would leave a student unable to tell which school's content they are seeing —
+and any future tenant switcher would have no field to switch.
+
+`AuthUser` gained an optional `organizationId` (`null` = platform content).
+Only parsing changes: no new request, no new screen, no new dependency, and
+existing `const AuthUser(...)` call sites stay valid because the parameter is
+optional. App tests remain **72** — nothing to add for a field read, and
+`flutter analyze`/`test` stay on the user's machine (§2.4).
+
+### D-074 — PHASE 17 SLICE 5: LEADERBOARD IS TENANT-SCOPED
+Continuing the tenant audit past content, the next public surface was the
+leaderboard — and it had the same shape of bug: `/api/v1/leaderboard` ranked
+**every learner on the platform**, ignoring `organization_id` entirely. Two
+consequences, only one of them obvious:
+- **Disclosure:** a student at one school saw display names and activity
+  levels of every other customer's students.
+- **Product:** "top of the school" was impossible to express, which is the
+  only ranking a teacher cares about.
+
+Fix: `service.leaderboard(..., organization_id=…)` filters on
+**`xp_ledger.organization_id`**, the column the schema already carried —
+not a join to `users.organization_id`. The ledger records the tenant the XP
+was *earned in*, so the answer stays correct if a learner later moves between
+schools, and a platform-scoped grant cannot smuggle extra XP into a school
+board. The response echoes `organization_id` so the app can label the board.
+
+**Related gap closed:** `users.organization_id` (the denormalised "home
+tenant") was only ever set on the *invitation* path, so a member added
+directly by an admin never got it. `add_member` now points it for every
+active membership, and never overwrites an existing different one — first
+membership wins, so the pointer is stable rather than flipping on unrelated
+edits.
+
+**Tests:** 2 new in `tests/test_tenant_isolation.py` (17 total) — a school
+board contains own-tenant learners only (higher-XP rival from another tenant
+absent, platform XP excluded from the total), and a learner with no
+membership gets the platform board. Two test-quality fixes surfaced on the
+way: the XP fixture needed the real `balance_after`/`source_type` ('attempt',
+not 'practice'), and test users shared one display name, which would have made
+any isolation assertion vacuous.
+
+**Backend now 207 passed** (was 205), `ruff check .` clean.
+
+### D-075 — PHASE 17 SLICE 6: SELF-SERVICE ORGANIZATIONS
+Until now only a platform admin could create a school, so a teacher had to
+email someone. `POST /api/v1/orgs` is the app-facing path; `GET /api/v1/orgs`
+lists what the caller belongs to.
+
+Three deliberate restrictions, each with a reason:
+- **Created orgs are `trial` on the free plan.** Nothing charges anyone
+  (D-068 §4), so "trial" is the honest state: it expires into a conversation,
+  not a bill.
+- **One org per account, for now.** `users.organization_id` is a single home
+  tenant and the leaderboard filters on it (D-074); letting one click create
+  five schools would leave four unreachable. The second attempt is a clear
+  `409 already_in_org`, not a silent orphan.
+- **The creator becomes `org_owner` through the same roster+grant
+  transaction** as the admin page, so there is no path that creates an org
+  nobody can administer. Verified by test: the new owner can immediately use
+  `X-Organization-Id` and holds `content.manage`.
+
+Slug rules are shared with the admin path (`validate_slug`), so a slug taken
+by an admin-created org is refused for self-service too. A trial org appears
+on `/admin/orgs` with its `trial` badge — a trial nobody can see is a lead
+nobody can convert.
+
+**Tests:** 6 new in `tests/test_orgs.py` (18 total) — trial + owner + live
+permissions, second org refused, taken slug refused, auth required, slug
+validation, and visibility to a platform admin.
+
+**Backend now 213 passed** (was 207), `ruff check .` clean. Live-verified:
+create → 201 trial/org_owner → `/me` reports the tenant with `content.manage`
+→ second attempt 409.
+
+### D-076 — APP TENANT SWITCHER (Phase 17, app side)
+The backend has been tenant-aware since D-069 and self-service since D-075,
+but the app could not act in a tenant at all: it never sent
+`X-Organization-Id`, so every request was platform-scoped. A teacher who
+owned a school saw **platform content and a 403-free empty view** — the data
+was correct and completely useless.
+
+**Transport.** `TokenStorage` gained `active_organization_id`, and
+`AuthInterceptor` attaches it as `X-Organization-Id` on every request.
+It lives beside the tokens **on purpose**: the choice is session state, so
+`clear()` wipes it with the tokens and the next person on the device never
+inherits someone else's school. Absent header = platform view, which is the
+narrow one.
+
+**Reconciliation in `AuthCubit.loadOrganizations()`.** A stored id that no
+longer matches a membership is **discarded rather than sent** — the server
+would answer 403 and the app would look broken instead of falling back. One
+membership auto-selects (a single-school teacher should never have to pick);
+several with nothing stored stay platform-scoped until a choice is made.
+`selectOrganization` refuses an id the account does not hold, so the UI cannot
+even offer it.
+
+**Switching has to invalidate data, or the feature is a lie.** The content
+tree and rewards screens load once on entry, so after a switch they would
+keep showing the previous school. Rather than couple three features to
+`AuthCubit`, `AuthCubit` takes an optional `onTenantChanged` callback and
+`main.dart` wires it to a `TenantChangeBus` (`AppScope.tenantChanges`) that
+those pages listen to. `loadOrganizations` deliberately does **not** notify —
+nothing changed yet — and a rejected switch doesn't either, so pages do not
+refetch on every app start.
+
+**UI.** `OrganizationSwitcherAction` in the Home app bar: hidden with no
+memberships (most users), a static label with one (the information matters,
+the interaction does not), a menu with several. A suspended tenant is listed
+and marked rather than hidden — hiding it would make a teacher think their
+school vanished.
+
+**Tests.** `test/organization_switcher_test.dart` (10): no switcher without
+orgs, single membership as a label, menu + switch, platform option clears,
+stale stored id discarded, valid stored id kept, two memberships default to
+platform, unknown switch ignored, failing tenant list does not break the app,
+logout clears the choice, plus three notification tests (switch notifies
+once, load does not, rejected switch does not). App total **72 → 82**.
+`flutter analyze`/`flutter test` remain **user-run** (§2.4).

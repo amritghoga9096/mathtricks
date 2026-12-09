@@ -342,22 +342,40 @@ def rewards_payload(db: Session, user: User) -> dict:
     }
 
 
-def leaderboard(db: Session, *, days: int = 7, limit: int = 10) -> list[dict]:
+def leaderboard(
+    db: Session,
+    *,
+    days: int = 7,
+    limit: int = 10,
+    organization_id: uuid.UUID | None = None,
+) -> list[dict]:
     """Top learners by XP earned in the last `days` days.
 
     Privacy: display names only — no emails or ids (D-050).
+    Tenancy (D-074): a member of a school competes inside that school. The
+    platform-wide board is the `None` case, which is also the correct default
+    for a learner who belongs to no tenant.
     """
     from datetime import datetime, timedelta, timezone
 
     since = datetime.now(timezone.utc) - timedelta(days=days)
-    rows = db.execute(
+    stmt = (
         select(User.display_name, func.sum(XpLedger.delta).label("xp"))
         .join(XpLedger, XpLedger.user_id == User.id)
         .where(XpLedger.created_at >= since)
         .group_by(User.id, User.display_name)
         .order_by(func.sum(XpLedger.delta).desc(), User.display_name)
         .limit(limit)
-    ).all()
+    )
+    # `xp_ledger.organization_id` is the tenant the XP was earned in — the
+    # ledger already recorded it, so no join to `users` is needed and the
+    # answer stays correct even if a learner later moves between orgs.
+    stmt = stmt.where(
+        XpLedger.organization_id.is_(None)
+        if organization_id is None
+        else XpLedger.organization_id == organization_id
+    )
+    rows = db.execute(stmt).all()
     return [
         {"rank": index + 1, "name": name, "xp": int(xp or 0)}
         for index, (name, xp) in enumerate(rows)

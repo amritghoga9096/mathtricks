@@ -184,11 +184,28 @@ def create_level(
     # column was left at its default (NULL), so a school's own level was stored
     # as platform-wide content: published to every school, and -- given the
     # write paths -- editable and deletable by every school.
-    owner_org = None
+    #
+    # D-137: and the node has to be one the caller may write. This used to read
+    #
+    #     owner_org = None
+    #     node = get_node(db, node_id, writable_by=...)
+    #     if node is not None:
+    #         owner_org = node.organization_id
+    #
+    # which treats "not yours" as "no owner" -- the one value in this schema
+    # that means *everybody*. A school admin could post a platform topic's id,
+    # or another school's, and the level was created as shared curriculum under
+    # a name they chose. The `node_id` was never checked, only used to derive
+    # the owner, so the foreign key took whatever arrived.
+    #
+    # A node the caller cannot write is refused before anything is built. 404
+    # rather than 403, here as everywhere else: a 403 confirms the id is real.
+    node = None
     if node_id is not None:
         node = get_node(db, node_id, writable_by=getattr(ctx, "organization_id", None))
-        if node is not None:
-            owner_org = node.organization_id
+        if node is None:
+            raise AppError(404, "not_found", "Topic not found")
+    owner_org = node.organization_id if node is not None else None
     level = Level(
         id=uuid7(),
         node_id=node_id,
@@ -232,6 +249,17 @@ def update_level(
     unlock_rule = config.pop("unlock_rule") or {}
     name = config.pop("name").strip()
     _validate_unlock_rule(db, unlock_rule, level.id, getattr(ctx, "organization_id", None))
+
+    # D-137: the target topic has to be one this caller may write. This path
+    # assigned `level.node_id = node_id` and let the database decide, so a level
+    # could be moved onto **another school's** topic (the cross-tenant move
+    # D-120 fixed for nodes and the audit never re-checked here), and a
+    # dangling id surfaced as an unhandled IntegrityError -> 500 instead of a
+    # form error.
+    if node_id is not None:
+        target = get_node(db, node_id, writable_by=getattr(ctx, "organization_id", None))
+        if target is None:
+            raise AppError(404, "not_found", "Topic not found")
 
     level.node_id = node_id
     level.name = name

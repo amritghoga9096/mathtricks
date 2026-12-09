@@ -2567,3 +2567,52 @@ because it asserted `rejected` rather than `processed`.
 4 tests added; 2 fail when the context threading is reverted, and the two
 "already correct" assertions pass either way. Backend 326 → 330 passed, ruff
 clean. Phase 23 continues: gamification and admin CRUD are next.
+
+---
+
+## D-106 — Free practice ignored the tenant, in the branch next to the fixed one (Phase 23)
+
+**Found by following D-105 one line further instead of stopping at the fix.**
+`start_session` has two branches. The level branch scopes its lookup to the
+caller's tenant; the free-practice branch did not:
+
+```python
+# level branch
+level = repo.get_level(db, level_id, getattr(ctx, "organization_id", None))
+
+# free branch  <- D-106
+if get_node(db, node_id) is None:      # no tenant => platform-only
+    raise AppError(404, "not_found", "Topic not found")
+```
+
+`get_node(None)` matches platform content only — the correct fail-closed
+default — so, like D-105, this was never a leak. It meant a school member could
+not practise a topic their own school had published:
+
+```
+FREE practice on an ORG topic (online, member): 404 not_found
+```
+
+Worse than D-105 in one respect: this one was reachable **online**, and the
+content browser listed the topic as available. The UI offered it and the API
+refused it.
+
+**Fixed** by passing the active tenant, mirroring the sibling branch immediately
+above. Two branches of one function disagreeing about tenancy *is* the bug.
+
+**Why this is recorded separately rather than folded into D-105.** The first fix
+threaded `ctx` through the sync path. That change would have silently routed
+sync's free-practice branch into the same `not_found` — it would have fixed one
+path and left the other, which is the pattern D-103 already caught once. Testing
+the free branch *after* changing what it receives is the only way to notice.
+
+**The generalisable rule, now confirmed three times this project** (D-101's two
+MFA entry points, D-103's two membership lookups, D-105/D-106's two
+`start_session` branches): when a function takes a context that changes *which
+rows are visible*, audit **every branch inside it**, not only the branch the
+caller happened to be exercising. If two branches of one function look up
+"related content", they must receive the same scoping argument.
+
+5 tests added; 3 fail when the scoping is reverted, while "a non-member still
+cannot" and "platform content still works" pass either way — the two assertions
+that would catch an over-correction. Backend 330 → 335 passed, ruff clean.

@@ -125,7 +125,18 @@ def test_policy_list_matches_the_models():
     """A new tenant table without a policy is a hole nobody would notice."""
     from app.db.models.base_meta import tenant_tables  # local import, see below
 
+    # A column with an organization_id normally implies a policy; the
+    # exemptions carry a written reason (D-096) so a new table cannot hide.
     assert set(tenant_tables()) == set(TENANT_TABLES)
+    from app.db.models.base_meta import rls_exempt_tables
+
+    asserted = set(tenant_tables()) | set(rls_exempt_tables())
+    from app.db.base import Base
+
+    with_column = {
+        t.name for t in Base.metadata.sorted_tables if "organization_id" in t.columns
+    }
+    assert with_column <= asserted, f"tenant tables with no policy or reason: {with_column - asserted}"
 
 
 def test_without_a_tenant_only_platform_rows_are_visible(scoped):

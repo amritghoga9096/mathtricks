@@ -1423,6 +1423,7 @@ admin editor so copy ships without a deploy.
 | D-093 | Vendored assets → CSP script-src 'self' (no eval, no CDN) + .dockerignore | ✅ Verified |
 | D-094 | Stored XSS in CMS markdown fixed; Alpine CSP build (my own change would have broken it) | ✅ Verified |
 | D-095 | Phase 19 closed: CI, prod stack, role split, edge, backups, runbook, vendored assets (294 passed) | ✅ Verified |
+| D-096 | Invite token could join the wrong org; token now carries its org (298 passed) | ✅ Verified |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

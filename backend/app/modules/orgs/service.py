@@ -316,6 +316,8 @@ def invite_member(
         purpose="org_invite",
         token_hash=hash_opaque_token(raw),
         expires_at=_now() + INVITE_TTL,
+        # The token must be authoritative about which org it invites to (D-096).
+        organization_id=org_id,
     )
     settings = get_settings()
     outbox.enqueue(
@@ -372,16 +374,18 @@ def accept_invite(db: Session, *, token: str, user_id: uuid.UUID) -> dict:
         raise AppError(
             400, "invalid_token", "This invitation link is invalid or expired"
         )
-    if not auth_repo.consume_auth_token(db, row):
-        raise AppError(400, "invalid_token", "This invitation link is invalid or expired")
-
-    member = _member_awaiting_invite(db, user_id)
+    # The token says which org it is for (D-096). Falling back to "whatever is
+    # pending" is what joined users to the wrong org when they held two live
+    # invitations; the fallback exists only for tokens minted before the column.
+    member = _member_for_invite(db, user_id, row.organization_id)
     if member is None:
         raise AppError(
             400,
             "invalid_token",
             "This invitation is no longer valid — ask an admin to resend it",
         )
+    if not auth_repo.consume_auth_token(db, row):
+        raise AppError(400, "invalid_token", "This invitation link is invalid or expired")
     repo.upsert_member(
         db,
         org_id=member.organization_id,
@@ -402,6 +406,23 @@ def accept_invite(db: Session, *, token: str, user_id: uuid.UUID) -> dict:
     if user is not None and user.organization_id is None:
         user.organization_id = member.organization_id
     return {"organization_id": str(member.organization_id), "role": member.role_key}
+
+
+def _member_for_invite(
+    db: Session, user_id: uuid.UUID, organization_id: uuid.UUID | None
+):
+    """The pending membership this specific invite token refers to (D-096).
+
+    `organization_id` comes from the token. Only when the token predates the
+    column (NULL) do we fall back to the old "most recent pending" behaviour,
+    and even that is limited to the case where it cannot be ambiguous.
+    """
+    if organization_id is not None:
+        for member, _ in _all_members_of(db, user_id):
+            if member.organization_id == organization_id and member.status == "invited":
+                return member
+        return None
+    return _member_awaiting_invite(db, user_id)
 
 
 def _member_awaiting_invite(db: Session, user_id: uuid.UUID):

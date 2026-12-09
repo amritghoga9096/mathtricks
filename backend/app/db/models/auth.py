@@ -83,6 +83,13 @@ class AuthToken(Base):
     )
     purpose: Mapped[str] = mapped_column(Text, nullable=False)
     token_hash: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    # Which tenant this token is for (D-096). Without it `accept_invite` had to
+    # guess from the user's pending memberships and, with two live invitations,
+    # joined the wrong organization. Not a polymorphic FK: only org_invite
+    # tokens set it, and NULL means "not tenant-scoped" (verify-email, reset).
+    organization_id: Mapped[uuid_lib.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
     expires_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
     used_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

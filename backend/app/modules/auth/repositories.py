@@ -359,10 +359,12 @@ def create_auth_token(
     purpose: str,
     token_hash: str,
     expires_at: datetime,
+    organization_id: uuid.UUID | None = None,
 ) -> AuthToken:
     row = AuthToken(
         id=uuid7(), user_id=user_id, purpose=purpose,
         token_hash=token_hash, expires_at=expires_at,
+        organization_id=organization_id,
     )
     db.add(row)
     db.flush()

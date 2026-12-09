@@ -2079,3 +2079,58 @@ amount of further work in this sandbox can close them:
 The honest summary of Phase 19: everything a repository can own is done and
 tested; everything that needs a machine this sandbox does not have is written
 down, marked, and waiting.
+
+### D-096 — AN INVITE TOKEN COULD JOIN THE WRONG ORGANIZATION
+First slice after Phase 19: the same treatment for the auth surface that Phase
+18 gave the tenant surface — write attacks, not confirmations. The first one
+landed.
+
+**The bug.** `accept_invite` validated the token, then asked "which org is this
+user invited to?" via `_member_awaiting_invite`, which returns the **most
+recent** pending membership. `auth_tokens` carried no organization at all, so
+the token was never consulted about what it was inviting someone to. With two
+live invitations (A older, B newer):
+
+```
+token for org A  ->  joined org B
+```
+
+Reproduced end to end through `invite_member` (token pulled out of the queued
+email, exactly as a user would get it). Consequences beyond confusion: A's token
+is **consumed**, so the seat the admin created is spent, and A's admin now has a
+roster row for someone who is not in their org. With three invitations it is a
+coin toss. It is also a plausible escalation primitive — control the newer
+invite and the victim's acceptance of the older one settles them somewhere they
+did not agree to.
+
+**Why Phase 18's attack suites missed it.** They answer *isolation* — can tenant
+A read tenant B's rows. This is *authenticity* — does this token mean what it
+says. Both are "security on a uuid from outside", and only one of them had
+tests. Worth remembering: I wrote 27 isolation attacks and zero authenticity
+attacks.
+
+**Fix.** Migration `0013` adds `auth_tokens.organization_id`, backfilled only
+where **exactly one** pending membership exists for that user (guessing is how
+the original bug happened). `invite_member` writes it; `accept_invite` reads it
+and looks up that membership specifically. The old "most recent" path survives
+only for tokens minted before the column, i.e. NULL.
+
+**The guard test from D-083 immediately caught my own change.** Adding an
+`organization_id` to `auth_tokens` made `tenant_tables()` report it, and
+`test_policy_list_matches_the_models` failed — a table with a tenant column and
+no RLS policy. The right answer is *not* a policy: invite tokens are looked up
+before the caller is authenticated, so there is no tenant GUC to bind, and the
+token hash is the capability. `RLS_EXEMPT` now records that with a reason, and
+the test still fails for a genuinely new table.
+
+**Tests: 4** (`tests/test_invite_binding.py`) — token joins the org it was
+issued for (the regression) · two invitations are two independent seats · a
+consumed token cannot be replayed · someone else's token is refused **and not
+consumed**, so the real invitee can still use it. Reverting the fix fails the
+first one.
+
+Also adjusted: `test_invites::test_token_is_single_use` now accepts either
+failure message, because the check order changed — the token is found and valid
+while the *membership* is gone. The refusal is what matters, not the wording.
+
+Backend 294 -> 298 passed, ruff clean.

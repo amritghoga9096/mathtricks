@@ -1670,3 +1670,43 @@ recorded, now flagged where a deployer will hit it.
 
 Backend 235 -> 241 passed, ruff clean. Verified live: 6 header tests, and
 `grep` confirms zero `|safe` / zero `Markup(` on user data.
+
+### D-086 — RESTORE REHEARSAL (A BACKUP NOBODY RESTORED IS A HOPE)
+`SYSTEM_ARCHITECTURE.md` §10 puts a restore rehearsal in Phase 18/19 and names
+`BACKUP_AND_RECOVERY.md`. There was a `pg_dump` line in the deployment plan and
+no evidence anything had ever been restored — which is the state where people
+discover, during an incident, that the dump has been failing since a schema
+change or that the restore needs an extension the new box lacks.
+
+**Actually rehearsed, on a real database** (`scripts/restore_rehearsal.sh`):
+dump → `pg_restore` into a **fresh** database → verify. Result on a
+fully-migrated database: restore `rc=0`, all five tables match the source row
+counts, and the notice `RLS policies: 12, partial indexes: 3` — i.e. the
+security controls travel **inside the dump**, they are not assumed to come back
+from migrations.
+
+**Why a fresh database and not "restore over the old one":** restoring over the
+live DB hides dependency-ordering errors because the objects already exist. The
+first thing a real incident does is restore somewhere else, so that is what the
+script does.
+
+**Why it asserts on RLS policies and indexes rather than just exiting 0:**
+`pg_restore` is happy to produce a database that is *mostly* right. `D-079` is
+worthless after a restore that silently dropped the policies, and nothing about
+a successful `pg_restore` would tell you.
+
+**Verified in the sandbox** end to end against a freshly migrated database
+(`/tmp/rehearsal_pg`), output:
+```
+==> verifying
+NOTICE:  RLS policies: 12, partial indexes: 3
+==> comparing row counts
+    organizations: 0   users: 0   content_nodes: 0   questions: 0   attempts: 0
+OK: restore rehearsal passed
+```
+A seed row in the earlier manual run (99 KB dump) also proved data round-trips,
+not just schema.
+
+**Not claimed:** this is a rehearsal, not a backup schedule. The cron, offsite
+copy and retention policy are deployment work (Phase 19) — this only proves the
+dump/restore pair works and that the security controls survive it.

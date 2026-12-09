@@ -15,6 +15,7 @@ Per-event statuses (DATABASE_SCHEMA §9.1):
 
 import logging
 import re
+from dataclasses import replace
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -61,7 +62,14 @@ def ingest_batch(
     forward to `start_session` (D-105) — the same context the online route
     passes. Optional only so existing direct callers keep working; the HTTP
     route always supplies it.
+
+    The batch's declared `organization_id` wins over the request's active
+    tenant (D-110). They are normally the same; they differ exactly when a
+    queued event is drained after the user switched tenant, and in that case
+    the event must resolve against the tenant it was *produced* in. Letting the
+    header win silently turned a school's offline answers into `not_found`.
     """
+    ctx = _batch_context(db, user, batch, ctx)
     results = [
         _ingest_one(db, user, ev, batch.device_id, ctx) for ev in batch.events
     ]
@@ -157,6 +165,26 @@ def _ingest_one(db: Session, user: User, ev, device_id: str, ctx=None) -> dict:
             "status": "quarantined",
             "reason": "internal_error",
         }
+
+
+def _batch_context(db: Session, user: User, batch: SyncBatchIn, ctx):
+    """Context scoped to the tenant the batch was produced in (D-110)."""
+    declared = getattr(batch, "organization_id", None)
+    if declared is None:
+        return ctx
+    from app.modules.auth import repositories as auth_repo
+
+    # Membership, not just possession of the id: a client must not be able to
+    # aim a batch at a school it does not belong to and have the server resolve
+    # content there. Matches `resolve_organization`'s rule for the header.
+    if declared not in auth_repo.get_user_organizations(db, user.id):
+        raise AppError(403, "forbidden", "Not a member of this organization")
+    if ctx is None:
+        from app.modules.auth.deps import RequestContext
+
+        return RequestContext(ip=None, request_id=None, user_agent=None,
+                              organization_id=declared)
+    return replace(ctx, organization_id=declared)
 
 
 def _new_id() -> UUID:

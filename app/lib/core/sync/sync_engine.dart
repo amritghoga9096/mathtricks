@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:mathtricks_app/core/database/app_database.dart';
 import 'package:mathtricks_app/core/errors/app_exception.dart';
+import 'package:mathtricks_app/core/storage/token_storage.dart';
 import 'package:mathtricks_app/core/sync/sync_transport.dart';
 import 'package:mathtricks_app/core/utils/uuid.dart';
 
@@ -22,10 +23,15 @@ import 'package:mathtricks_app/core/utils/uuid.dart';
 /// `isOnline` reflects the last drain outcome — an approximation until
 /// connectivity_plus becomes verifiable (D-040/D-048).
 class SyncEngine extends ChangeNotifier {
-  SyncEngine({required this.db, required this.transport});
+  SyncEngine({required this.db, required this.transport, this.storage});
 
   final AppDatabase db;
   final SyncTransport transport;
+
+  /// Source of the tenant stamped on each queued event (D-110). Optional so
+  /// unit tests that never touch tenancy can keep constructing an engine
+  /// without one; a null storage means "platform", the narrower view.
+  final TokenStorage? storage;
 
   static const _batchLimit = 50;
   static const _prefDevice = 'device_id';
@@ -60,12 +66,17 @@ class SyncEngine extends ChangeNotifier {
     String? clientTimestamp,
   }) async {
     final seq = await _nextSeq();
+    // Stamp the tenant the event happened in (D-110). Read here, at enqueue
+    // time, on purpose: the user may switch tenant before this row drains, and
+    // the event still belongs to the tenant it was produced in.
+    final org = await storage?.readActiveOrg();
     await db.into(db.syncQueue).insert(
           SyncQueueCompanion.insert(
             eventId: newUuidV4(),
             type: type,
             payload: jsonEncode(payload),
             seq: seq,
+            organizationId: Value(org),
             clientTimestamp: Value(
               clientTimestamp != null
                   ? DateTime.parse(clientTimestamp).toUtc()
@@ -101,19 +112,34 @@ class SyncEngine extends ChangeNotifier {
 
       if (rows.isNotEmpty) {
         final deviceId = await _deviceId();
-        final events = [
-          for (final row in rows)
-            {
-              'event_id': row.eventId.toString(),
-              'type': row.type,
-              'seq': row.seq,
-              'client_timestamp':
-                  row.clientTimestamp?.toUtc().toIso8601String(),
-              'payload': jsonDecode(row.payload),
-            },
-        ];
-        final body = await transport.postEvents(events, deviceId);
-        await _applyResults(rows, body['results']);
+        // One POST per tenant present in this batch (D-110). Normally that is
+        // a single group; it splits only when the user switched tenant with
+        // work still queued, and each half must resolve against the tenant it
+        // was produced in. Posting them together would mean one of the two
+        // halves gets `not_found`, which is quarantined and never retried.
+        final groups = <String?, List<SyncQueueData>>{};
+        for (final row in rows) {
+          groups.putIfAbsent(row.organizationId, () => []).add(row);
+        }
+        for (final entry in groups.entries) {
+          final events = [
+            for (final row in entry.value)
+              {
+                'event_id': row.eventId.toString(),
+                'type': row.type,
+                'seq': row.seq,
+                'client_timestamp':
+                    row.clientTimestamp?.toUtc().toIso8601String(),
+                'payload': jsonDecode(row.payload),
+              },
+          ];
+          final body = await transport.postEvents(
+            events,
+            deviceId,
+            organizationId: entry.key,
+          );
+          await _applyResults(entry.value, body['results']);
+        }
       }
 
       final since = await _pref(_prefWatermark);

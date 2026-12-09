@@ -52,6 +52,10 @@ void main() {
   final engine = SyncEngine(
     db: db,
     transport: ApiSyncTransport(api: api),
+    // The engine stamps each queued event with the tenant it was produced in
+    // (D-110), so a queue that survives a tenant switch still syncs into the
+    // right school.
+    storage: tokens,
   );
   final practice = PracticeRepositoryImpl(
     api: api,

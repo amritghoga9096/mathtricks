@@ -26,7 +26,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -42,6 +42,15 @@ class AppDatabase extends _$AppDatabase {
             await m.createTable(localSessions);
             await m.createTable(appPrefs);
             await m.addColumn(syncQueue, syncQueue.lastError);
+          }
+          // v2 → v3 (D-110): the tenant an event was produced in.
+          //
+          // Existing rows get NULL, which means "platform". That is wrong for
+          // any queued school event, but the alternative — guessing from the
+          // current session — is exactly the bug being fixed. NULL falls back
+          // to the request header, i.e. the behaviour those rows already had.
+          if (from < 3) {
+            await m.addColumn(syncQueue, syncQueue.organizationId);
           }
         },
       );

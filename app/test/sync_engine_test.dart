@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mathtricks_app/core/database/app_database.dart';
 import 'package:mathtricks_app/core/errors/app_exception.dart';
+import 'package:mathtricks_app/core/storage/token_storage.dart';
 import 'package:mathtricks_app/core/sync/sync_engine.dart';
 import 'package:mathtricks_app/core/sync/sync_transport.dart';
 
@@ -26,12 +27,17 @@ class FakeTransport implements SyncTransport {
 
   final List<List<Map<String, dynamic>>> batches = [];
 
+  /// Tenant declared on each POST, in order (D-110).
+  final List<String?> batchOrgs = [];
+
   @override
   Future<Map<String, dynamic>> postEvents(
     List<Map<String, dynamic>> events,
-    String deviceId,
-  ) async {
+    String deviceId, {
+    String? organizationId,
+  }) async {
     postCalls += 1; // count ATTEMPTS, not successes
+    batchOrgs.add(organizationId);
     if (failNetwork) {
       throw const AppException(
         'network',
@@ -66,6 +72,7 @@ class FakeTransport implements SyncTransport {
 }
 
 void main() {
+  _d110Tests();
   late AppDatabase db;
   late FakeTransport transport;
   late SyncEngine engine;
@@ -75,6 +82,13 @@ void main() {
     transport = FakeTransport();
     engine = SyncEngine(db: db, transport: transport);
   });
+
+  /// Engine with a tenant set, for the D-110 grouping tests.
+  SyncEngine engineWithOrg(String? org) => SyncEngine(
+        db: db,
+        transport: transport,
+        storage: _FakeTokenStorage(org),
+      );
 
   tearDown(() async {
     await db.close();
@@ -191,5 +205,106 @@ void main() {
     final rows = await db.select(db.localSessions).get();
     expect(rows.single.status, 'synced');
     expect(await queueLength(), 0);
+  });
+}
+
+/// Minimal stand-in for the platform keystore — the engine only reads the
+/// active tenant from it (D-110).
+class _FakeTokenStorage implements TokenStorage {
+  _FakeTokenStorage(this.org);
+
+  String? org;
+
+  @override
+  Future<String?> readActiveOrg() async => org;
+
+  @override
+  Future<void> saveActiveOrg(String? organizationId) async => org = organizationId;
+
+  @override
+  Future<String?> readAccess() async => null;
+
+  @override
+  Future<String?> readRefresh() async => null;
+
+  @override
+  Future<void> saveTokens({
+    required String accessToken,
+    required String refreshToken,
+  }) async {}
+
+  @override
+  Future<void> clear() async => org = null;
+
+  // Any other member added to TokenStorage later must be handled here; the
+  // analyzer will say so, which is the point of implementing the interface
+  // rather than faking a narrower one.
+}
+
+void _d110Tests() {
+  group('D-110 — queued events carry the tenant they were produced in', () {
+    late AppDatabase db;
+    late FakeTransport transport;
+
+    setUp(() {
+      db = AppDatabase(NativeDatabase.memory());
+      transport = FakeTransport();
+    });
+
+    tearDown(() async {
+      await db.close();
+    });
+
+    test('enqueue stamps the active tenant on the row', () async {
+      final storage = _FakeTokenStorage('org-A');
+      final engine = SyncEngine(db: db, transport: transport, storage: storage);
+      transport.failNetwork = true; // keep the row queued
+
+      await engine.enqueue(type: 'ATTEMPT', payload: {'x': 1});
+      await pumpEventQueue();
+
+      final rows = await db.select(db.syncQueue).get();
+      expect(rows, hasLength(1));
+      expect(rows.single.organizationId, 'org-A');
+    });
+
+    test('a later tenant switch does not relabel a queued event', () async {
+      final storage = _FakeTokenStorage('org-A');
+      final engine = SyncEngine(db: db, transport: transport, storage: storage);
+      transport.failNetwork = true;
+
+      await engine.enqueue(type: 'ATTEMPT', payload: {'x': 1});
+      await pumpEventQueue();
+
+      // The user switches to school B before the queue drains.
+      storage.org = 'org-B';
+      transport.failNetwork = false;
+      await engine.drain(force: true);
+      await pumpEventQueue();
+
+      // The POST still declares A: the event belongs to where it happened.
+      expect(transport.batchOrgs.first, 'org-A');
+    });
+
+    test('a batch split by tenant posts once per tenant', () async {
+      final storage = _FakeTokenStorage('org-A');
+      final engine = SyncEngine(db: db, transport: transport, storage: storage);
+      transport.failNetwork = true;
+
+      await engine.enqueue(type: 'ATTEMPT', payload: {'x': 1});
+      await pumpEventQueue();
+      storage.org = 'org-B';
+      await engine.enqueue(type: 'ATTEMPT', payload: {'x': 2});
+      await pumpEventQueue();
+
+      transport.failNetwork = false;
+      await engine.drain(force: true);
+      await pumpEventQueue();
+
+      expect(transport.batchOrgs.toSet(), {'org-A', 'org-B'});
+      expect(transport.batches, hasLength(2));
+      // Both rows cleared, not just the first tenant's.
+      expect(await db.select(db.syncQueue).get(), isEmpty);
+    });
   });
 }

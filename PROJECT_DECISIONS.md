@@ -2875,3 +2875,72 @@ release grants `settings.manage` to an org role, that decision has to come back
 to this paragraph.
 
 Backend 352 → 354 passed, ruff clean.
+
+---
+
+## D-110 — A queued event was drained under whatever tenant was active at send time (Phase 24)
+
+**Found by auditing the Flutter client** — the last surface with no review, and
+the first defect this project has found that is *not* server-side.
+
+The client's queue row holds `event_id`, `type`, `payload`, `seq`, `status`,
+`attempts`, `lastError`, `clientTimestamp` — and **no tenant**. The tenant exists
+only on the wire, as the `X-Organization-Id` header that
+`AuthInterceptor.onRequest` attaches when the request is sent.
+
+So a user with two schools, doing nothing unusual:
+
+1. offline, in school A, practise a level and answer questions (events queue);
+2. reopen the app, switch the active tenant to school B (D-076);
+3. the next drain posts A's events with `X-Organization-Id: B`.
+
+```
+drain while active tenant = A : ('processed', None)
+drain while active tenant = B : ('rejected', 'not_found')   <- A's level
+```
+
+The sync engine treats `rejected` as quarantine — "never blindly retried"
+(`sync_engine.dart`, OFFLINE_SYNC_DESIGN §5) — so the completed practice was
+silently discarded and the only surface is a "couldn't sync" count. Silent data
+loss for the student, and a support ticket that looks like a client bug.
+
+**D-105 made this reachable.** Before that fix the sync path had no tenant at
+all, so *every* school level came back `not_found` and the interaction was
+invisible behind a bigger failure. Making the offline path work exposed the case
+where the tenant changes between enqueue and drain. Worth stating plainly: a fix
+can create the conditions for the next bug, and the only defence is testing the
+newly-working path in the states it can now reach.
+
+**Fixed on both sides — client-only would move the bug, server-only cannot work:**
+
+* **client**: the tenant is read from storage *at enqueue time* and stored on the
+  row (`sync_queue.organizationId`, schema v3); `postEvents` carries it as
+  `organization_id`; `drain` groups the batch by tenant and posts one request per
+  group, so a queue spanning a switch syncs both halves correctly.
+* **server**: the batch's declared tenant becomes the ingest context, replacing
+  the header for that request — **after** checking the caller is a member of it.
+
+**What the tests pin, on both sides.** Server: an event drains under its own
+tenant after a switch; a batch naming a non-member tenant is `403`; naming a
+tenant must not let content resolve outside it; and a batch with no declaration
+still follows the header (older clients). Client: `enqueue` stamps the active
+tenant; a later switch does not relabel a queued row; a queue spanning two
+tenants produces two POSTs and clears both.
+
+**Deliberately preserved:** a client that predates the field keeps working —
+`organization_id` is optional, so `attempts` falls back to the header. The
+migration sets existing rows to NULL for the same reason.
+
+**A correction to my own reading of this repo.** While checking the Dart side I
+concluded from `app/.gitignore` ("Generated code … is COMMITTED") that
+`app_database.g.dart` was missing from the repo and would break a fresh clone.
+That comment is stale wording: D-038/D-039 decided the opposite — no codegen is
+committed, and `build_runner` runs locally before `analyze`/`test`, as
+PHASE_PROGRESS and README both say. I stated a conclusion before reconciling it
+with the decision log. Recorded because it is the same error as the bad probes
+earlier: a plausible signal read as proof.
+
+**Client verification status: NOT verified in this sandbox.** No Flutter or Dart
+toolchain here (§2.4), so the Dart changes are static-reviewed only — analyzer
+and `flutter test` must run on the user's machine. The server half is verified:
+5 tests, 2 of which fail when the fix is reverted.

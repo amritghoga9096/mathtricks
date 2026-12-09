@@ -10,6 +10,16 @@ class SyncQueue extends Table {
   /// Client UUID — idempotency key shared with the server.
   TextColumn get eventId => text()();
 
+  /// Tenant this event was produced in (D-110). Null = platform.
+  ///
+  /// Captured at enqueue time, not at drain time. The event belongs to the
+  /// tenant it happened in — a session started in school A is A's even if the
+  /// user switches to school B before the queue drains. Without this the batch
+  /// was posted under whatever tenant was active when the network came back,
+  /// and the server answered `not_found`, which is quarantined and never
+  /// retried: the practice was silently lost.
+  TextColumn get organizationId => text().nullable()();
+
   /// ATTEMPT | PROGRESS | PREFERENCE | ANALYTIC.
   TextColumn get type => text()();
 

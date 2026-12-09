@@ -348,3 +348,30 @@ Remaining, unchanged:
   would remove `'unsafe-inline'` for styles too — see
   `backend/app/static/vendor/VENDOR.md` "Known limitation".
 - Everything else in §5.
+
+---
+
+## 8. Post-Phase-24 update (D-110)
+
+Phase 24 turned the audit on the **client** for the first time (Phases 2–23 were
+server-only), starting from the question "which state does the app decide late?"
+
+**Verified clean on the client:** tokens live only in the platform keystore /
+keychain, never in SQLite; the active tenant is cleared with the tokens on logout
+and on refresh failure; the interceptor refreshes single-flight and retries once;
+`rejected` events are quarantined rather than retried in a loop; `in_flight` rows
+are reset to `pending` on the next drain so a killed process does not strand a
+row.
+
+**D-110 (functional gap, not a cross-tenant leak — data-loss consequence).** A
+queued event carried no tenant; the tenant was attached at *send* time from
+whatever was active then. Offline in school A → switch to school B → drain: A's
+events arrive as B's, the level is `not_found`, and `rejected` is quarantined, so
+the student's completed practice is silently discarded. The declared tenant is
+membership-checked, so this is never a path to reading another tenant's data —
+the harm is loss and misattribution of the user's own work.
+
+**Residual:** clients older than this change never declare `organization_id`;
+they keep the previous (header) behaviour by design, and remain exposed to the
+same switch-window loss until they upgrade. Nothing server-side can distinguish
+"wrong tenant" from "not found" on their behalf without guessing.

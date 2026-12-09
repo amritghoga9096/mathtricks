@@ -8,10 +8,15 @@ import 'package:mathtricks_app/core/network/api_error.dart';
 abstract interface class SyncTransport {
   /// POST /sync/events — returns the decoded body
   /// {results: [...], server_time, device_id}.
+  ///
+  /// [organizationId] is the tenant the events were produced in (D-110). The
+  /// server resolves content against it instead of the active-tenant header,
+  /// which is what makes a queue survive a tenant switch. Null = platform.
   Future<Map<String, dynamic>> postEvents(
     List<Map<String, dynamic>> events,
-    String deviceId,
-  );
+    String deviceId, {
+    String? organizationId,
+  });
 
   /// GET /sync/changes?since=… — full-state snapshot.
   Future<Map<String, dynamic>> getChanges(String? since);
@@ -25,12 +30,17 @@ class ApiSyncTransport implements SyncTransport {
   @override
   Future<Map<String, dynamic>> postEvents(
     List<Map<String, dynamic>> events,
-    String deviceId,
-  ) async {
+    String deviceId, {
+    String? organizationId,
+  }) async {
     try {
       final response = await api.dio.post<dynamic>(
         ApiPaths.syncEvents,
-        data: {'device_id': deviceId, 'events': events},
+        data: {
+          'device_id': deviceId,
+          if (organizationId != null) 'organization_id': organizationId,
+          'events': events,
+        },
       );
       return _map(response.data);
     } on DioException catch (error) {

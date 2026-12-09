@@ -3931,3 +3931,40 @@ callers, and the module's own docstring is what makes that visible as a defect
 rather than a gap. When a fix says "there is exactly one implementation on
 purpose", the follow-up question is "how many call sites should there be?", and
 the answer needs counting, not assuming.
+
+---
+
+## D-125 — counting call sites is mechanical, so make it mechanical (Phase 27)
+
+D-124's finding was not a broken guard. It was a guard with two callers out of
+four. That is a question a machine can answer, so
+`tests/test_mfa_primitive_discipline.py` now answers it:
+
+- no module outside `modules/auth/mfa.py` may call `pyotp.TOTP(...).verify(` or
+  `.at(` — the AST scan names the file and line, and the message points at
+  `verify_or_raise`;
+- the combined guard call sites in `auth/service.py` and `admin/sessions.py`
+  must be at least the number of operations that accept a code (four);
+- the guard module's exclusion is asserted to exist, so "it did not fire" cannot
+  quietly become "it was excluded".
+
+**Demonstrated against the real pre-fix tree** (`16c8421`): it reports both
+offending lines by number —
+
+```
+app/modules/auth/service.py:564: 'pyotp.TOTP(secret).verify(code, valid_window=1)'
+app/modules/auth/service.py:581: 'pyotp.TOTP(secret).verify(code, valid_window=1)'
+```
+
+— and passes now. The scanner has its own meta-test on the exact buggy shape,
+because a scanner that has never matched anything is not known to work.
+
+**Verified:** 411 passed on the local database shape, ruff clean.
+
+**Why this one is cheap and therefore worth having.** The rule it enforces is
+already written down in the guard's docstring ("exactly one implementation on
+purpose"). The defect was that the docstring was *prose* — a claim about call
+sites that nobody re-counted after the first two were migrated. A sentence in a
+docstring decays; a test does not. Every time this codebase writes "there is
+exactly one implementation on purpose", the honest follow-up is either a test or
+an admission that it is a hope.

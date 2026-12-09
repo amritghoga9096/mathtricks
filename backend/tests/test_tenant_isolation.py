@@ -105,7 +105,7 @@ def _question(node_id, *, prompt: str, org: uuid.UUID | None = None) -> uuid.UUI
         db.close()
 
 
-def _level(*, org: uuid.UUID | None, title: str, node_id: uuid.UUID | None = None) -> uuid.UUID:
+def _level(*, org: uuid.UUID | None, title: str, node_id: uuid.UUID | None = None, status: str = "published") -> uuid.UUID:
     from app.db.models.progress import Level
 
     if node_id is None:
@@ -119,6 +119,7 @@ def _level(*, org: uuid.UUID | None, title: str, node_id: uuid.UUID | None = Non
             display_order=0,
             question_count=1,
             min_accuracy_pct=0,
+            status=status,
             organization_id=org,
         )
         db.add(lv)
@@ -699,3 +700,25 @@ def test_tenant_admin_cannot_open_another_org_in_the_admin_ui(client):
     page = client.get(f"/admin/orgs/{org_b}", follow_redirects=False)
     assert page.status_code in (303, 403, 404)
     assert "SECRET B SCHOOL" not in page.text
+
+
+def test_student_cannot_start_a_session_on_another_orgs_level(client):
+    """start_session took a raw level_id and never checked the tenant."""
+    org_a = _make_org()
+    org_b = _make_org()
+    foreign_level = _level(org=org_b, title="SECRET B LEVEL")
+
+    student_id, email = _make_user(member_of=org_a)
+    _grant(student_id, "student", org_a)
+    token = _student_login(client, email)
+
+    resp = client.post(
+        "/api/v1/progress/sessions",
+        json={"mode": "level", "level_id": str(foreign_level)},
+        headers=_auth(token, org_a),
+    )
+    # Must not hand out a session anchored on another school's level.
+    # 404 specifically: `no_questions` (409) or a created session would both
+    # mean the level was found and is being served.
+    assert resp.status_code == 404, resp.text
+    assert "no_questions" not in resp.text

@@ -1523,3 +1523,43 @@ name is what makes it meaningful.)
 org other than the acting one unless the caller is platform staff.
 
 Backend 224 -> 227 passed, ruff clean.
+
+### D-082 — SCOPING THE STUDENT PATH, AND A TEST THAT LIED TWICE
+The admin surface is not the only place a uuid arrives from outside.
+`POST /api/v1/progress/sessions` takes `level_id` straight from the client and
+`start_session` looked it up unscoped, so a student could anchor a session on
+another school's level and be served its questions.
+
+**Two false passes before the real fix — both worth recording.**
+1. The attack passed on the first run. Cause: my `_level()` fixture left
+   `status="draft"`, so the 404 came from `status != "published"` and had
+   nothing to do with tenancy. Fixed the fixture to published.
+2. It passed again. Cause: `get_level`'s new `organization_id=None` default
+   means **platform-only**, not "unscoped". So the 404 was real this time but
+   for the wrong reason — and it also meant a student could no longer open
+   **their own** level. Caught by checking the happy path, not just the attack.
+
+That second one is the general trap: *a default that makes the attack pass
+usually breaks the legitimate case too.* `None` cannot mean both "no tenant
+context, show platform content" and "no filtering". So the default stays the
+narrow platform-only reading, and callers that act on behalf of a tenant must
+pass it explicitly.
+
+**The discriminating check** — same student, two levels:
+| level | result |
+|-------|--------|
+| own org | `409 no_questions` — found, then correctly refused for having no questions |
+| another org | `404 not_found` — not found at all |
+
+Different errors, same fixture, so the difference is the tenant filter and
+nothing else. The test asserts `404` *and* `not "no_questions"`, because 409
+would mean the foreign level was found.
+
+**Threaded:** `start_session(..., ctx=None)` → `repo.get_level(db, id, ctx.organization_id)`,
+passed from the router as `get_request_context(request)`; `complete_session`
+uses `session.organization_id` (the session already knows its tenant);
+admin level update/status/delete now scope through `ctx`. Level config
+validation and the remaining badge/achievement admin writes still take raw ids
+— recorded as open, see D-083.
+
+Backend 227 -> 228 passed, ruff clean.

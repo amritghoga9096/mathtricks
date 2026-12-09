@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -16,7 +16,7 @@ from app.core.exceptions import AppError
 from app.db.models.progress import Attempt, PracticeSession, UserLevelProgress
 from app.db.models.user import User
 from app.db.session import get_db
-from app.modules.auth.deps import get_current_user
+from app.modules.auth.deps import get_current_user, get_request_context
 from app.modules.progress import service
 
 router = APIRouter(prefix="/api/v1/progress", tags=["progress"])
@@ -93,6 +93,7 @@ def levels(
 @router.post("/sessions", status_code=201)
 def start_session(
     payload: StartSessionIn,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict:
@@ -102,6 +103,7 @@ def start_session(
         mode=payload.mode,
         level_id=payload.level_id,
         node_id=payload.node_id,
+        ctx=get_request_context(request),
     )
     return _session_payload(session)
 

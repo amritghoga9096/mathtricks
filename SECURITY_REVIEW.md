@@ -132,6 +132,20 @@ message (`{"code":"unauthorized","message":"Invalid email or password"}`)
 verified live, so the response is not an account-existence oracle. Argon2id
 hashing.
 
+### T6a — Account enumeration by timing (severity: medium) · **found and fixed**
+
+The invite page carries a comment saying it must not become an
+account-existence oracle, and its response text is identical either way. Its
+*clock* was not: 113 ms for a real address, 8.8 ms for an unknown one (12.8x),
+because Argon2 never runs when there is no hash. Fixed in D-102 with the same
+dummy-verify equaliser the login paths use.
+
+The general lesson is recorded because this is a class, not a page: a "generic
+error message" mitigates the *response* only. Every branch on account existence
+must also make the *work* indistinguishable. Re-audited across `login`,
+`register`, `forgot-password`, `resend-verification`, `admin/login` — all
+equalise.
+
 ### T7 — Phishing the reset flow (severity: medium) · **accepted**
 
 Reset emails point at the web origin; the token is single-use and expiring. Not

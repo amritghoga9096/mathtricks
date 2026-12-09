@@ -2354,3 +2354,50 @@ re-runs an operation the account owner already performed on themselves, so the
 impact is a repeated no-op rather than a new session — recorded in
 SECURITY_REVIEW §5 instead of bundled in, because mixing "grants a session" and
 "confirms a setting" in one change makes both harder to review.
+
+---
+
+## D-102 — The invite page's generic message was honest; its clock was not (Phase 21)
+
+**Second attack of the phase, second lead from the Phase 20 list.** The invite
+landing page (`/invite`) asks for the invitee's email and password on the page
+itself, and its docstring states the constraint plainly:
+
+> Deliberately generic failure text: this page must not become an
+> account-existence oracle for a token someone else's mail carried.
+
+The text is generic. The status code is generic. The HTML is byte-identical.
+So the comment was true and the protection was absent anyway:
+
+```
+REAL  account, wrong password:  median 113.12 ms
+GHOST account, same password:   median   8.83 ms
+DELTA = 104.29 ms   RATIO = 12.8x
+```
+
+Argon2 only runs when there is a hash to verify. An address with no account
+skips the expensive step entirely and answers in template-render time. One
+request per candidate sorts a list of addresses into "has an account" and "does
+not" — and no valid invitation token is needed, because the password check runs
+before the token is consulted (`test_a_wrong_invite_token_does_not_leak_the_account_either`
+pins this).
+
+**Fixed** with the equaliser that already exists for exactly this reason:
+`auth_service._timing_dummy_verify`. Login and admin login both
+call it on an unknown address; this page was the one credential path that had
+the comment and not the call. After: median 154 ms vs 134 ms, ratio 1.1x.
+
+**The lesson is about a class of bug, not this page.** "Generic error message"
+is the standard mitigation for enumeration and it only addresses the *response*.
+Every place that branches on existence still has to make the *work* the same.
+The cheapest way to audit that is to grep for the message and check each site
+actually reaches the equaliser — which is how this was found, by reading the
+comment and looking for the line that should have followed it.
+
+**Where else the question was asked and answered "no":** `forgot-password`,
+`resend-verification`, `login`, `register`, and `admin/login` all equalise (the
+first four were verified byte-identical and timing-equal in Phase 20; the last
+uses its own dummy hash). No other branch-on-existence path without an equaliser
+was found by grepping the auth surface.
+
+3 tests added. Backend 313 → 316 passed, ruff clean.

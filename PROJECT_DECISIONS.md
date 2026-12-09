@@ -2223,3 +2223,53 @@ they were not testing what I thought. The docstring in
 "not fixed" note sits next to the test that would prove it if it ever is.
 
 Backend 300 -> 305 passed, ruff clean.
+
+### D-099 — SAME RACE, ONE FUNCTION OVER: REFRESH ROTATION
+After D-097 I asked the obvious follow-up: *where else does a guard-free claim
+live?* `consume_refresh_token` was the next one —
+
+```python
+def consume_refresh_token(db, token) -> None:
+    token.used_at = _now()      # no guard at all
+    token.revoked_at = _now()
+```
+
+and `service.refresh` checked `used_at` in Python before calling it. Two
+barrier-synchronised DB sessions on one refresh token:
+
+```
+RR2 results: ['ok', 'ok']    (1 expected)
+```
+
+Both got a fresh token pair. So one stolen refresh token silently became **two
+independent live sessions**, and rotation — the thing that makes reuse detection
+meaningful — was not happening. Same class as D-097; this one is worse because
+refresh tokens are the long-lived credential.
+
+**Fixed** to a conditional UPDATE returning a row count. The loser of the race
+now also revokes the family and is told 401, which is the correct answer for a
+replayed refresh token.
+
+**A process note worth keeping.** My first attempt to prove the fix did
+something was to revert the function and re-run the test. It passed — which
+looked like the test was useless. It was not: my revert script used a regex that
+silently matched nothing, so I was tested the *fixed* code against itself twice.
+The check that actually works is to write the old body out explicitly and diff
+it, then re-run. Second attempt:
+
+```
+--- WITHOUT fix ---  1 failed
+--- WITH fix ---     1 passed
+```
+
+I nearly reported "the test does not discriminate" about a test that
+discriminates perfectly. The lesson is not "trust the tests"; it is **verify
+that the revert you did is the revert you think you did** — the same class of
+mistake as trusting a green suite that never exercised the code.
+
+**Checked and already safe:** ledger double-credit (`uq_xp_ledger_event` /
+`uq_coin_ledger_event` unique constraints) · sync ingest (`IntegrityError`
+handling) · email outbox (`FOR UPDATE SKIP LOCKED`). Not every guard-free write
+is a bug; most are covered by a constraint, which is the better place for it.
+
+Backend 305 -> 306 passed, ruff clean.

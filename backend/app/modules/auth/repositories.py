@@ -286,10 +286,36 @@ def get_refresh_by_hash(db: Session, token_hash: str) -> RefreshToken | None:
     ).scalar_one_or_none()
 
 
-def consume_refresh_token(db: Session, token: RefreshToken) -> None:
-    """Mark single-use: used + revoked (rotation step 1)."""
+def consume_refresh_token(db: Session, token: RefreshToken) -> bool:
+    """Claim a refresh token for rotation. Returns False if already claimed.
+
+    Was `token.used_at = now(); token.revoked_at = now()` with no guard — the
+    same read-then-write shape as `consume_auth_token` had (D-097), and the
+    caller (`service.refresh`) checked `used_at` in Python beforehand, so two
+    concurrent requests both passed the check.
+
+    Reproduced with two barrier-synchronised DB sessions: **both** returned a
+    fresh token pair, so one stolen refresh token silently became two live
+    sessions. Rotation is only a defence if the old token dies exactly once.
+
+    The conditional UPDATE makes the database arbitrate: the second session
+    blocks, re-evaluates after the first commits, updates zero rows.
+    """
+    result = db.execute(
+        update(RefreshToken)
+        .where(
+            RefreshToken.id == token.id,
+            RefreshToken.used_at.is_(None),
+            RefreshToken.revoked_at.is_(None),
+        )
+        .values(used_at=_now(), revoked_at=_now())
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        return False
     token.used_at = _now()
-    token.revoked_at = _now()
+    token.revoked_at = token.used_at
+    return True
 
 
 def revoke_family(db: Session, family_id: uuid.UUID) -> None:

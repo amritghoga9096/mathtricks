@@ -337,8 +337,12 @@ def refresh(db: Session, raw_token: str, ctx: RequestContext) -> dict:
         db.commit()
         raise AppError(401, "unauthorized", "Invalid or expired token")
 
-    # Rotate: consume old, issue new in the SAME family.
-    repo.consume_refresh_token(db, token)
+    # Rotate: consume old, issue new in the SAME family. The claim must be
+    # atomic (D-099) — if another request won the race, this one is a replay.
+    if not repo.consume_refresh_token(db, token):
+        repo.revoke_family(db, token.family_id)
+        db.commit()
+        raise AppError(401, "unauthorized", "Invalid or expired token")
     settings = get_settings()
     new_raw = generate_opaque_token()
     repo.create_refresh_token(

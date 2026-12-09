@@ -2672,3 +2672,30 @@ never inline in the handler that happened to need it first.
 
 5 tests added; 3 fail when the guard is stubbed out, including the table-driven
 coverage test. Backend 335 → 340 passed, ruff clean.
+
+### Phase 23 sweep — what the rest of the admin surface already does right
+
+D-107 was found in `orgs/admin_router.py`, so the interesting follow-up question
+was whether the same shape existed in the other five admin routers. Probed as an
+`org_owner` of school A holding ids that belong to school B, with the tenant
+cookie pinned to A:
+
+| Surface | Attempted against another school | Result |
+|---|---|---|
+| `/admin/levels/{id}/publish`,`unpublish`,`delete` | y | `error=Level not found`, nothing changed |
+| `/admin/content/{id}/publish`,`delete` | y | `error=Node not found`, nothing changed |
+| `/admin/badges/{id}`, `/delete` | service → `get_badge(…, org)` | scoped |
+| `/admin/questions`, achievement routes | `_scoped_node` / `get_achievement(…, org)` | scoped |
+| `/admin/orgs/*` (6 writes) | y | **was open — D-107** |
+
+The reason the others were safe is worth recording, because it is the same
+lesson as D-107 stated positively: each of them fetches the object **through a
+tenant-aware getter inside the service** (`repo.get_level(db, id, org)`,
+`_scoped_node`, `repo.get_badge(db, id, org)`), so the check cannot be forgotten
+by a handler. The orgs router was the outlier — it took `org_id` from the URL and
+passed it straight to the service as the subject, with no getter in between.
+
+**Rule of thumb this phase settles:** a route that accepts an id from the URL
+must load the object through the same scoped getter used elsewhere before acting
+on it. If the id is the *subject* of the call rather than something looked up,
+that is the smell.

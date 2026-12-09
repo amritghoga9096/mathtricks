@@ -1359,3 +1359,723 @@ platform, unknown switch ignored, failing tenant list does not break the app,
 logout clears the choice, plus three notification tests (switch notifies
 once, load does not, rejected switch does not). App total **72 → 82**.
 `flutter analyze`/`flutter test` remain **user-run** (§2.4).
+
+### D-077 — PHASE 17 CLOSED ✅ (local verification)
+`flutter analyze` → **No issues found**; `flutter test` → **85/85 passed** on the
+user's machine at commit `fa3b9be`. Backend remains **213 passed**,
+`ruff check .` clean.
+
+**Project totals: 298 automated tests** (213 backend + 85 app), up from 239
+when Phase 16 closed.
+
+**One compile error escaped to the user, and the lesson is the important part.**
+`fix(app): hand tenantChanges down to MathTricksApp` — the bus was a local in
+`main()`, but `AppScope` is built in `MathTricksApp.build()`, where that local
+is out of scope. Nothing caught it:
+- the sandbox has no Dart SDK (§2.4), so no type check exists here;
+- **no test constructs `MathTricksApp`** (it needs Drift + secure storage +
+  network), so the suite could not fail.
+
+Rule adopted: after touching wiring code (`main.dart`, `AppScope`, router
+construction) run a **structural check** — every constructor parameter has a
+field, is passed by the caller, and every argument a parent passes is a real
+parameter of the child. That check is what confirmed the fix, and it is
+cheaper than a false "all good".
+Second rule, already in use: **any new widget must be constructed by a test**.
+`OrganizationSwitcherAction` has 10 tests that build it for real, which is why
+its own wiring errors would have been caught.
+
+---
+
+## PHASE 18 — SECURITY & PERFORMANCE (discovery)
+
+### D-078 — WHAT THE ROADMAP ACTUALLY ASKS FOR (audit first)
+Roadmap check before inventing anything. Phase 18 is named in
+`SYSTEM_ARCHITECTURE.md` §8/§9 and `DATABASE_SCHEMA.md` §11/§12:
+1. **RLS as defense-in-depth** on tenant-owned tables, with
+   "cross-tenant attack tests" as an explicit **Phase 18 gate** (§12, §9).
+2. Index/ANALYZE review after real load (§11) — nothing to do yet, there is
+   no real load.
+3. Threat model + security review before production (§8, pre-prod).
+
+So this phase is **RLS + the attack tests**, not a grab-bag. Items deliberately
+not touched: payments hardening (needs a vendor, D-068), CDN/WAF (deploy, Phase
+19), load testing (no production dataset to test against).
+
+### D-079 — RLS IMPLEMENTED AS A REAL SAFETY NET
+**The trap I hit first.** Migration `0011` enables RLS on all 12 tenant tables
+and the entire existing suite still passed. That is not reassurance, it is a
+warning: the test database connects as `postgres`, which is **superuser and
+`BYPASSRLS`**, so the suite was structurally incapable of noticing whether the
+policies existed at all. A green suite here proves nothing.
+
+**So the tests connect as a restricted role.** `tests/test_rls.py` creates a
+throwaway `mathtricks_app` role (`LOGIN NOSUPERUSER NOBYPASSRLS`), asserts the
+assumption (`rolbypassrls is False`) before testing anything, and then checks
+what Postgres itself returns.
+
+**Policy shape** (identical on every table):
+```sql
+USING (
+  organization_id IS NULL                                              -- platform
+  OR organization_id = NULLIF(current_setting('app.organization_id', true), '')::uuid
+) WITH CHECK (same)
+```
+Directories chosen on purpose:
+- **No setting ⇒ platform rows only**, never everything. A missing context is
+  the *narrow* view, which is the same direction the repositories already take.
+- **`WITH CHECK` = `USING`**, so a scoped session cannot *write* into another
+  tenant either — `USING` alone would only hide rows on read.
+- **`FORCE ROW LEVEL SECURITY`** so the table owner is not silently exempt.
+  The bypass path is the role attribute, used explicitly by workers/migrations.
+
+**Context binding.** `app/db/rls.py` sets the GUC with
+`set_config(..., is_local => true)`, so it dies with the transaction: a pooled
+connection cannot carry one request's tenant into the next. `tenant_scope()` is
+a context manager that restores the *previous* value rather than assuming
+empty, so nesting tighter does not widen on exit.
+`resolve_organization` now calls `set_tenant` right after deciding the tenant —
+the Python scope and the database scope can no longer drift apart.
+
+**Tested (7):** policy list matches the mapped models (a new tenant table
+cannot silently ship unpoliced) · without a tenant only platform rows are
+visible · setting a tenant reveals exactly its rows · **a write into another
+tenant is refused** (WITH CHECK) · nested `tenant_scope` restores the outer
+tenant · the GUC is transaction-local across a commit · a malformed setting
+does not fall open.
+
+**Backend now 220 passed** (was 213), `ruff check .` clean. Live-verified
+outside the suite: as the restricted role, no tenant ⇒ neither tenant's row;
+tenant A ⇒ only A's.
+
+### D-080 — CROSS-TENANT ATTACK TESTS FOUND A LIVE HOLE
+The Phase 18 gate (`SYSTEM_ARCHITECTURE.md` §9) asks for cross-tenant attack
+tests, so I wrote them **as attacks first**, expecting them to pass. Three
+failed. That is the point of writing them as attacks rather than as
+confirmations of the code I had just read.
+
+**What was actually broken.** `content/repositories.get_node(db, node_id)`
+filtered on `deleted_at` and nothing else. Every admin content page used it
+with a raw uuid from the URL: `/admin/content/{node_id}`, `/edit`, `/publish`,
+`/unpublish`, `/delete`. So a tenant-A admin holding *any* node uuid could
+**read, edit, unpublish and delete a tenant-B node**. Phase 17's
+`require_admin_permission` proved the admin had `content.manage` *somewhere*;
+it never proved the target row was in that admin's tenant. Confirmed live:
+the page returned **200 OK** with another school's node title.
+
+**Fix, in two layers (both needed):**
+1. `get_node(db, node_id, organization_id)` — a node is now visible only if it
+   is platform content or belongs to the caller's org. `platform_only=True`
+   exists for the one place that must act on platform content explicitly.
+2. `RequestContext.organization_id` — carried so the *service* layer scopes
+   too. Five `get_node` sites in `content/service.py` (update, status,
+   delete, …) had the same hole; a router-only fix would have left the write
+   path open. `getattr(ctx, "organization_id", None)` keeps callers that pass
+   a bare object working.
+
+**Attacks now tested (4 new):** a tenant admin cannot open another org's node
+in the admin UI (303 out, and the title does not appear on the listing), cannot
+edit it (the row is still unchanged afterwards), cannot unpublish or delete it,
+and a student cannot read or complete another org's practice session by uuid
+(404 both ways).
+
+**Lesson recorded:** an authorization check on the *actor* is not an
+authorization check on the *object*. `require_admin_permission` was correct and
+useless here, and 17 passing isolation tests did not cover it because they all
+went through endpoints that happened to scope by org already. Attack tests are
+worth writing even when you are sure they will pass — especially then.
+
+Backend 220 -> 224 passed, ruff clean.
+
+### D-081 — THE SAME HOLE, THREE MORE TIMES
+D-080 fixed `get_node`. Before moving on I swept every other repository getter
+that takes a raw id from the URL, and wrote an attack for each. Three more
+leaked:
+
+| page | before fix | after |
+|------|-----------|-------|
+| `/admin/questions/{uuid}` | **200 + the statement text** | 303 out |
+| `/admin/levels/{uuid}` | **200 + the level name** | 303 out |
+| `/admin/orgs/{uuid}` | **200 + another school's name and member list** | 404 |
+
+`get_question`, `get_level` and `get_organization` all filtered on the id
+alone. The question one is the worst of the three: a question row carries
+`answer`, so a foreign statement was not the only thing on the page.
+
+The patterns are the same as D-080 and that is the finding: **this was a
+missing convention, not three independent bugs.** Every "fetch by id" helper
+defaulted to "no scoping" because the original single-tenant code had no
+tenant to scope to. Adding `organization_id` to the first one and stopping
+would have left the convention broken.
+
+**A test that does not fail is not a test.** The question attack initially
+passed against unfixed code — `_question()` in the fixture forgot
+`organization_id=org`, so the row was *platform* content and every tenant was
+entitled to it. I re-ran the three attacks with the scoping monkeypatched back
+to the old behaviour and confirmed they turn 303/404 into 200. Worth doing
+every time: an attack test that passes on the first run is a claim that needs
+checking, not a result. (The `/admin/orgs` one returned 404 either way in that
+run because `org_dep` already refuses the page; the assertion on the school
+name is what makes it meaningful.)
+
+**Fixed:** `get_question(db, id, organization_id)`,
+`get_level(db, id, organization_id)`, and the org page now refuses to open any
+org other than the acting one unless the caller is platform staff.
+
+Backend 224 -> 227 passed, ruff clean.
+
+### D-082 — SCOPING THE STUDENT PATH, AND A TEST THAT LIED TWICE
+The admin surface is not the only place a uuid arrives from outside.
+`POST /api/v1/progress/sessions` takes `level_id` straight from the client and
+`start_session` looked it up unscoped, so a student could anchor a session on
+another school's level and be served its questions.
+
+**Two false passes before the real fix — both worth recording.**
+1. The attack passed on the first run. Cause: my `_level()` fixture left
+   `status="draft"`, so the 404 came from `status != "published"` and had
+   nothing to do with tenancy. Fixed the fixture to published.
+2. It passed again. Cause: `get_level`'s new `organization_id=None` default
+   means **platform-only**, not "unscoped". So the 404 was real this time but
+   for the wrong reason — and it also meant a student could no longer open
+   **their own** level. Caught by checking the happy path, not just the attack.
+
+That second one is the general trap: *a default that makes the attack pass
+usually breaks the legitimate case too.* `None` cannot mean both "no tenant
+context, show platform content" and "no filtering". So the default stays the
+narrow platform-only reading, and callers that act on behalf of a tenant must
+pass it explicitly.
+
+**The discriminating check** — same student, two levels:
+| level | result |
+|-------|--------|
+| own org | `409 no_questions` — found, then correctly refused for having no questions |
+| another org | `404 not_found` — not found at all |
+
+Different errors, same fixture, so the difference is the tenant filter and
+nothing else. The test asserts `404` *and* `not "no_questions"`, because 409
+would mean the foreign level was found.
+
+**Threaded:** `start_session(..., ctx=None)` → `repo.get_level(db, id, ctx.organization_id)`,
+passed from the router as `get_request_context(request)`; `complete_session`
+uses `session.organization_id` (the session already knows its tenant);
+admin level update/status/delete now scope through `ctx`. Level config
+validation and the remaining badge/achievement admin writes still take raw ids
+— recorded as open, see D-083.
+
+Backend 227 -> 228 passed, ruff clean.
+
+### D-083 — FINISHING THE SWEEP, PLUS A GUARD SO IT CANNOT REGRESS
+Badge and achievement definitions have been per-tenant since D-068, but
+`get_badge` / `get_achievement` still took a raw id, and four admin paths used
+them that way: the badge page, the achievement page, and both delete paths.
+Confirmed as leaks (monkeypatched back to the old lookup, both pages returned
+**200** with another school's definition name), then scoped through `ctx` /
+`request.state`.
+
+**The real deliverable is the guard test.**
+`test_every_tenant_scoped_getter_takes_an_organization_argument` walks the five
+repository modules with `inspect` and fails if any getter for a tenant-owned
+table lacks an `organization_id` parameter, or if a new `get_x(db, node_id)` /
+`get_x(db, question_id)` appears in the old shape. Four consecutive decisions
+found the same bug in six places; a fifth sweep would find a seventh. The
+convention is now enforced by a test instead of by my memory.
+
+**State of the sweep:** every raw-id read reachable from the admin UI and the
+student API is scoped. Deliberately left alone:
+- `get_level` calls inside unlock-rule *validation* (`_validate_unlock_rule`) —
+  an admin composing a rule may legitimately reference platform levels; a
+  scoped read here would reject valid configuration. Reviewed, not forgotten.
+- `get_user_by_id` / `get_organization_by_slug` — neither takes a caller-
+  supplied row id for a tenant-owned lookup; both are used for authentication
+  or public routing where the tenant is not yet known.
+
+Backend 228 -> 230 passed, ruff clean.
+
+### D-084 — PARTIAL INDEXES, AND A CLAIM I HAD TO WITHDRAW
+`DATABASE_SCHEMA.md` §11 names three hot slices that deserve partial indexes:
+refresh tokens, published content, pending sync events. Migration `0012`.
+
+**I was wrong about `sync_events`, and the drift check caught it.**
+My first draft said the table had *no index at all*. It has two — migration
+`0007` created `(user_id, status, received_at)` and `(user_id, seq)`. I had
+grepped the models, not the migrations. What is actually missing is narrower
+and more interesting: **both existing indexes lead with `user_id`, so neither
+can serve the worker's global drain** ("next pending events, for anyone"). That
+query was a sequential scan over a table that only ever grows.
+
+**A real drift bug fell out of this.** Those two 0007 indexes were never
+mirrored in the SQLAlchemy model, so `autogenerate` reported them as
+`remove_index` on *every* run — the next person to trust autogenerate would
+have silently dropped both. Now mirrored. The drift check went from 13 diffs to
+11, and none of the remaining ones are mine (they are pre-existing
+model-vs-DB shape differences: unique constraints declared as indexes, etc.).
+
+**What is indexed now:**
+| index | table | partial predicate | serves |
+|-------|-------|------------------|--------|
+| `ix_sync_events_pending` | sync_events | `status = 'received'` | worker drain, global |
+| `ix_sessions_user_active` | practice_sessions | `status = 'in_progress'` | one-active-session lookup on every start |
+| `ix_content_nodes_published` | content_nodes | `status='published' AND deleted_at IS NULL` | student browsing |
+| `ix_refresh_tokens_active` | refresh_tokens | already existed (D-006) | asserted, not recreated |
+
+**Tests (`tests/test_indexes.py`, 5):** each index exists, is partial, and has
+the predicate the query needs — plus one that runs `EXPLAIN` and asserts the
+planner actually picks `ix_sync_events_pending`. An index the planner never
+chooses is decoration, and nothing else in the suite would notice it.
+
+**Deliberately not done:** no EXPLAIN-based assertions on the other three (plan
+choice depends on statistics that a test DB does not have), and no
+`ANALYZE`/vacuum tuning — §11 says wait for real load, and there is none.
+
+Backend 230 -> 235 passed, ruff clean.
+
+### D-085 — SECURITY REVIEW: THE TABLE WAS AN INTENTION, NOT THE CODE
+`SYSTEM_ARCHITECTURE.md` §8 lists CSP, HSTS, `X-Frame-Options`, `nosniff`,
+`Referrer-Policy` as existing controls, and §8's last row asks for a threat
+model + security review before production. I wrote the review against the
+**running app** and the first check killed the table: `GET /healthz` returned
+exactly `content-length, content-type, vary, x-request-id`. **No security
+header of any kind, on any response.** The architecture document had been
+describing a wish since Phase 2 and four phases of tests never noticed, because
+nothing asserts on headers.
+
+**Shipped (`app/core/security_headers.py`):** `nosniff`, `X-Frame-Options:
+DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`,
+`Cross-Origin-Opener-Policy`, and a CSP on HTML responses.
+
+Three decisions inside that middleware that are the actual work:
+1. **`script-src` has no `unsafe-inline`.** That is the XSS defence; without it
+   the header is decoration. It is only possible because the templates use
+   inline `<style>` blocks and **no inline `<script>`** — verified by grep
+   before writing the policy, and pinned by a test that fails if someone adds
+   `unsafe-inline` to `script-src` later.
+2. **HSTS only when the request actually arrived over TLS.** Sending it from
+   plain-HTTP localhost makes the browser force HTTPS on `localhost` for *every
+   other project on that machine*. A test asserts the header is **absent** on
+   plain HTTP, because "we forgot to send HSTS" and "we deliberately do not send
+   HSTS here" look identical from the outside.
+3. **No CSP on JSON.** It costs nothing and prevents the class of bug where a
+   CSP breaks an API client for no security benefit.
+
+**`SECURITY_REVIEW.md`**: 11 threats, each marked verified / found-and-fixed /
+accepted / open — every "verified" line naming a test you can run or a command I
+ran. Assets ranked, trust boundaries drawn, and a §4 listing what is
+deliberately **not** built (payments, uploads, SSO) so nobody reads the §8 table
+and assumes it.
+
+**The finding I care most about is in §5 of that document**, not the code:
+production must not connect as a `BYPASSRLS` superuser, or RLS is silently
+absent while every test passes. That is exactly the false confidence D-079
+recorded, now flagged where a deployer will hit it.
+
+Backend 235 -> 241 passed, ruff clean. Verified live: 6 header tests, and
+`grep` confirms zero `|safe` / zero `Markup(` on user data.
+
+### D-086 — RESTORE REHEARSAL (A BACKUP NOBODY RESTORED IS A HOPE)
+`SYSTEM_ARCHITECTURE.md` §10 puts a restore rehearsal in Phase 18/19 and names
+`BACKUP_AND_RECOVERY.md`. There was a `pg_dump` line in the deployment plan and
+no evidence anything had ever been restored — which is the state where people
+discover, during an incident, that the dump has been failing since a schema
+change or that the restore needs an extension the new box lacks.
+
+**Actually rehearsed, on a real database** (`scripts/restore_rehearsal.sh`):
+dump → `pg_restore` into a **fresh** database → verify. Result on a
+fully-migrated database: restore `rc=0`, all five tables match the source row
+counts, and the notice `RLS policies: 12, partial indexes: 3` — i.e. the
+security controls travel **inside the dump**, they are not assumed to come back
+from migrations.
+
+**Why a fresh database and not "restore over the old one":** restoring over the
+live DB hides dependency-ordering errors because the objects already exist. The
+first thing a real incident does is restore somewhere else, so that is what the
+script does.
+
+**Why it asserts on RLS policies and indexes rather than just exiting 0:**
+`pg_restore` is happy to produce a database that is *mostly* right. `D-079` is
+worthless after a restore that silently dropped the policies, and nothing about
+a successful `pg_restore` would tell you.
+
+**Verified in the sandbox** end to end against a freshly migrated database
+(`/tmp/rehearsal_pg`), output:
+```
+==> verifying
+NOTICE:  RLS policies: 12, partial indexes: 3
+==> comparing row counts
+    organizations: 0   users: 0   content_nodes: 0   questions: 0   attempts: 0
+OK: restore rehearsal passed
+```
+A seed row in the earlier manual run (99 KB dump) also proved data round-trips,
+not just schema.
+
+**Not claimed:** this is a rehearsal, not a backup schedule. The cron, offsite
+copy and retention policy are deployment work (Phase 19) — this only proves the
+dump/restore pair works and that the security controls survive it.
+
+### D-087 — CLOSING MY OWN TOP OPEN ITEM IN CODE, NOT IN A DOC
+`SECURITY_REVIEW.md` §5 item 1 said production must not connect as a
+`BYPASSRLS` superuser "or RLS is silently absent while every test passes". A
+document is not a control — nobody reads §5 at 2am during a deploy, and the
+failure mode is invisible (everything works, the net is simply not there).
+
+So the check moved into startup: `app.db.rls.assert_rls_is_effective` queries
+`pg_policies` and `pg_roles`, and `create_app()` calls it **in production
+only**. It refuses to boot when either
+* no `tenant_isolation` policies exist (migration 0011 was skipped), or
+* the connected role is `rolsuper` or `rolbypassrls`.
+
+Deliberate shape of the check:
+* **Production-only.** Tests and local dev connect as `postgres`; failing there
+  would make the guard unshippable and it would be deleted within a week.
+* **Not `rolbypassrls` alone.** A staging box may legitimately run as the
+  table owner, which `FORCE ROW LEVEL SECURITY` already handles. Checking both
+  the policy count and the role exemption tests what actually makes the net
+  work, rather than one proxy for it.
+* **The error names the fix** and points at the review section.
+
+**Tests (2):** the guard raises against the superuser connection (which is what
+the test DB already is — the bad configuration needs no simulation), and
+passes against the restricted `mathtricks_app` role.
+
+This is the difference worth keeping: §5 was a *recommendation*; this is a
+deployment that fails loudly. Backend 241 -> 243 passed, ruff clean.
+
+## PHASE 19 — DEPLOYMENT & OPERATIONS
+
+### D-088 — CI: THE GATE THAT REPLACES "I REMEMBERED TO RUN IT"
+`TESTING_GUIDE.md` has said "CI (Phase 19 wiring): ruff → pytest → alembic
+upgrade on scratch Postgres → build" since Phase 3. There was no `.github/`
+directory at all. Every one of the 243 backend tests and 85 app tests in this
+project has been run by a human who remembered to run it — including D-077,
+where the app shipped a compile error nobody caught because **no test
+constructs `MathTricksApp` and no CI compiles it**.
+
+Three jobs, in the order that wastes the least time:
+
+**`backend.yml`**
+* `lint` — pinned `ruff==0.17.6`, runs in seconds, fails before we spend minutes
+  on Postgres.
+* `test` — a real `postgres:18` service, with `TEST_DATABASE_URL` set so
+  `conftest.py` takes its **CI/real-deployment** branch instead of the embedded
+  `pgserver`. That matters: the embedded server is a convenience for a sandbox,
+  and a test suite that only ever runs against it never exercises the
+  connection path production uses.
+* `migrations` — separate from `test` on purpose. "The tests pass" and "a fresh
+  database can actually be built" are different claims, and only the second one
+  protects a deploy. It does a **full `downgrade base` → `upgrade head`**
+  round trip, not a single step, then asserts `tenant_isolation` policies = 12.
+  A downgrade nobody ever ran is a downgrade that does not work, discovered at
+  the worst possible moment.
+
+**`app.yml`** — Flutter `3.50.2` pinned **exactly** (not `stable`: an unpinned
+SDK turns a green build red on a Tuesday for reasons unrelated to the commit),
+then `pub get` → `build_runner` → `analyze` → `test`. `build_runner` runs first
+because `app_database.g.dart` is **not committed** (verified), so analyze
+without it reports missing-part errors that have nothing to do with the diff.
+
+**Verified locally before committing:** the YAML parses; and the claim the
+`migrations` job makes is true — I ran `downgrade base` → `upgrade head` against
+the sandbox DB and got back 38 tables and 12 policies.
+
+**Honest limitation:** this sandbox cannot execute GitHub Actions, so the
+workflows themselves are unproven until the first run. What I verified is the
+content of each step, not that GitHub runs them. If a job fails on first run the
+fix belongs in the workflow, not in a deleted job.
+
+### D-089 — PRODUCTION STACK, AND D-087'S OPEN ITEM ACTUALLY CLOSED
+`docker-compose.yml` was a development file: `--reload`, bind-mounted source,
+Postgres and Redis published on the host, and the app connecting as
+`mathtricks` — which is the **owner** of every table. D-087 said production must
+not connect as a role RLS is bypassed for; that was a recommendation. This makes
+it real.
+
+**`docker-compose.prod.yml`** differences, each one a specific failure:
+| change | what it prevents |
+|--------|------------------|
+| no `--reload`, image-shipped code | the running code being whatever is on disk |
+| Postgres/Redis on an `internal` network | the most common way a small deploy is owned |
+| `read_only: true`, `no-new-privileges` | the API writing to its own filesystem |
+| `migrate` as a one-shot job | every worker racing to migrate on deploy |
+| no `DOCS_ENABLED` | an admin API with a public Swagger page |
+
+**The important part is the role split.** `scripts/init-db.sql` creates
+`mathtricks_app` as `NOSUPERUSER NOCREATEROLE NOINHERIT NOBYPASSRLS` and the
+API connects as it. `scripts/grant-app-role.sql` grants row access only — no
+`CREATE`, no `ALTER`, no `DROP` — then **verifies its own claim** and raises if
+the role is superuser, bypasses RLS, or the 12 policies are missing.
+
+**Run for real, not read.** Against a freshly created database:
+```
+NOTICE:  app role OK: superuser=f, bypassrls=f, policies=12
+mathtricks_app|f|f|f        -- rolsuper, rolbypassrls, rolcreaterole
+ERROR:  permission denied for schema public     -- DDL attempt, correctly refused
+ count 0                                         -- row reads still work
+```
+So the app can read and write rows and cannot reshape the schema, and the 12
+`tenant_isolation` policies apply to it. That is D-087 §5 item 1 closed with
+evidence instead of a note.
+
+Also fixed a bug in my own verification path: the first `grant-app-role.sql` run
+failed with "no policies" because I had migrated a throwaway database that was
+gone by the next command — every Python process in this sandbox boots its own
+`pgserver`. Re-ran against the persistent instance and got 12.
+
+### D-090 — PRODUCTION NGINX: THE EDGE HALF OF THE POSTURE
+`nginx/dev.conf` proxies everything with no TLS, no limits, no size cap.
+`nginx/prod.conf` + `proxy_common.conf`:
+* TLS 1.2 floor (1.0/1.1 are dead), **HSTS one year without `preload`** —
+  preload is effectively irreversible for a domain and should not happen on day
+  one.
+* `X-Forwarded-Proto` set properly, which the app reads to decide whether to
+  send HSTS (D-085) and to build absolute URLs in password-reset emails. Getting
+  this wrong produces reset links pointing at `http://`, which is the kind of
+  bug that only shows up in production.
+* **Separate rate-limit zones for auth (`5r/m`) and general (`20r/s`).** One
+  shared zone means a burst of legitimate browsing locks people out of login,
+  and the resulting ticket looks like a bug in the login code. `burst=10 nodelay`
+  lets a human fix a typo while throttling a script.
+* ACME challenge stays reachable on HTTP; everything else is a 301.
+
+**`tests/test_deployment_posture.py` (12)** pins all of it — including two
+things that look like pedantry and are not:
+* The nginx HTTP block must **not** carry HSTS (same rule as D-085, one layer
+  out).
+* `preload` must not appear in the TLS directives.
+
+**Two of those tests were wrong when written, and I only found out by trying to
+break them.** The port test string-split on the first occurrence of `postgres:`,
+which matches inside `image: postgres:18` — so it passed with
+`ports: ["5432:5432"]` sitting in the file. It parses YAML now, and
+re-introducing the published port makes it fail. The other one asserted on raw
+text, so a comment *explaining* that `--reload` is deliberately absent counted
+as a violation. Comments are stripped now.
+
+A test that has never failed is a test that has never been verified. These were
+checked by reintroducing the exact regressions they exist to catch.
+
+Backend 243 -> 255 passed, ruff clean.
+
+### D-091 — BACKUPS: THE SCRIPT, AND THE BUG RUNNING IT FOUND
+`SYSTEM_ARCHITECTURE.md` §10 has said "nightly `pg_dump` + offsite copy" since
+Phase 1 and named `BACKUP_AND_RECOVERY.md`, which did not exist. D-086 proved a
+dump *can* be restored; nothing produced dumps.
+
+**`scripts/backup.sh`**, and the reasons behind the boring bits:
+* **Writes to `*.dump.partial`, renames only after `pg_restore --list`
+  succeeds.** This is the bug the script found in itself on its third run:
+  `pg_dump` creates its output file *before* connecting, so dumping a
+  non-existent database left an **empty `.dump`** behind. An empty file matching
+  the rotation glob is exactly how "we keep 14 days of backups" becomes 14 empty
+  files nobody noticed. Verified: failure now leaves 0 files, success leaves 1.
+* **Warns when the dump is less than half the previous one.** A database that
+  lost its data still dumps successfully.
+* **Retention by count, not `find -mtime +7`.** Date arithmetic deletes things
+  you did not expect when the clock or run frequency changes. Verified: 5 runs
+  with retention 3 left exactly 3 files.
+* **Says "LOCAL ONLY" out loud when `BACKUP_REMOTE` is unset.** A backup on the
+  same disk as the database is a second copy of the same failure, and silence is
+  how people assume it is configured.
+
+**`BACKUP_AND_RECOVERY.md`** documents what is in the backup and — more
+usefully — what is not (Redis by design, uploads because they do not exist yet),
+the incident procedure (stop writes, rename the broken DB rather than dropping
+it, restore into a new database), and the numbers to quote to customers
+(24h RPO, not "continuous").
+
+**A claim in that document I did not want to guess at:** step 3 says the grant
+script must be re-run after a restore. Verified rather than assumed — after
+`pg_restore --no-privileges`, the app role gets `permission denied for table
+organizations`; after `grant-app-role.sql` the same query returns a row count
+and prints `app role OK: superuser=f, bypassrls=f, policies=12`.
+
+**§7 lists what is still missing**, and the first item is the one that matters:
+no automated restore verification. The rehearsal is a script a human runs. A
+nightly run against the latest dump would turn a ritual into a guarantee.
+
+### D-092 — DEPLOYMENT RUNBOOK, WITH VERIFIED AND UNVERIFIED MARKED
+`SYSTEM_ARCHITECTURE.md` §13 lists "Provider-specific deployment runbook (Phase
+19)" as out of scope until now. `DEPLOYMENT.md` closes it.
+
+**The document's main feature is that it distinguishes what I ran from what I
+could not.** Every step is marked ✅ (executed in the sandbox, output quoted) or
+⚠️ (no Docker daemon / no public DNS / no CA — written from the repo config,
+first run is the real test). An appendix table lists each claim with its method.
+A runbook that presents nine verified steps and four guesses as thirteen
+identical steps is worse than no runbook, because the operator cannot tell which
+failure is theirs.
+
+Verified claims behind it:
+* migration round trip — `downgrade base` → `upgrade head`, 38 tables, 12 policies.
+* app role — `rolsuper=f rolbypassrls=f`, DDL refused, row reads work.
+* grant script — prints `app role OK: superuser=f, bypassrls=f, policies=12`.
+* restore rehearsal — fresh DB, 12 policies, 3 indexes, matched counts.
+* backup failure leaves **0** files; rotation keeps exactly N.
+* `/readyz` shape — and this one is worth a note, see below.
+
+**A live finding while writing step 7.** The sandbox has no Redis, so
+`/readyz` currently returns **503** `{"database":"ok","redis":"error"}`. That is
+the endpoint behaving correctly, and it is exactly what an operator will see on
+a half-broken deploy — so the runbook says to watch `/readyz`, not `/healthz`,
+and a new test pins the contract: the status code must agree with the
+per-dependency map, and `/healthz` must stay dependency-free (a Redis blip must
+not make Docker restart a healthy API).
+
+**Configuration that fails silently gets its own table**, because those are the
+ones that survive a deploy: `DATABASE_URL` pointing at the owner means the app
+works perfectly with no tenant isolation. Everything else on that list fails
+visibly; that one does not.
+
+`.env.example` gained a production section for the two Phase 19 innovations
+(`POSTGRES_OWNER_PASSWORD`, `BACKUP_*`), each with the reason it exists.
+
+Backend 255 -> 261 passed, ruff clean.
+
+### D-093 — VENDORED ASSETS, AND A CSP THAT CAN FINALLY BE STRICT
+`D-010` pinned `cdn.jsdelivr.net` URLs for Tailwind, htmx and Alpine, with
+"self-host in Phase 19" attached since Phase 5. Done.
+
+**The interesting part is what it unlocked.** `D-085` had to write
+`script-src 'self' https://cdn.jsdelivr.net 'unsafe-eval'` — that is a CSP that
+permits the two things an XSS payload most wants: a third-party origin that
+could serve anything, and `eval`. It was the best available then. Now:
+
+```
+script-src 'self'
+```
+
+No third-party origin, no `unsafe-eval`, no inline. This took checking an
+assumption rather than believing it: Tailwind's browser build was *assumed* to
+need `unsafe-eval`, and the vendored `tailwind-browser-4.3.5.js` contains
+**zero** occurrences of `eval(` or `new Function` — counted, not assumed.
+
+**Files** (unmodified upstream npm artifacts, SHA-256 recorded):
+htmx 2.0.11 (52 KB), Alpine 3.17.6 (56 KB), Tailwind browser 4.3.5 (287 KB).
+`VENDOR.md` documents provenance, the exact tarball URLs, an update procedure,
+and — importantly — the **known limitation**: Tailwind's runtime build generates
+CSS in the browser, which is why `style-src` still needs `'unsafe-inline'`. A
+build step is the correct fix and it changes the asset pipeline for every
+template, so it is recorded rather than done under cover of a vendoring commit.
+
+**`.dockerignore` added.** There was none, so `COPY . .` was shipping `tests/`,
+`__pycache__`, `.ruff_cache` and `requirements-dev.txt` into the production
+image. Tests are not merely bloat there: the fixtures create users and
+organizations, and they would be readable inside the running container. Verified
+that app code, the vendored assets and migrations survive while tests and caches
+do not.
+
+**Tests (7, `tests/test_static_assets.py`):** each file exists and is not a
+stub (size floor + a marker string, because a 0-byte or error-page asset is
+served with a perfectly happy 200) · no template references a third-party CDN ·
+the CSP has neither a CDN nor `unsafe-eval` and `script-src` is exactly
+`'self'` · the `/static` mount actually serves the files · `nosniff` reaches
+them.
+
+Backend 261 -> 268 passed, ruff clean.
+
+### D-094 — A STORED XSS IN THE CMS, AND A CSP CHANGE THAT WOULD HAVE BROKEN THE SITE
+Two things found by *checking* the previous decision instead of trusting it.
+
+**1. Stored XSS in CMS markdown (severity: high, public surface).**
+`D-093` tightened the CSP and I went looking for `|safe` to confirm the "no
+unsafe rendering" claim I had written in `SECURITY_REVIEW.md` §T4. There are
+three (`body_html`, `jsonld`, `jsonld_extra`). `jsonld` escapes `</`; `body_html`
+comes from `render_markdown`, whose docstring says raw HTML is escaped — which
+is true, and was not enough.
+
+Markdown's *own* link syntax produces a real `<a href>`, and `markdown` does not
+vet the scheme:
+
+| payload | before |
+|---------|--------|
+| `[x](javascript:alert(1))` | `<a href="javascript:alert(1)">` |
+| `[x](JaVaScRiPt:...)` | executed |
+| `[x](java\tscript:...)` | executed (browsers strip control chars) |
+| `[x](data:text/html;base64,...)` | executed |
+| `[x](vbscript:...)` | executed |
+| `![x](javascript:alert(1))` | `<img src="javascript:...">` |
+
+That is a stored XSS on the anonymous marketing site, delivered by a CMS body.
+Found by feeding payloads to the function rather than reading it — six of seven
+executed despite the code looking safe.
+
+**Fixed:** normalise the URL (strip `\x00-\x20\x7f`, lowercase — because
+`java\tscript:` is a valid scheme prefix to a browser), reject
+`javascript:/vbscript:/data:/file:/blob:`, and apply it to **both `href` and
+`src`**. The image vector was found by a second round after the first fix: my
+regex matched `<a ... href` only, and `![x](javascript:...)` sailed through.
+Rewrites to `#` rather than removing the element so the text survives.
+
+**2. My own CSP change would have broken the FAQ accordion.**
+`D-093` removed `'unsafe-eval'`. Then, checking the vendored Alpine file:
+**one `new Function`** — Alpine's expression evaluator. With
+`script-src 'self'` that throws, and the failure is silent to everyone except a
+visitor who clicks the accordion. Replaced with `@alpinejs/csp@3.17.6`, the
+build Alpine publishes for this exact constraint (zero `eval`/`new Function`),
+and removed the dead Alpine tag from the admin base template, which loaded
+55 KB for zero `x-data` attributes.
+
+Both are the same lesson as `D-081`: the claim "assets are vendored and the CSP
+is strict" was true, and the system was still broken. Grep the artifact, not the
+package name.
+
+**Tests: 25** (`tests/test_markdown_safety.py`) — 9 dangerous payloads × 2
+(neutralised, text preserved), 5 legitimate links that must keep working, raw
+HTML still escaped, excerpt has no markup. Reverting the sanitiser fails 7 of
+them. Plus **1** in `test_static_assets.py` asserting the Alpine file contains no
+`new Function`, so the wrong build cannot come back.
+
+One test in this suite was itself wrong and got fixed: `"onerror=" not in html`
+fails on *correctly escaped* output, because the escaped text contains the
+string. It asserts on tags now.
+
+Backend 268 -> 294 passed, ruff clean.
+
+### D-095 — PHASE 19 CLOSED: WHAT SHIPPED, AND WHAT STILL NEEDS A HUMAN
+Phase 19 is "deployment and operations". `SYSTEM_ARCHITECTURE.md` named four
+things: CI, backups with offsite copy, a provider runbook, and self-hosted
+frontend assets. All four exist now. Two of them found bugs while being built.
+
+**Backend: 294 passed** (was 243 at the end of Phase 18), `ruff check .` clean,
+25 test files. No Flutter changes in this phase, so the app stands at 85 tests as
+last verified on the user's machine — not re-run here.
+
+| Item | Artifact | Verified |
+|------|----------|----------|
+| CI | `.github/workflows/{backend,app}.yml` | YAML parses; each step's content checked; Actions itself not executed here |
+| Production stack | `docker-compose.prod.yml` | posture tests; no Docker daemon here |
+| App role split | `scripts/{init-db,grant-app-role}.sql` | run: `superuser=f bypassrls=f policies=12`, DDL refused |
+| Edge | `nginx/prod.conf`, `proxy_common.conf` | brace/directive check; no nginx binary here |
+| Backups | `scripts/backup.sh` | run: success, failure (0 files), rotation |
+| Restore | `scripts/restore_rehearsal.sh` | run end to end (D-086) |
+| Runbook | `DEPLOYMENT.md` | ✅/⚠️ marked per step, appendix of methods |
+| Vendored assets | `app/static/vendor/` | served, hashed, CSP `script-src 'self'` |
+
+**Bugs this phase found**, all in code that already passed its own tests:
+* `backup.sh` left an empty `.dump` on failure — "14 days of backups" could be
+  14 empty files (D-091).
+* The app would have shipped with **zero security headers** had I not checked
+  the running app against the architecture table (D-085, Phase 18, but the same
+  habit).
+* CMS markdown allowed `javascript:` links — stored XSS on the public site (D-094).
+* My own CSP tightening would have broken the FAQ accordion, because the
+  vendored Alpine build uses `new Function` (D-094).
+* `.dockerignore` did not exist, so tests and fixtures shipped in the image (D-093).
+* Two of my own posture tests passed against broken config; both fixed and
+  mutation-checked (D-090).
+
+**What still needs a human before real users.** These are not code tasks and no
+amount of further work in this sandbox can close them:
+1. **First CI run.** The workflows have never executed. The first push will
+   find whatever is wrong with them.
+2. **First `docker compose -f docker-compose.prod.yml up --build`.** No Docker
+   daemon here; image builds are unproven.
+3. **TLS issuance** and a real domain.
+4. **A timed restore drill** on production-sized data — the rehearsal proves
+   correctness, not speed. `BACKUP_AND_RECOVERY.md` §7 says so.
+5. **An external security review.** `SECURITY_REVIEW.md` is a self-review and
+   should not be treated as one; it found six real defects, which is an argument
+   for how much a hostile reader would still find.
+6. **Monitoring/alerting.** Sentry is wired; nothing pages anyone.
+
+The honest summary of Phase 19: everything a repository can own is done and
+tested; everything that needs a machine this sandbox does not have is written
+down, marked, and waiting.

@@ -87,6 +87,18 @@ def _err(request: Request, message: str, status: int = 400) -> HTMLResponse:
 # Tree
 # ---------------------------------------------------------------------------
 
+
+def _scoped_node(db, request: Request, node_id: uuid.UUID):
+    """Fetch a node the acting admin is actually allowed to touch (Phase 18).
+
+    Tenant admins get platform content plus their own org; platform staff get
+    the platform tree. Anything else is `None`, which every caller already
+    treats as "not found" -> redirect out. Before this, these pages fetched by
+    raw uuid and would happily hand back another school's node.
+    """
+    org_id = getattr(request.state, "organization_id", None)
+    return get_node(db, node_id, org_id)
+
 @router.get("/admin/content", dependencies=content_dep)
 def content_home(request: Request, error: str | None = None):
     db = SessionLocal()
@@ -120,7 +132,7 @@ def node_create_form(
         suggested_type = "category"
         if parent:
             try:
-                parent_node = get_node(db, uuid.UUID(parent))
+                parent_node = _scoped_node(db, request, uuid.UUID(parent))
             except ValueError:
                 parent_node = None
             if parent_node is None:
@@ -175,7 +187,7 @@ def node_create(
             raise AppError(400, "invalid_parent", "Invalid parent") from None
     db = SessionLocal()
     try:
-        parent_node = get_node(db, parent_id) if parent_id else None
+        parent_node = _scoped_node(db, request, parent_id) if parent_id else None
         node_type = (
             NEXT_NODE_TYPE.get(parent_node.type, "category")
             if parent_node
@@ -221,7 +233,7 @@ def node_detail(request: Request, node_id: str, error: str | None = None, saved:
             nid = uuid.UUID(node_id)
         except ValueError:
             return _redirect("/admin/content")
-        node = get_node(db, nid)
+        node = _scoped_node(db, request, nid)
         if node is None:
             return _redirect("/admin/content")
         kids = children_of(db, node.id)
@@ -596,7 +608,9 @@ def question_detail(request: Request, question_id: str, error: str | None = None
             qid = uuid.UUID(question_id)
         except ValueError:
             return _redirect("/admin/questions")
-        question = get_question(db, qid)
+        question = get_question(
+            db, qid, getattr(request.state, "organization_id", None)
+        )
         if question is None:
             return _redirect("/admin/questions")
         ctx = _question_form_ctx(db, question)

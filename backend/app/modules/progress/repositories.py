@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.db.models.content import ContentNode, Question
@@ -15,10 +15,21 @@ from app.db.models.progress import (
 )
 
 
-def get_level(db: Session, level_id: uuid.UUID) -> Level | None:
-    return db.execute(
-        select(Level).where(Level.id == level_id)
-    ).scalar_one_or_none()
+def get_level(
+    db: Session, level_id: uuid.UUID, organization_id: uuid.UUID | None = None
+) -> Level | None:
+    """Level by id, scoped to platform content or [organization_id] (D-080)."""
+    stmt = select(Level).where(Level.id == level_id)
+    if organization_id is None:
+        stmt = stmt.where(Level.organization_id.is_(None))
+    else:
+        stmt = stmt.where(
+            or_(
+                Level.organization_id.is_(None),
+                Level.organization_id == organization_id,
+            )
+        )
+    return db.execute(stmt).scalar_one_or_none()
 
 
 def list_levels(

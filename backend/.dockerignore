@@ -1,0 +1,35 @@
+# Production image contents (Phase 19, D-093).
+#
+# Without this file `COPY . .` ships the test suite, caches and local artefacts
+# into the image. That is not just bloat: tests import fixtures that create
+# users and organizations, and they end up readable inside the running
+# container. The image should contain what the server needs to serve, nothing
+# else.
+
+# Tests are not part of the runtime.
+tests/
+pytest.ini
+.coveragerc
+htmlcov/
+.coverage
+
+# Caches and build artefacts.
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+
+# Local environment / secrets.
+.env
+.env.*
+!.env.example
+
+# Development-only files.
+requirements-dev.txt
+*.md
+!app/static/vendor/VENDOR.md
+
+# VCS
+.git/
+.gitignore

@@ -7,6 +7,8 @@ tenant, and no student can read another school's content.
 
 import uuid
 
+from sqlalchemy import select
+
 from app.core.security import hash_password
 from app.db.models.content import ContentNode
 from app.db.models.organization import Organization
@@ -72,6 +74,59 @@ def _login(client, email: str) -> str:
     )
     assert resp.status_code == 200, resp.text
     return resp.json()["access_token"]
+
+
+def _question(node_id, *, prompt: str, org: uuid.UUID | None = None) -> uuid.UUID:
+    from app.db.models.content import Question
+
+    db = SessionLocal()
+    try:
+        q = Question(
+            id=uuid.uuid4(),
+            node_id=node_id,
+            type="mcq",
+            statement=prompt,
+            answer={"value": 4},
+            options=[{"key": "a", "text": "3"}, {"key": "b", "text": "4"}],
+            difficulty="beginner",
+            marks=1,
+            scoring={"mode": "exact"},
+            status="published",
+            language="en",
+            content_version=1,
+            organization_id=org,
+            source="platform",
+            meta={},
+        )
+        db.add(q)
+        db.commit()
+        return q.id
+    finally:
+        db.close()
+
+
+def _level(*, org: uuid.UUID | None, title: str, node_id: uuid.UUID | None = None, status: str = "published") -> uuid.UUID:
+    from app.db.models.progress import Level
+
+    if node_id is None:
+        node_id = _node(org=org, title=f"level host {title}")
+    db = SessionLocal()
+    try:
+        lv = Level(
+            id=uuid.uuid4(),
+            node_id=node_id,
+            name=title,
+            display_order=0,
+            question_count=1,
+            min_accuracy_pct=0,
+            status=status,
+            organization_id=org,
+        )
+        db.add(lv)
+        db.commit()
+        return lv.id
+    finally:
+        db.close()
 
 
 def _admin_ui_login(client, email: str) -> None:
@@ -480,3 +535,296 @@ def test_leaderboard_without_membership_stays_platform_only(client):
     body = client.get("/api/v1/leaderboard", headers=_auth(token)).json()
     assert body["organization_id"] is None
     assert _name_of(user_id) in [row["name"] for row in body["entries"]]
+
+
+# ---------------------------------------------------------------------------
+# Cross-tenant attack surface (Phase 18 gate, SYSTEM_ARCHITECTURE §9)
+# ---------------------------------------------------------------------------
+
+def _admin_ui_login(client, email: str) -> None:
+    resp = client.post(
+        "/admin/login",
+        data={"email": email, "password": "Adm1n-Secure-Pass!"},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303, resp.text
+
+
+def test_tenant_admin_cannot_open_another_orgs_node_in_the_admin_ui(client):
+    """The admin content pages took a raw node id with no tenant check."""
+    org_a = _make_org()
+    org_b = _make_org()
+    foreign = _node(org=org_b, title="B secret admin node")
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    page = client.get(f"/admin/content/{foreign}", follow_redirects=False)
+    # Redirected out, not rendered: knowing the uuid must not be enough.
+    assert page.status_code == 303
+    assert page.headers["location"].startswith("/admin/content")
+
+    # And the page they land on does not leak the title either.
+    listing = client.get("/admin/content")
+    assert "B secret admin node" not in listing.text
+
+
+def test_tenant_admin_cannot_edit_another_orgs_node(client):
+    org_a = _make_org()
+    org_b = _make_org()
+    foreign = _node(org=org_b, title="B editable node")
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    resp = client.post(
+        f"/admin/content/{foreign}",
+        data={"title": "Hijacked by tenant A", "slug": "hijacked", "type": "category"},
+        follow_redirects=False,
+    )
+    assert resp.status_code in (303, 404, 403)
+
+    db = SessionLocal()
+    try:
+        node = db.execute(
+            select(ContentNode).where(ContentNode.id == foreign)
+        ).scalar_one()
+        # The row is untouched: the write never reached it.
+        assert node.title == "B editable node"
+    finally:
+        db.close()
+
+
+def test_tenant_admin_cannot_delete_or_publish_another_orgs_node(client):
+    org_a = _make_org()
+    org_b = _make_org()
+    foreign = _node(org=org_b, title="B durable node")
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    client.post(f"/admin/content/{foreign}/delete", follow_redirects=False)
+    client.post(f"/admin/content/{foreign}/unpublish", follow_redirects=False)
+
+    db = SessionLocal()
+    try:
+        node = db.execute(
+            select(ContentNode).where(ContentNode.id == foreign)
+        ).scalar_one()
+        assert node.deleted_at is None
+        assert node.status == "published"
+    finally:
+        db.close()
+
+
+def test_student_cannot_read_another_orgs_practice_session(client):
+    """Sessions are keyed by a uuid the client supplies on every call."""
+    org_a = _make_org()
+    org_b = _make_org()
+    victim_id, _ = _make_user(member_of=org_b)
+    attacker_id, attacker_email = _make_user(member_of=org_a)
+
+    from app.core.ids import uuid7
+    from app.db.models.progress import PracticeSession
+
+    session_id = uuid7()
+    db = SessionLocal()
+    try:
+        db.add(
+            PracticeSession(
+                id=session_id,
+                user_id=victim_id,
+                mode="free",
+                organization_id=org_b,
+                status="in_progress",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    _grant(attacker_id, "student", org_a)
+    token = _student_login(client, attacker_email)
+    headers = _auth(token, org_a)
+
+    assert client.get(
+        f"/api/v1/progress/sessions/{session_id}", headers=headers
+    ).status_code == 404
+    assert client.post(
+        f"/api/v1/progress/sessions/{session_id}/complete", headers=headers
+    ).status_code == 404
+
+
+def test_tenant_admin_cannot_open_another_orgs_question_in_the_admin_ui(client):
+    """Question/level/badge pages had the same raw-uuid fetch as nodes."""
+    org_a = _make_org()
+    org_b = _make_org()
+    foreign_node = _node(org=org_b, title="B node holding a question")
+    qid = _question(foreign_node, prompt="SECRET B QUESTION PROMPT", org=org_b)
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    page = client.get(f"/admin/questions/{qid}", follow_redirects=False)
+    assert page.status_code == 303
+    assert "SECRET B QUESTION PROMPT" not in page.text
+
+
+def test_tenant_admin_cannot_open_another_orgs_level_in_the_admin_ui(client):
+    org_a = _make_org()
+    org_b = _make_org()
+    lid = _level(org=org_b, title="SECRET B LEVEL")
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    page = client.get(f"/admin/levels/{lid}", follow_redirects=False)
+    assert page.status_code == 303
+    assert "SECRET B LEVEL" not in page.text
+
+
+def test_tenant_admin_cannot_open_another_org_in_the_admin_ui(client):
+    """`/admin/orgs/{uuid}` should not be an org-enumeration oracle."""
+    org_a = _make_org()
+    org_b = _make_org()
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    page = client.get(f"/admin/orgs/{org_b}", follow_redirects=False)
+    assert page.status_code in (303, 403, 404)
+    assert "SECRET B SCHOOL" not in page.text
+
+
+def test_student_cannot_start_a_session_on_another_orgs_level(client):
+    """start_session took a raw level_id and never checked the tenant."""
+    org_a = _make_org()
+    org_b = _make_org()
+    foreign_level = _level(org=org_b, title="SECRET B LEVEL")
+
+    student_id, email = _make_user(member_of=org_a)
+    _grant(student_id, "student", org_a)
+    token = _student_login(client, email)
+
+    resp = client.post(
+        "/api/v1/progress/sessions",
+        json={"mode": "level", "level_id": str(foreign_level)},
+        headers=_auth(token, org_a),
+    )
+    # Must not hand out a session anchored on another school's level.
+    # 404 specifically: `no_questions` (409) or a created session would both
+    # mean the level was found and is being served.
+    assert resp.status_code == 404, resp.text
+    assert "no_questions" not in resp.text
+
+
+def test_tenant_admin_cannot_open_another_orgs_badge_or_achievement(client):
+    """Badge/achievement definitions are per-tenant since D-068."""
+    from app.db.models.gamification import Achievement, Badge
+
+    org_a = _make_org()
+    org_b = _make_org()
+
+    db = SessionLocal()
+    try:
+        badge = Badge(
+            id=uuid.uuid4(),
+            key=f"b-{uuid.uuid4().hex[:8]}",
+            name="SECRET B BADGE",
+            description="",
+            tier=1,
+            condition={},
+            status="published",
+            display_order=0,
+            organization_id=org_b,
+        )
+        ach = Achievement(
+            id=uuid.uuid4(),
+            key=f"a-{uuid.uuid4().hex[:8]}",
+            name="SECRET B ACHIEVEMENT",
+            description="",
+            tier=1,
+            condition={},
+            status="published",
+            display_order=0,
+            organization_id=org_b,
+        )
+        db.add_all([badge, ach])
+        db.commit()
+        bid, aid = badge.id, ach.id
+    finally:
+        db.close()
+
+    user_id, email = _make_user(member_of=org_a)
+    _grant(user_id, "org_owner", org_a)
+    _admin_ui_login(client, email)
+
+    page = client.get(f"/admin/badges/{bid}", follow_redirects=False)
+    assert page.status_code in (303, 404, 403)
+    assert "SECRET B BADGE" not in page.text
+
+    page = client.get(f"/admin/achievements/{aid}", follow_redirects=False)
+    assert page.status_code in (303, 404, 403)
+    assert "SECRET B ACHIEVEMENT" not in page.text
+
+
+def test_every_tenant_scoped_getter_takes_an_organization_argument():
+    """Guard against the convention silently regressing (D-080/D-081).
+
+    Every getter for a table with an `organization_id` column must accept an
+    `organization_id` parameter. A new `get_x(db, id)` written the old way
+    fails here instead of shipping a cross-tenant read.
+    """
+    import inspect
+
+    from app.modules.auth import repositories as auth_repo
+    from app.modules.content import repositories as content_repo
+    from app.modules.gamification import repositories as gam_repo
+    from app.modules.orgs import repositories as orgs_repo
+    from app.modules.progress import repositories as progress_repo
+
+    modules = [
+        auth_repo,
+        content_repo,
+        gam_repo,
+        orgs_repo,
+        progress_repo,
+    ]
+    # Getters whose table carries organization_id.
+    scoped_getters = {
+        "get_node": content_repo,
+        "get_question": content_repo,
+        "get_level": progress_repo,
+        "get_badge": gam_repo,
+        "get_achievement": gam_repo,
+    }
+
+    problems = []
+    for name, module in scoped_getters.items():
+        fn = getattr(module, name, None)
+        assert fn is not None, f"{module.__name__}.{name} disappeared"
+        params = inspect.signature(fn).parameters
+        if "organization_id" not in params:
+            problems.append(f"{module.__name__}.{name}")
+
+    # And no other getter in these modules looks like an id-only tenant read.
+    for module in modules:
+        for name, fn in vars(module).items():
+            if not name.startswith("get_") or not callable(fn):
+                continue
+            if name in scoped_getters or name.startswith("get_user"):
+                continue
+            try:
+                params = list(inspect.signature(fn).parameters)
+            except (TypeError, ValueError):
+                continue
+            if params[:2] == ["db", "question_id"] or params[:2] == ["db", "node_id"]:
+                problems.append(f"{module.__name__}.{name}")
+
+    assert not problems, f"tenant getters without organization_id: {problems}"

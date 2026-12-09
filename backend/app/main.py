@@ -3,16 +3,19 @@
 import logging
 import time
 import uuid
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app import __version__
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import setup_logging
+from app.core.security_headers import SecurityHeadersMiddleware
 from app.modules.admin.router import router as admin_router
 from app.modules.admin.switch_org import router as admin_switch_router
 from app.modules.content.admin_router import router as content_admin_router
@@ -40,6 +43,7 @@ settings = get_settings()
 
 def create_app() -> FastAPI:
     setup_logging(settings.log_level)
+    _assert_rls_in_production()
 
     app = FastAPI(
         title=settings.app_name,
@@ -48,6 +52,8 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if settings.docs_enabled else None,
         openapi_url="/openapi.json" if settings.docs_enabled else None,
     )
+
+    app.add_middleware(SecurityHeadersMiddleware)
 
     app.add_middleware(
         CORSMiddleware,
@@ -74,6 +80,14 @@ def create_app() -> FastAPI:
         )
         response.headers["X-Request-ID"] = request_id
         return response
+
+    # Vendored assets (Phase 19, D-093): Tailwind/htmx/Alpine served from this
+    # app instead of a CDN. See app/static/vendor/VENDOR.md for provenance.
+    app.mount(
+        "/static",
+        StaticFiles(directory=Path(__file__).parent / "static"),
+        name="static",
+    )
 
     register_error_handlers(app)
     app.include_router(api_router)
@@ -115,6 +129,30 @@ def create_app() -> FastAPI:
 
     app.add_exception_handler(StarletteHTTPException, _routed_404)
     return app
+
+
+def _assert_rls_in_production() -> None:
+    """Refuse to start in production with RLS structurally bypassed (D-087).
+
+    Deliberately production-only: tests and local dev connect as `postgres`,
+    which is superuser, and failing there would make the check unshippable.
+    That is the same reason the check has to exist at all — see
+    `app.db.rls.assert_rls_is_effective`.
+    """
+    if settings.environment != "production":
+        return
+    from app.db.rls import assert_rls_is_effective
+    from app.db.session import engine
+
+    try:
+        with engine.connect() as conn:
+            assert_rls_is_effective(conn)
+    except RuntimeError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — a DB that is not up yet is fatal anyway
+        raise RuntimeError(
+            f"Could not verify row-level security at startup: {exc}"
+        ) from exc
 
 
 app = create_app()

@@ -177,7 +177,9 @@ def badge_detail(
             bid = uuid.UUID(badge_id)
         except ValueError:
             return _redirect("/admin/badges")
-        badge = repo.get_badge(db, bid)
+        badge = repo.get_badge(
+            db, bid, getattr(request.state, "organization_id", None)
+        )
         if badge is None:
             return _redirect("/admin/badges")
         return _page(
@@ -294,7 +296,9 @@ def achievement_detail(
             aid = uuid.UUID(achievement_id)
         except ValueError:
             return _redirect("/admin/badges")
-        ach = repo.get_achievement(db, aid)
+        ach = repo.get_achievement(
+            db, aid, getattr(request.state, "organization_id", None)
+        )
         if ach is None:
             return _redirect("/admin/badges")
         return _page(

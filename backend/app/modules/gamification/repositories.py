@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db.models.gamification import (
@@ -55,18 +55,44 @@ def list_achievements(
     return list(db.execute(stmt).scalars().all())
 
 
-def get_badge(db: Session, badge_id: uuid.UUID) -> Badge | None:
-    return db.execute(
-        select(Badge).where(Badge.id == badge_id)
-    ).scalar_one_or_none()
+def get_badge(
+    db: Session, badge_id: uuid.UUID, organization_id: uuid.UUID | None = None
+) -> Badge | None:
+    """Badge by id, scoped like every other getter (D-080/D-081).
+
+    `None` means platform-only, not unscoped — an admin acting for a tenant
+    passes their org explicitly.
+    """
+    stmt = select(Badge).where(Badge.id == badge_id)
+    if organization_id is None:
+        stmt = stmt.where(Badge.organization_id.is_(None))
+    else:
+        stmt = stmt.where(
+            or_(
+                Badge.organization_id.is_(None),
+                Badge.organization_id == organization_id,
+            )
+        )
+    return db.execute(stmt).scalar_one_or_none()
 
 
 def get_achievement(
-    db: Session, achievement_id: uuid.UUID
+    db: Session,
+    achievement_id: uuid.UUID,
+    organization_id: uuid.UUID | None = None,
 ) -> Achievement | None:
-    return db.execute(
-        select(Achievement).where(Achievement.id == achievement_id)
-    ).scalar_one_or_none()
+    """Achievement by id, same scoping contract as `get_badge`."""
+    stmt = select(Achievement).where(Achievement.id == achievement_id)
+    if organization_id is None:
+        stmt = stmt.where(Achievement.organization_id.is_(None))
+    else:
+        stmt = stmt.where(
+            or_(
+                Achievement.organization_id.is_(None),
+                Achievement.organization_id == organization_id,
+            )
+        )
+    return db.execute(stmt).scalar_one_or_none()
 
 
 def granted_badge_ids(db: Session, user_id: uuid.UUID) -> set[uuid.UUID]:

@@ -467,7 +467,7 @@ def create_badge(db: Session, admin: User, *, ctx, **cfg) -> Badge:
 def update_badge(
     db: Session, admin: User, badge_id: uuid.UUID, *, ctx, **cfg
 ) -> Badge:
-    obj = repo.get_badge(db, badge_id)
+    obj = repo.get_badge(db, badge_id, getattr(ctx, "organization_id", None))
     if obj is None:
         raise AppError(404, "not_found", "Badge not found")
     return _admin_save(
@@ -488,7 +488,7 @@ def create_achievement(
 def update_achievement(
     db: Session, admin: User, achievement_id: uuid.UUID, *, ctx, **cfg
 ) -> Achievement:
-    obj = repo.get_achievement(db, achievement_id)
+    obj = repo.get_achievement(db, achievement_id, getattr(ctx, "organization_id", None))
     if obj is None:
         raise AppError(404, "not_found", "Achievement not found")
     return _admin_save(
@@ -501,10 +501,10 @@ def delete_definition(
     db: Session, admin: User, model, obj_id: uuid.UUID, *, ctx, entity: str
 ) -> None:
     if model is Badge:
-        obj = repo.get_badge(db, obj_id)
+        obj = repo.get_badge(db, obj_id, getattr(ctx, "organization_id", None))
         fk = UserBadge.badge_id
     else:
-        obj = repo.get_achievement(db, obj_id)
+        obj = repo.get_achievement(db, obj_id, getattr(ctx, "organization_id", None))
         fk = UserAchievement.achievement_id
     if obj is None:
         raise AppError(404, "not_found", f"{entity.capitalize()} not found")

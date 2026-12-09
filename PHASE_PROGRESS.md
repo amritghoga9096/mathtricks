@@ -1403,7 +1403,26 @@ admin editor so copy ships without a deploy.
 | D-073 | App reads organization_id from /me | ✅ Implemented |
 | D-074 | Leaderboard tenant-scoped (207 passed) | ✅ Implemented |
 | D-075 | Self-service organizations (213 passed) | ✅ Implemented |
-| D-076 | App tenant switcher (82 app tests) | ✅ Implemented |
+| D-076 | App tenant switcher (85 app tests) | ✅ Implemented |
+| D-077 | Phase 17 closed: 213 backend + 85 app = 298 tests | ✅ Verified locally |
+| D-078 | Phase 18 scope: RLS + attack tests (roadmap) | ✅ Approved-by-default |
+| D-079 | RLS implemented + tested as restricted role (220 passed) | ✅ Implemented |
+| D-080 | Attack tests found admin-UI cross-tenant hole; fixed both layers (224 passed) | ✅ Implemented |
+| D-081 | Same hole in questions/levels/orgs; convention fixed, attacks proven to discriminate (227 passed) | ✅ Implemented |
+| D-082 | Student path scoped: foreign level not served; two false passes caught (228 passed) | ✅ Implemented |
+| D-083 | Sweep finished (badges/achievements) + inspect-based guard test (230 passed) | ✅ Implemented |
+| D-084 | Partial indexes for active rows; fixed 0007→model drift; EXPLAIN-pinned (235 passed) | ✅ Implemented |
+| D-085 | Security headers (CSP/HSTS/framing) + SECURITY_REVIEW.md threat model (241 passed) | ✅ Implemented |
+| D-086 | Restore rehearsal scripted + verified (dump→restore→RLS/indexes→counts) | ✅ Verified |
+| D-087 | Production startup guard refuses BYPASSRLS role / missing policies (243 passed) | ✅ Implemented |
+| D-088 | CI: backend (lint/test/migrations round trip) + Flutter (analyze/test) | ✅ Implemented |
+| D-089 | Prod compose + NOBYPASSRLS app role (D-087 item closed with evidence) | ✅ Verified |
+| D-090 | Prod nginx (TLS/HSTS/rate zones) + 12 posture tests, mutation-checked | ✅ Verified |
+| D-091 | backup.sh (partial-file bug found by running it) + BACKUP_AND_RECOVERY.md | ✅ Verified |
+| D-092 | DEPLOYMENT.md runbook (verified/unverified marked) + /readyz contract test | ✅ Verified |
+| D-093 | Vendored assets → CSP script-src 'self' (no eval, no CDN) + .dockerignore | ✅ Verified |
+| D-094 | Stored XSS in CMS markdown fixed; Alpine CSP build (my own change would have broken it) | ✅ Verified |
+| D-095 | Phase 19 closed: CI, prod stack, role split, edge, backups, runbook, vendored assets (294 passed) | ✅ Verified |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

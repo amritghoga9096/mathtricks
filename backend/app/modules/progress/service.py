@@ -196,7 +196,9 @@ def create_level(
 def update_level(
     db: Session, admin: User, level_id: uuid.UUID, *, ctx, **config
 ) -> Level:
-    level = repo.get_level(db, level_id)
+    level = repo.get_level(
+        db, level_id, getattr(ctx, "organization_id", None)
+    )
     if level is None:
         raise AppError(404, "not_found", "Level not found")
     errors = validate_level_config(
@@ -236,7 +238,9 @@ def set_level_status(
 ) -> Level:
     if status not in ("draft", "published"):
         raise AppError(400, "invalid_status", "Status must be draft or published")
-    level = repo.get_level(db, level_id)
+    level = repo.get_level(
+        db, level_id, getattr(ctx, "organization_id", None)
+    )
     if level is None:
         raise AppError(404, "not_found", "Level not found")
     level.status = status
@@ -256,7 +260,9 @@ def set_level_status(
 def delete_level(
     db: Session, admin: User, level_id: uuid.UUID, ctx
 ) -> None:
-    level = repo.get_level(db, level_id)
+    level = repo.get_level(
+        db, level_id, getattr(ctx, "organization_id", None)
+    )
     if level is None:
         raise AppError(404, "not_found", "Level not found")
     has_progress = db.execute(
@@ -404,6 +410,7 @@ def start_session(
     node_id: uuid.UUID | None = None,
     session_id: uuid.UUID | None = None,
     source: str = "online",
+    ctx=None,
 ) -> PracticeSession:
     """Create an in_progress session.
 
@@ -430,7 +437,11 @@ def start_session(
     if mode == "level":
         if level_id is None:
             raise AppError(400, "invalid_request", "level_id is required")
-        level = repo.get_level(db, level_id)
+        # Scope to the caller's tenant (D-081): a raw level_id from the client
+        # must not open another school's level.
+        level = repo.get_level(
+            db, level_id, getattr(ctx, "organization_id", None)
+        )
         if level is None or level.status != "published":
             raise AppError(404, "not_found", "Level not found")
         progress = repo.progress_map(db, user.id)
@@ -624,7 +635,7 @@ def complete_session(
     before: dict[uuid.UUID, UserLevelProgress] = {}
 
     if session.mode == "level" and session.level_id is not None:
-        level = repo.get_level(db, session.level_id)
+        level = repo.get_level(db, session.level_id, session.organization_id)
         if level is not None:
             existing = repo.get_progress(db, user.id, level.id)
             # value snapshot BEFORE mutation for newly-unlocked delta

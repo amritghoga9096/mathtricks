@@ -27,9 +27,9 @@
   {% if jsonld_extra is defined and jsonld_extra %}<script type="application/ld+json">{{ jsonld_extra | safe }}</script>{% endif %}
 
   {# Pinned CDN assets (D-010) — self-host in Phase 19 #}
-  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
-  <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.11"></script>
-  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.17.6/dist/cdn.min.js"></script>
+  <script src="/static/vendor/tailwind-browser-4.3.5.js"></script>
+  <script src="/static/vendor/htmx-2.0.11.min.js"></script>
+  <script defer src="/static/vendor/alpine-csp-3.17.6.min.js"></script>
   <style>
     :root { --brand: #4f46e5; }
     body { font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif; }

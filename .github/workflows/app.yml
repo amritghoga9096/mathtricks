@@ -1,0 +1,58 @@
+# Flutter CI (Phase 19, D-088).
+#
+# IMPORTANT CONTEXT: the authoring sandbox has no Flutter SDK and no pub.dev
+# access, so every Flutter result in this repo so far came from the user's
+# machine (§2.4 of the working agreement). This workflow is how those results
+# stop being manual: `flutter analyze` becomes a gate instead of a thing a human
+# remembers to run.
+#
+# Version pinning: TESTING_GUIDE.md says Flutter 3.50.2. `flutter-version` is
+# pinned exactly, not "stable", because an unpinned SDK turns a green build red
+# on a Tuesday for reasons unrelated to the commit.
+#
+# If this workflow cannot resolve the pinned SDK, the correct response is to
+# fix the pin — not to delete the job. A Flutter app with no CI is an app whose
+# compile errors are found by users, which already happened once (D-077:
+# `Undefined name 'tenantChanges'` shipped because nothing constructed the app).
+name: app
+
+on:
+  push:
+    branches: [main, signup-page, "arena/**"]
+    paths: ["app/**", ".github/workflows/app.yml"]
+  pull_request:
+    paths: ["app/**", ".github/workflows/app.yml"]
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.2"
+          channel: stable
+          cache: true
+
+      - name: flutter pub get
+        working-directory: app
+        run: flutter pub get
+
+      # Generated drift code is not committed for every table, so build_runner
+      # runs before analyze; without it analyze reports missing .g.dart errors
+      # that have nothing to do with the diff.
+      - name: build_runner
+        working-directory: app
+        run: dart run build_runner build --delete-conflicting-outputs
+
+      - name: flutter analyze
+        working-directory: app
+        run: flutter analyze
+
+      - name: flutter test
+        working-directory: app
+        run: flutter test --reporter expanded

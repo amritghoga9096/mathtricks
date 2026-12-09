@@ -436,3 +436,72 @@ been silently degrading to the platform view for every session ever run. A
 filter that is always handed `None` looks like a filter and behaves like
 nothing. Same shape as D-110 (queue) and D-113 (cache): the fact was missing at
 capture time, not at read time.
+
+---
+
+## 9. Post-Phase-25 update (D-120)
+
+### D-120 — a tenant admin could edit and delete platform content (integrity, **found and fixed**)
+
+Severity: **high**. Not a data leak — the opposite, a shared-resource integrity
+break — which is why it survived an audit that was looking for leaks.
+
+`get_node(db, node_id, organization_id)` answers *"may this org see this row?"*
+and correctly returns **yes** for platform content, since the shared curriculum
+is the product. Five **write** paths used the same call:
+
+```
+update_node, set_node_status, delete_node, create_question, update_question
+```
+
+so any school admin could rename, publish, unpublish or **hard-delete** platform
+content. Confirmed by doing it: a school `org_admin` deleted a platform node
+through `POST /admin/content/<id>/delete`, and the row was gone.
+
+The mirror half: `create_node` never set `organization_id`, so a node created by
+a school's **teacher** (all three tenant roles hold `content.manage`) was stored
+as platform-wide — visible to every tenant, and deletable by every tenant
+including its creator.
+
+**Fixed** with an explicit write predicate (`writable_by=`, plus
+`platform_only=` for platform staff) so the two questions can never be confused
+again by shape, and `create_node` now derives ownership from the parent or from
+the request's tenant. Verified: 380 passed on both database shapes; 4 of 5 new
+tests fail on revert.
+
+**Residual:** platform content is now read-only for tenant admins. Per-tenant
+overrides of shared topics are a product decision that is not built — if a
+school needs to change the shared curriculum, that needs a modelling decision,
+not a permission.
+
+**What to check in the next module you touch:** grep for a scoping helper whose
+parameter is named after the *subject* (`organization_id`) and ask of each call
+site — read or write? The name will not tell you, and four of the findings in
+this audit (D-114, D-115, D-116, D-120) lived in that gap.
+
+---
+
+### D-121 — questions: another school's answers, and the platform's questions (leak + integrity, **found and fixed**)
+
+Severity: **high**. Two defects stacked, each hiding the other.
+
+1. **Leak.** `GET /admin/questions` was unscoped — every school admin could read
+   every school's question statements, answers and explanations. That is the
+   content a school pays for, and a question's `answer` is the thing you least
+   want another tenant to have.
+2. **Integrity.** `create_question` stored no owner, so a school's question
+   became platform-wide. Combined with write paths that resolved to *platform
+   rows only*, the result was that a school admin could publish and
+   **hard-delete platform questions** — removing content for every tenant.
+
+**Fixed:** write paths use the `writable_by` predicate (D-120), ownership is
+inherited from the node, the list and detail pages are tenant-scoped. Verified:
+390 passed on both database shapes; 6 of 10 new tests fail on revert.
+
+**Left open, deliberately:** a tenant admin who writes directly to a
+tenant-owned question is not restricted to questions on their *own* nodes (the
+ownership check is on the question's row, not the node's). With questions now
+always inheriting their node's owner, reaching that state from the UI is not
+possible; it would need a crafted row. Tightening it is a one-line join, but it
+would be a guard against a state the application cannot produce, so it belongs
+with the same modelling decision as platform-content overrides (D-120 residual).

@@ -3554,3 +3554,172 @@ the one test that failed rather than errored, because it opens the scoped engine
 in the test body instead of a fixture. The failure was legible. Fixtures that
 skip themselves on error turn "this never ran" into "2 passed", and that is a
 pattern worth watching across the rest of the suite.
+
+---
+
+## D-120 — "visible" was used where "mine" was meant (Phase 25, server)
+
+The most serious finding in this audit, and it was one line away from a fix
+already made.
+
+Phase 18 / D-078 added tenant scoping to content by giving `get_node` an
+`organization_id` parameter. It answers *"may this org see this row?"* — and the
+answer for platform content is **yes**, because the shared curriculum is the
+product. That is correct for reading.
+
+Every **write** path then called the same function:
+
+```python
+update_node / set_node_status / delete_node / create_question / update_question
+    node = get_node(db, node_id, getattr(ctx, "organization_id", None))
+```
+
+For a tenant admin, `get_node(..., org)` matches `organization_id IS NULL OR
+organization_id = org`. So a school's admin could **edit, publish, unpublish and
+hard-delete platform content** — the curriculum every school shares. Verified,
+not inferred: a school `org_admin` deleted a real platform node through
+`POST /admin/content/<id>/delete` and the row was gone.
+
+The mirror-image half sat in `create_node`, which never set `organization_id` at
+all. Root nodes are platform content by default, so **a school's teacher**
+(`content.manage` is held by `org_owner`, `org_admin` *and* `teacher`) created a
+node and it was stored as platform-wide. Two consequences, both real:
+
+- the school's own content was not theirs — it was visible to every tenant;
+- it inherited platform content's permissions, so *any* school could edit or
+  delete it, including the school that created it.
+
+So the two halves compose into a full-cycle defect: a tenant can create
+platform content and can destroy platform content, without ever touching a
+platform account.
+
+**The class.** `get_node(db, id, org)` reads as "the node belonging to this org"
+and is not that. It is "a node this org can see". D-078's comment said so
+("scoped to what [organization_id] may see") — and five call sites still used it
+as an ownership check, because the function's shape invited it: one positional
+`organization_id` that means different things depending on which verb you are
+about to do. D-114, D-115, D-116 and D-120 are all the same underlying shape in
+different modules: **a visibility predicate reused as an authorization one.**
+
+**Fix — ask the question that is actually being asked.** A second, keyword-only
+parameter makes the write case explicit and impossible to mistake for the read
+case:
+
+```python
+get_node(db, id, org)                    # may this org see it   (unchanged)
+get_node(db, id, writable_by=org)        # may this org write it (tenant rows only)
+get_node(db, id, platform_only=True)     # platform staff writing the platform tree
+```
+
+The two writable forms do not overlap: a tenant writes its own rows, platform
+staff write platform rows, neither reaches the other's. `create_node` now
+derives the owner from the parent — a child belongs to whoever owns its parent —
+and stamps `organization_id` for roots from the request's tenant.
+
+**Why not simply give tenant admins `platform_only=False` and check the org
+afterwards?** Because that is the same bug with more code: correctness would
+then depend on every future caller remembering a second step. The predicate is
+the fix.
+
+**Triple-checked against over-correction.** A tenant admin must still be able to
+publish and delete **their own** content — locking a school out of its own tree
+would be a different, quieter break. `test_a_schools_own_node_stays_editable_by_that_school`
+is the guard for that, and it passes both before and after the fix; the other
+four tests fail before and pass after:
+
+| test | before | after |
+|---|---|---|
+| school admin cannot delete platform content | FAIL | pass |
+| school admin cannot unpublish platform content | FAIL | pass |
+| school admin cannot rename platform content | FAIL | pass |
+| content a school creates belongs to that school | FAIL | pass |
+| a school's own node stays editable by that school | pass | pass |
+
+**Verified:** 380 passed on the local shape (unix socket, trust) and 380 on CI's
+shape (TCP, `scram-sha-256`) against a freshly created database. ruff clean.
+
+**Discipline note.** The first revert attempt restored from `HEAD`, which was the
+commit that *contained* the fix — it "passed" and looked like the tests did not
+discriminate. The revert has to come from a commit that predates the fix
+(`8a1c2a6`), not from "the last commit". Same trap as D-119's persisted password:
+the state is part of the experiment, and `git checkout --` is not a revert.
+
+**Residual, stated plainly:** platform content is now read-only for tenant
+admins. If a school needs its own version of a shared topic, the model for that
+is a per-tenant override — not an edit to the shared row. That is a product
+decision and is not built.
+
+---
+
+## D-121 — the same defect one layer down, and it was wearing the opposite mask (Phase 25, server)
+
+D-120 fixed nodes and left questions alone underneath it. Questions had it in a
+worse form, and a more interesting one.
+
+**Half one — nobody owned what a school created.** `create_question` set no
+`organization_id`, so a question made by a school was stored as platform
+content. End to end, through the UI: a school's org_admin creates a node (now
+correctly theirs, after D-120) and a question on it, and the question lands with
+`organization_id = NULL`. From that moment every school sees it in
+`GET /admin/questions`, can open it at `/admin/questions/<id>`, and can edit or
+delete it.
+
+**Half two — the write paths had no tenant at all.** `update_question`,
+`set_question_status`, `delete_question` and `duplicate_question` all called
+`get_question(db, question_id)` with no scope. And `get_question(..., None)`
+means *platform rows only*. So the observable behaviour was:
+
+```
+school admin edits another school's question  -> refused   (looks correct!)
+school admin deletes a PLATFORM question      -> allowed   (catastrophic)
+```
+
+Six of the first round of tests passed against the buggy code for exactly this
+reason. The write-path tests I had written asserted "another school cannot
+DELETE my question" and the buggy code refused — not because it checked
+ownership, but because it was looking at the wrong rows entirely. **A test can
+pass for the wrong reason and look like coverage.** The two tests that would
+have caught it are the ones that ask about *platform* questions and about the
+full create-then-delete chain, and those are the two I had to add after the
+first discrimination run told me five of my eight tests were not discriminating.
+
+**Fix.** Same predicate as D-120, extended to questions:
+
+- `get_question(db, id, writable_by=org)` on all four write paths — a tenant
+  writes only its own rows, platform staff (no tenant) write platform rows;
+- `create_question` stamps `organization_id` from the node it lives in, so a
+  question can never be more public than its node;
+- the list page `GET /admin/questions` is scoped to platform-or-this-tenant —
+  it was showing **every school's statements, answers and explanations**, which
+  is the content a school pays for;
+- the detail page's node lookup is scoped too.
+
+**Discrimination.** Reverted to the pre-D-120 commit (`8a1c2a6`):
+
+| | before | after |
+|---|---|---|
+| a school's question belongs to that school | FAIL | pass |
+| another school cannot see this school's questions (list) | FAIL | pass |
+| another school cannot open this school's question (detail) | FAIL | pass |
+| another school cannot write to this school's question ×4 | pass (wrong reason) | pass |
+| a school admin cannot delete a **platform** question | FAIL | pass |
+| full create-→-delete chain across two schools | FAIL | pass |
+| a school can still manage its own questions | FAIL | pass |
+
+**Verified:** 390 passed on the local shape and 390 on CI's shape (fresh
+database), ruff clean.
+
+**Method note, and the one to carry forward.** D-120's lesson was "ask the
+question you are actually asking". D-121's is the next step: **when a test
+passes against buggy code, that is information, not a relief.** Six passing
+tests were hiding a hole bigger than the one they were written for. The
+discrimination step is not a formality to get through — it is the step that
+found the real defect.
+
+**Pattern count: eleven.** D-114, D-115, D-116, D-120, D-121 are all *a
+visibility predicate used as an authorization one*. `get_node`, `get_question`,
+`list_levels`, `user_badges`, `active_session` — five different functions, one
+mistake, and in every case the parameter was named `organization_id`, which
+reads like ownership and is not. If there is one refactor this codebase wants
+next, it is making that distinction structural everywhere rather than
+remembered per call site.

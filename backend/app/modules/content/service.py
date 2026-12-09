@@ -46,6 +46,7 @@ def _snapshot(obj) -> dict:
 # Tree CRUD
 # ---------------------------------------------------------------------------
 
+
 def build_tree(nodes: list[ContentNode]) -> list[dict]:
     """Nested dict tree from a flat node list (roots first)."""
     by_id = {
@@ -93,7 +94,9 @@ def create_node(
         raise AppError(400, "invalid_type", "Invalid node type")
     parent = None
     if parent_id:
-        parent = get_node(db, parent_id)
+        # D-120: the parent decides the child's owner, so it must be a node
+        # this caller may write to -- not merely one it can see.
+        parent = get_node(db, parent_id, writable_by=getattr(ctx, "organization_id", None))
         if parent is None:
             raise AppError(404, "not_found", "Parent node not found")
         expected = NEXT_NODE_TYPE.get(parent.type)
@@ -111,13 +114,18 @@ def create_node(
     if not final_slug:
         raise AppError(400, "invalid_slug", "Slug is required")
     if get_node_by_slug(db, parent_id, final_slug):
-        raise AppError(
-            409, "slug_exists", f"A sibling with slug '{final_slug}' already exists"
-        )
+        raise AppError(409, "slug_exists", f"A sibling with slug '{final_slug}' already exists")
 
+    # D-120: a node inherits its owner from its parent; a root created by a
+    # tenant belongs to that tenant. Before this the column was left at its
+    # default (NULL), so a school's own content was stored as platform-wide.
+    owner_org = (
+        parent.organization_id if parent is not None else getattr(ctx, "organization_id", None)
+    )
     node = ContentNode(
         id=uuid7(),
         parent_id=parent_id,
+        organization_id=owner_org,
         type=node_type,
         slug=final_slug,
         title=title.strip(),
@@ -155,11 +163,10 @@ def update_node(
     display_order: int,
     ctx,
 ) -> ContentNode:
-    # Scope the lookup to the caller's tenant (Phase 18): a tenant admin who
-    # guesses another org's node id must not be able to edit/publish/delete it.
-    node = get_node(
-        db, node_id, getattr(ctx, "organization_id", None)
-    )
+    # Ownership, not visibility (D-120): a tenant admin may see platform
+    # content but must not edit/publish/delete it. Tenant admins write their
+    # own rows; platform staff (no tenant) write the platform tree.
+    node = get_node(db, node_id, writable_by=getattr(ctx, "organization_id", None))
     if node is None:
         raise AppError(404, "not_found", "Node not found")
     final_slug = slugify(slug or title)
@@ -167,9 +174,7 @@ def update_node(
         raise AppError(400, "invalid_slug", "Slug is required")
     existing = get_node_by_slug(db, node.parent_id, final_slug)
     if existing is not None and existing.id != node.id:
-        raise AppError(
-            409, "slug_exists", f"A sibling with slug '{final_slug}' already exists"
-        )
+        raise AppError(409, "slug_exists", f"A sibling with slug '{final_slug}' already exists")
     node.title = title.strip()
     node.slug = final_slug
     node.description = (description or "").strip() or None
@@ -220,16 +225,13 @@ def _node_dict(node: ContentNode) -> dict:
     }
 
 
-def set_node_status(
-    db: Session, admin: User, node_id: uuid.UUID, status: str, ctx
-) -> ContentNode:
+def set_node_status(db: Session, admin: User, node_id: uuid.UUID, status: str, ctx) -> ContentNode:
     if status not in ("draft", "published"):
         raise AppError(400, "invalid_status", "Status must be draft or published")
-    # Scope the lookup to the caller's tenant (Phase 18): a tenant admin who
-    # guesses another org's node id must not be able to edit/publish/delete it.
-    node = get_node(
-        db, node_id, getattr(ctx, "organization_id", None)
-    )
+    # Ownership, not visibility (D-120): a tenant admin may see platform
+    # content but must not edit/publish/delete it. Tenant admins write their
+    # own rows; platform staff (no tenant) write the platform tree.
+    node = get_node(db, node_id, writable_by=getattr(ctx, "organization_id", None))
     if node is None:
         raise AppError(404, "not_found", "Node not found")
     if status == "published":
@@ -265,21 +267,22 @@ def set_node_status(
 
 
 def delete_node(db: Session, admin: User, node_id: uuid.UUID, ctx) -> None:
-    # Scope the lookup to the caller's tenant (Phase 18): a tenant admin who
-    # guesses another org's node id must not be able to edit/publish/delete it.
-    node = get_node(
-        db, node_id, getattr(ctx, "organization_id", None)
-    )
+    # Ownership, not visibility (D-120): a tenant admin may see platform
+    # content but must not edit/publish/delete it. Tenant admins write their
+    # own rows; platform staff (no tenant) write the platform tree.
+    node = get_node(db, node_id, writable_by=getattr(ctx, "organization_id", None))
     if node is None:
         raise AppError(404, "not_found", "Node not found")
     if children_of(db, node.id):
         raise AppError(
-            409, "has_children",
+            409,
+            "has_children",
             "Cannot delete: this node has child nodes. Delete or move them first.",
         )
     if questions_in_node(db, node.id):
         raise AppError(
-            409, "has_questions",
+            409,
+            "has_questions",
             "Cannot delete: this node still contains questions.",
         )
     db.delete(node)  # hard delete — leaf with no content only
@@ -298,6 +301,7 @@ def delete_node(db: Session, admin: User, node_id: uuid.UUID, ctx) -> None:
 # ---------------------------------------------------------------------------
 # Questions
 # ---------------------------------------------------------------------------
+
 
 def _question_dict(q: Question) -> dict:
     return {
@@ -337,11 +341,10 @@ def create_question(
     source: str = "manual",
     ctx=None,
 ) -> Question:
-    # Scope the lookup to the caller's tenant (Phase 18): a tenant admin who
-    # guesses another org's node id must not be able to edit/publish/delete it.
-    node = get_node(
-        db, node_id, getattr(ctx, "organization_id", None)
-    )
+    # Ownership, not visibility (D-120): a tenant admin may see platform
+    # content but must not edit/publish/delete it. Tenant admins write their
+    # own rows; platform staff (no tenant) write the platform tree.
+    node = get_node(db, node_id, writable_by=getattr(ctx, "organization_id", None))
     if node is None:
         raise AppError(404, "not_found", "Node not found")
     result = validate_question(
@@ -352,11 +355,14 @@ def create_question(
         tolerance_raw=tolerance_raw,
     )
     if not result.ok:
-        raise AppError(400, "validation_error", "Question is invalid",
-                       details=result.errors)
+        raise AppError(400, "validation_error", "Question is invalid", details=result.errors)
+    # D-121: the question inherits its owner from the node it lives in. Before
+    # this no owner was set at all, so a school's question became platform
+    # content: visible to, and writable by, every other school.
     question = Question(
         id=uuid7(),
         node_id=node.id,
+        organization_id=node.organization_id,
         type=qtype,
         statement=statement.strip(),
         answer=result.answer,
@@ -403,14 +409,15 @@ def update_question(
     marks: int,
     ctx,
 ) -> Question:
-    question = get_question(db, question_id)
+    question = get_question(
+        db, question_id, writable_by=getattr(ctx, "organization_id", None)
+    )
     if question is None:
         raise AppError(404, "not_found", "Question not found")
-    # Scope the lookup to the caller's tenant (Phase 18): a tenant admin who
-    # guesses another org's node id must not be able to edit/publish/delete it.
-    node = get_node(
-        db, node_id, getattr(ctx, "organization_id", None)
-    )
+    # Ownership, not visibility (D-120): a tenant admin may see platform
+    # content but must not edit/publish/delete it. Tenant admins write their
+    # own rows; platform staff (no tenant) write the platform tree.
+    node = get_node(db, node_id, writable_by=getattr(ctx, "organization_id", None))
     if node is None:
         raise AppError(404, "not_found", "Node not found")
     result = validate_question(
@@ -421,8 +428,7 @@ def update_question(
         tolerance_raw=tolerance_raw,
     )
     if not result.ok:
-        raise AppError(400, "validation_error", "Question is invalid",
-                       details=result.errors)
+        raise AppError(400, "validation_error", "Question is invalid", details=result.errors)
 
     question.node_id = node.id
     question.type = qtype
@@ -463,7 +469,9 @@ def set_question_status(
 ) -> Question:
     if status not in ("draft", "published"):
         raise AppError(400, "invalid_status", "Status must be draft or published")
-    question = get_question(db, question_id)
+    question = get_question(
+        db, question_id, writable_by=getattr(ctx, "organization_id", None)
+    )
     if question is None:
         raise AppError(404, "not_found", "Question not found")
     if status == "published":
@@ -498,7 +506,9 @@ def set_question_status(
 
 
 def delete_question(db: Session, admin: User, question_id: uuid.UUID, ctx) -> None:
-    question = get_question(db, question_id)
+    question = get_question(
+        db, question_id, writable_by=getattr(ctx, "organization_id", None)
+    )
     if question is None:
         raise AppError(404, "not_found", "Question not found")
     statement = question.statement
@@ -516,10 +526,10 @@ def delete_question(db: Session, admin: User, question_id: uuid.UUID, ctx) -> No
     )
 
 
-def duplicate_question(
-    db: Session, admin: User, question_id: uuid.UUID, ctx
-) -> Question:
-    question = get_question(db, question_id)
+def duplicate_question(db: Session, admin: User, question_id: uuid.UUID, ctx) -> Question:
+    question = get_question(
+        db, question_id, writable_by=getattr(ctx, "organization_id", None)
+    )
     if question is None:
         raise AppError(404, "not_found", "Question not found")
     copy = Question(
@@ -559,8 +569,17 @@ def duplicate_question(
 # ---------------------------------------------------------------------------
 
 IMPORT_COLUMNS = [
-    "node_path", "type", "statement", "answer", "options",
-    "explanation", "hint", "difficulty", "time_limit_seconds", "marks", "tolerance",
+    "node_path",
+    "type",
+    "statement",
+    "answer",
+    "options",
+    "explanation",
+    "hint",
+    "difficulty",
+    "time_limit_seconds",
+    "marks",
+    "tolerance",
 ]
 
 
@@ -652,19 +671,22 @@ def parse_csv_upload(content: bytes) -> list[dict]:
     if reader.fieldnames is None:
         raise AppError(400, "invalid_file", "CSV has no header row")
     missing = [
-        c for c in ("node_path", "type", "statement", "answer")
+        c
+        for c in ("node_path", "type", "statement", "answer")
         if c not in [f.strip() for f in reader.fieldnames]
     ]
     if missing:
         raise AppError(
-            400, "invalid_file",
+            400,
+            "invalid_file",
             f"CSV missing required columns: {', '.join(missing)}",
         )
     rows: list[dict] = []
     for row in reader:
         if None in row:
             raise AppError(
-                400, "invalid_file",
+                400,
+                "invalid_file",
                 f"CSV row {reader.line_num} has more fields than the header",
             )
         rows.append({(k or "").strip(): (v or "") for k, v in row.items()})
@@ -690,7 +712,8 @@ def parse_xlsx_upload(content: bytes) -> list[dict]:
         fieldnames = [str(h).strip() if h is not None else "" for h in header]
         if not all(c in fieldnames for c in ("node_path", "type", "statement", "answer")):
             raise AppError(
-                400, "invalid_file",
+                400,
+                "invalid_file",
                 "Excel missing required columns: node_path, type, statement, answer",
             )
         result = []

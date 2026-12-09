@@ -30,6 +30,9 @@ class FakeTransport implements SyncTransport {
   /// Tenant declared on each POST, in order (D-110).
   final List<String?> batchOrgs = [];
 
+  /// Tenants whose batch the server refuses with 403 (D-111).
+  final Set<String> forbiddenOrgs = <String>{};
+
   @override
   Future<Map<String, dynamic>> postEvents(
     List<Map<String, dynamic>> events,
@@ -38,6 +41,15 @@ class FakeTransport implements SyncTransport {
   }) async {
     postCalls += 1; // count ATTEMPTS, not successes
     batchOrgs.add(organizationId);
+    if (forbiddenOrgs.contains(organizationId)) {
+      // The shape the server actually returns (see _batch_context): a whole
+      // batch refused, not per-event results.
+      throw const AppException(
+        'forbidden',
+        'You are not a member of this organization',
+        statusCode: 403,
+      );
+    }
     if (failNetwork) {
       throw const AppException(
         'network',
@@ -306,6 +318,87 @@ void _d110Tests() {
       expect(transport.batches, hasLength(2));
       // Both rows cleared, not just the first tenant's.
       expect(await db.select(db.syncQueue).get(), isEmpty);
+    });
+
+    test('one refused tenant does not stop the other tenant draining',
+        () async {
+      // The user has work queued in two schools and is removed from A.
+      final storage = _FakeTokenStorage('org-A');
+      final engine =
+          SyncEngine(db: db, transport: transport, storage: storage);
+      transport.failNetwork = true;
+
+      await engine.enqueue(type: 'ATTEMPT', payload: {'x': 1});
+      await pumpEventQueue();
+      storage.org = 'org-B';
+      await engine.enqueue(type: 'ATTEMPT', payload: {'x': 2});
+      await pumpEventQueue();
+
+      transport
+        ..failNetwork = false
+        ..forbiddenOrgs.add('org-A');
+
+      await engine.drain(force: true);
+      await pumpEventQueue();
+
+      final left = await db.select(db.syncQueue).get();
+      // B's event went through and is gone.
+      expect(left.map((r) => r.organizationId), ['org-A']);
+      // A's event is parked with its reason, NOT quarantined: a re-invite must
+      // still be able to send it.
+      expect(left.single.status, 'blocked');
+      expect(left.single.lastError, contains('no longer a member'));
+      expect(engine.blockedCount, 1);
+      expect(engine.pendingCount, 0);
+
+      // Both tenants were actually attempted — the point of the fix is that B
+      // was not skipped, not merely that A errored.
+      expect(transport.batchOrgs, containsAll(['org-A', 'org-B']));
+    });
+
+    test('a forced sync retries work a tenant refused', () async {
+      final storage = _FakeTokenStorage('org-A');
+      final engine =
+          SyncEngine(db: db, transport: transport, storage: storage);
+      transport.failNetwork = true;
+      await engine.enqueue(type: 'ATTEMPT', payload: {'x': 1});
+      await pumpEventQueue();
+
+      transport.failNetwork = false;
+      transport.forbiddenOrgs.add('org-A');
+      await engine.drain(force: true);
+      await pumpEventQueue();
+      expect((await db.select(db.syncQueue).get()).single.status, 'blocked');
+
+      // Re-invited: the user is a member again and presses "Sync now".
+      transport.forbiddenOrgs.clear();
+      await engine.drain(force: true);
+      await pumpEventQueue();
+
+      expect(await db.select(db.syncQueue).get(), isEmpty);
+      expect(engine.blockedCount, 0);
+    });
+
+    test('a background drain does not spin on refused work', () async {
+      final storage = _FakeTokenStorage('org-A');
+      final engine =
+          SyncEngine(db: db, transport: transport, storage: storage);
+      transport.failNetwork = true;
+      await engine.enqueue(type: 'ATTEMPT', payload: {'x': 1});
+      await pumpEventQueue();
+
+      transport
+        ..failNetwork = false
+        ..forbiddenOrgs.add('org-A');
+      await engine.drain(force: true);
+      await pumpEventQueue();
+      final callsAfterRefusal = transport.postCalls;
+
+      // An unforced drain must leave it alone. Re-posting a batch the server
+      // keeps refusing would be a 403 on every app resume.
+      await engine.drain();
+      await pumpEventQueue();
+      expect(transport.postCalls, callsAfterRefusal);
     });
   });
 }

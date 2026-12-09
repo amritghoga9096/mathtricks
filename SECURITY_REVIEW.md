@@ -375,3 +375,16 @@ the harm is loss and misattribution of the user's own work.
 they keep the previous (header) behaviour by design, and remain exposed to the
 same switch-window loss until they upgrade. Nothing server-side can distinguish
 "wrong tenant" from "not found" on their behalf without guessing.
+
+### D-111 — an unrelated refusal stopped a school's sync (functional gap)
+
+D-110 introduced per-tenant batches; D-111 is the failure mode those batches
+created. A user removed from school A kept work queued for A, and A's `403`
+aborted the whole drain — school B's batch was never posted, the changes feed
+never ran, and the engine reported "offline" while online. Nothing leaked: the
+server refuses correctly. The harm was an indefinite stall of *valid* work plus
+a status that pointed the user at the wrong problem. Refused groups are now
+parked as `blocked` with the reason, retried only by an explicit sync, and
+counted separately so the client can say "could not be sent" rather than
+"pending" forever — and so a local session is never marked `synced` for answers
+the server never took.

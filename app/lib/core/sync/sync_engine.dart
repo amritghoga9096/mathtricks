@@ -45,6 +45,7 @@ class SyncEngine extends ChangeNotifier {
   DateTime? _nextAttempt;
   DateTime? lastSyncAt;
   int pendingCount = 0;
+  int blockedCount = 0;
 
   bool? get isOnline => _lastOnline;
   int get failures => _failures;
@@ -104,6 +105,15 @@ class SyncEngine extends ChangeNotifier {
             ..where((t) => t.status.equals('in_flight')))
           .write(const SyncQueueCompanion(status: Value('pending')));
 
+      // An explicit "Sync now" also retries work parked because a tenant
+      // refused it (D-111) — the user pressing the button is the one signal we
+      // have that something may have changed, e.g. they were re-invited.
+      if (force) {
+        await (db.update(db.syncQueue)
+              ..where((t) => t.status.equals('blocked')))
+            .write(const SyncQueueCompanion(status: Value('pending')));
+      }
+
       final rows = await (db.select(db.syncQueue)
             ..where((t) => t.status.equals('pending'))
             ..orderBy([(t) => OrderingTerm.asc(t.seq)])
@@ -133,12 +143,22 @@ class SyncEngine extends ChangeNotifier {
                 'payload': jsonDecode(row.payload),
               },
           ];
-          final body = await transport.postEvents(
-            events,
-            deviceId,
-            organizationId: entry.key,
-          );
-          await _applyResults(entry.value, body['results']);
+          try {
+            final body = await transport.postEvents(
+              events,
+              deviceId,
+              organizationId: entry.key,
+            );
+            await _applyResults(entry.value, body['results']);
+          } on AppException catch (error) {
+            // One tenant's batch failing must not abort the others (D-111).
+            // A user can hold work queued in two schools and be removed from
+            // one of them; before this, that group's 403 skipped the rest of
+            // the drain, including the changes feed, and the unaffected school
+            // stayed pending indefinitely.
+            if (error.code == 'network') rethrow; // offline: nothing will work
+            _skipGroup(entry.value, error);
+          }
         }
       }
 
@@ -163,6 +183,32 @@ class SyncEngine extends ChangeNotifier {
       await loadStatus();
       notifyListeners();
     }
+  }
+
+  /// Park a whole tenant's group after the server refused the batch (D-111).
+  ///
+  /// Deliberately *not* `rejected`: that status means "this event is bad, never
+  /// send it again" (§5), and these events are fine — the caller has simply
+  /// stopped being allowed to act in that school. Quarantining them would
+  /// destroy work that a re-invite, or support, could still recover, which is
+  /// the exact loss D-110 was raised to stop.
+  ///
+  /// `blocked` rather than leaving them `pending`, because pending rows are
+  /// picked up by every drain forever: the batch would be retried and refused
+  /// on each sync, and the home screen would show "N events pending" with no
+  /// explanation. Blocked rows leave the normal selection and get their own
+  /// count. A forced sync (the "Sync now" button) puts them back, so recovery
+  /// after a re-invite is something the user can actually do.
+  Future<void> _skipGroup(List<SyncQueueData> rows, AppException error) async {
+    final reason = error.code == 'forbidden'
+        ? 'no longer a member of this school — this work could not be sent'
+        : '${error.code}: ${error.message}';
+    await (db.update(db.syncQueue)
+          ..where((t) => t.eventId.isIn([for (final row in rows) row.eventId])))
+        .write(SyncQueueCompanion(
+      status: const Value('blocked'),
+      lastError: Value(reason),
+    ));
   }
 
   Future<void> _applyResults(
@@ -204,8 +250,12 @@ class SyncEngine extends ChangeNotifier {
   /// A local (offline) session is confirmed once none of its ATTEMPT
   /// events remain in the queue.
   Future<void> _markSyncedLocalSessions() async {
+    // `blocked` counts as still-open (D-111): the answers were never accepted,
+    // so a local session must not be relabelled `synced`. Otherwise the app
+    // would show "saved" for work the server refused — the same silent success
+    // this phase exists to remove.
     final remaining = await (db.select(db.syncQueue)
-          ..where((t) => t.status.isIn(['pending', 'in_flight'])))
+          ..where((t) => t.status.isIn(['pending', 'in_flight', 'blocked'])))
         .get();
     final openBlobs = [for (final row in remaining) row.payload];
 
@@ -242,6 +292,12 @@ class SyncEngine extends ChangeNotifier {
   Future<void> loadStatus() async {
     pendingCount = await (db.select(db.syncQueue)
           ..where((t) => t.status.isIn(['pending', 'in_flight'])))
+        .get()
+        .then((rows) => rows.length);
+    // Work the server refused for a tenant-wide reason (D-111) — separate from
+    // pending so the UI can say "couldn't send" instead of "still sending".
+    blockedCount = await (db.select(db.syncQueue)
+          ..where((t) => t.status.equals('blocked')))
         .get()
         .then((rows) => rows.length);
     final raw = await _pref(_prefLastSync);

@@ -2964,3 +2964,75 @@ kind that `flutter test` would not have caught:
 The general lesson, already recorded for the Python probes: an assertion that
 can be satisfied by the setup is not a test. `flutter test` cannot tell me
 whether an assertion is the *right* one — that has to be read.
+
+---
+
+## D-111 — One school refusing a batch aborted the whole drain (Phase 24)
+
+**D-110's fix created the reachable state for this one**, which is why it is
+recorded straight after it rather than as a separate sweep.
+
+D-110 made each queued event carry its tenant and made the drain post **one
+batch per tenant**. Before that, a batch could not be refused for a
+tenant-membership reason at all: there was one tenant, the header's, and the
+user had to belong to it to get that far. So the new loop met a new failure —
+and it met it outside any per-group guard.
+
+The case is ordinary: a student has work queued in two schools, and loses their
+place in one (removed by a teacher, or the school stops paying). Probe:
+
+```
+still a member of A, declare A : ('200', 'processed', None)
+still a member of A, declare B : ('200', 'processed', None)
+REMOVED from A,  declare A : ('HTTP', 403, 'forbidden')     <- queued work in A
+REMOVED from A,  declare B : ('200', 'processed', None)     <- B is fine
+```
+
+The server is right to refuse 403 — the user genuinely is not a member. The
+fault is entirely in `drain`, whose group loop sat inside one `try` that wrapped
+the *whole* drain:
+
+1. A's 403 threw out of the loop, so **B's batch was never posted** despite B
+   being perfectly valid. Work for a school the user still belongs to stalled
+   behind an unrelated refusal.
+2. `getChanges` never ran either, so the changes feed stopped for that drain.
+3. The exception was not `network`, so it took the `_backoff()` path — the
+   engine reported **"offline"** (the home screen says "Offline — will sync when
+   back online") when the device was online, and backed off to 5 minutes.
+4. Nothing distinguished the state, so the same batch was retried on every
+   resume, refused 403 again, forever.
+
+**The fix, and the judgement in it.** Each tenant's group now has its own
+`try`; a non-network refusal parks *that group only* and the drain continues.
+`network` still rethrows, because when the transport is down nothing will work
+and backing off is correct.
+
+The refusal is recorded as a new status, **`blocked`**, not `rejected`:
+
+* `rejected` means "this event is bad, never send it again" (§5). Quarantining
+  here would destroy recoverable work — a re-invite makes it sendable again —
+  and silently losing the student's practice is precisely what D-110 was raised
+  to stop. Recreating that loss one commit later, for a better reason, would
+  still be the same bug.
+* `pending` would be wrong the other way: it is re-selected by every drain, so
+  the 403 loop above would remain, just without the abort.
+* `blocked` leaves the normal selection, gets its own `blockedCount`, and is put
+  back to `pending` by an explicit forced sync — the "Sync now" button is the
+  one signal available that the situation may have changed.
+
+Two follow-on decisions that keep the status honest: `blocked` counts as
+*still open* in `_markSyncedLocalSessions` (a local session must not be labelled
+`synced` for answers the server never accepted), and the home indicator gains a
+"could not be sent" state after "pending" — saying "pending" forever would be a
+lie, and saying nothing would be the silent loss again.
+
+**Verification status.** The server half is thin here — the 403 is correct
+behaviour and needed no change; the defect is client-side. Three Dart tests
+cover it (a refused tenant does not stop the other; a forced sync retries
+blocked work; an unforced drain does not spin on it), and **none of them have
+been executed**: there is no Dart toolchain in this sandbox. I wrote a reverted
+copy of the engine and confirmed it compiles nothing at all here, so I am not
+claiming a discriminating run the way the Python defects have. The tests were
+written to fail on the old shape by construction — without the guard, B is never
+posted and no row can reach `blocked` — but that argument is reasoning, not a
+green result, and it must be confirmed with `flutter test` locally.

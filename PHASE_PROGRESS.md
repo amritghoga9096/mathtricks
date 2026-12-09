@@ -1438,6 +1438,7 @@ admin editor so copy ships without a deploy.
 | D-109 | A crash mid-send left the outbox row `sending` forever — verification/reset mail lost silently; stale claims now requeued (352 passed) | ✅ Verified |
 | D-108b | Tenant-switcher page moved from concatenated HTML to a Jinja template — removes the class, not just the instance (354 passed) | ✅ Verified |
 | D-110 | A queue drained after a tenant switch posted a school's events under the wrong tenant — quarantined and silently lost; tenant now stamped at enqueue (server: 359 passed; **client unverified — needs local `flutter test`**) | ⚠️ Server verified, client pending |
+| D-111 | One tenant's 403 aborted the entire drain (other tenant's batch + changes feed never sent) and was misreported as offline; groups now fail independently into a `blocked` state that a forced sync retries (**client only, unverified — needs local `flutter test`**) | ⚠️ Client pending |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

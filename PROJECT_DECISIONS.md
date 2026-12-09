@@ -2832,3 +2832,46 @@ not re-sent, and a failing sender still leaves the row retryable — the three
 ways a recovery mechanism can do more harm than the bug it fixes.
 
 Backend 347 → 352 passed, ruff clean.
+
+### D-108 follow-up — removing the pattern, not just the instance
+
+D-108 fixed the stored XSS by escaping three interpolations in a page that was
+built with f-strings. That is the wrong altitude, and the decision recorded it as
+such. Done properly now: `switch_org.html` is a Jinja template extending the
+shared admin layout, and the router returns
+`templates.TemplateResponse(...)` like every other admin page. The hand-built
+HTML is deleted, so there is no longer a route in the admin panel where
+autoescaping does not apply.
+
+**Why this matters more than it looks.** The escaped version and the templated
+version behave identically today. The difference is what happens next: an
+escaped string is safe only until someone adds a fourth interpolation and forgets
+the `html.escape` call, and the code gives no hint that it was ever needed. A
+template makes safety the default — the reviewer of a future edit sees
+`{{ org.name }}` and nothing about it looks dangerous, because it is not.
+
+**Two guards, at two different levels:**
+
+* `test_the_fallback_is_rendered_through_the_template_engine` asserts behaviour
+  only the template path produces (`<!doctype html>`, the shared nav), so a
+  regression to concatenation fails.
+* `test_no_admin_module_builds_html_by_concatenation` greps the whole
+  `app/modules` tree for `HTMLResponse(f"` and friends. It cannot prove a new
+  page is safe; it proves nobody reintroduced the pattern that made escaping
+  opt-in.
+
+The grep guard is deliberately crude — a determined author could evade it. That
+is fine: it is there to catch the *accidental* reintroduction, which is how
+D-108 happened, not to defeat someone trying to bypass it.
+
+**Also verified in this pass, and left alone:** the roles matrix
+(`/admin/roles`, `POST /admin/roles/{id}/permissions`) rewrites *global* role
+permissions with no tenant scoping — which looked like a privilege-escalation
+path. Probed it: `settings.manage` is held only by the platform roles in the 0002
+seed, so an `org_owner` gets 403 and no change is written. The missing scoping is
+real but currently unreachable, so it is recorded here rather than "fixed" with a
+guard that would be dead code today and untested by construction. If a future
+release grants `settings.manage` to an org role, that decision has to come back
+to this paragraph.
+
+Backend 352 → 354 passed, ruff clean.

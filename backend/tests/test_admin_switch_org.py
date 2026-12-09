@@ -219,3 +219,53 @@ def test_switching_actually_changes_the_active_tenant(client):
         follow_redirects=False,
     )
     assert f"{ORG_COOKIE_NAME}=platform" in resp.headers["set-cookie"]
+
+
+def test_the_fallback_is_rendered_through_the_template_engine(client):
+    """Structural pin for the D-108 follow-up.
+
+    The XSS was fixed first by escaping three interpolations, which fixes that
+    instance. Rendering the page through Jinja fixes the class — there is no
+    longer a route in the admin panel that builds HTML by concatenation, so
+    there is no longer one page where autoescaping does not apply.
+
+    Asserted by *behaviour that only the template path produces*: the page now
+    extends the shared admin layout, which means it has the nav and the
+    switcher's styling rather than being a bare `<ul>`. A regression to
+    hand-built HTML would drop these.
+    """
+    email, first, _ = _admin_in_two_orgs()
+    _login(client, email, first)
+
+    resp = client.get("/admin/switch-org", follow_redirects=False)
+    assert resp.status_code == 200
+
+    # From base.html via {% extends %} — impossible for a concatenated string
+    # to produce by accident.
+    assert "<!doctype html>" in resp.text
+    assert "MathTricks" in resp.text
+    assert "Admin SaaS" in resp.text
+    # And the page still lists the platform option plus the real org.
+    assert "Platform view" in resp.text
+    assert str(first) in resp.text
+
+
+def test_no_admin_module_builds_html_by_concatenation():
+    """Grep-level guard, cheap enough to keep honest.
+
+    If a future route starts assembling HTML with f-strings again it becomes the
+    one page without autoescaping — exactly how D-108 happened. This does not
+    prove the new page is safe; it proves nobody reintroduced the pattern that
+    made escaping opt-in.
+    """
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "app" / "modules"
+    offenders = []
+    for path in root.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        # HTMLResponse(...) with an inline f-string/concatenated body.
+        for marker in ('HTMLResponse(\n        f"', 'HTMLResponse(f"', 'HTMLResponse(f\''):
+            if marker in text:
+                offenders.append(f"{path.relative_to(root)}: {marker!r}")
+    assert not offenders, f"hand-built HTML rendered directly: {offenders}"

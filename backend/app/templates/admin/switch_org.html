@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Switch organization{% endblock %}
+{% block content %}
+{#
+  The no-JS tenant switcher (D-108).
+
+  This page used to be built by string concatenation inside the router, which
+  made it the only admin page rendered without Jinja autoescaping — and the only
+  one where an organization name reached another admin's browser unescaped
+  (D-108, stored XSS). Rendering it through the template engine removes the
+  class of bug rather than escaping three call sites by hand.
+
+  It is also still not linked from anywhere: `base.html`'s switcher posts the
+  same form and works without JS via its <noscript> button. Kept because it is
+  the fallback for a client that cannot POST a <select>, and now correct if
+  anyone ever links it.
+#}
+<h1 class="text-2xl font-semibold mb-2">Switch organization</h1>
+<p class="text-sm text-slate-500 mb-6">
+  You are signed in to the admin panel. Choose which organization to work in;
+  only organizations you belong to are listed.
+</p>
+
+<section class="rounded-lg bg-white shadow p-4">
+  <div class="font-medium mb-3">Available</div>
+  <ul class="space-y-2">
+    <li>
+      <form method="post" action="/admin/switch-org">
+        <input type="hidden" name="org_id" value="platform">
+        <input type="hidden" name="next" value="{{ next_url }}">
+        <button class="w-full text-left rounded border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50">
+          Platform view
+        </button>
+      </form>
+    </li>
+    {% for org in orgs %}
+    <li>
+      <form method="post" action="/admin/switch-org">
+        <input type="hidden" name="org_id" value="{{ org.id }}">
+        <input type="hidden" name="next" value="{{ next_url }}">
+        <button class="w-full text-left rounded border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50">
+          {{ org.name }}
+        </button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% if not orgs %}
+  <p class="text-sm text-slate-500 mt-3">
+    You do not belong to any organization yet, so the platform view is the only
+    option.
+  </p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -8,11 +8,12 @@ re-validated on every single request by `resolve_admin_tenant`, so a stale or
 forged cookie can only ever fall back to the platform view, never widen access.
 """
 
-import html
 import uuid
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
+from starlette.templating import Jinja2Templates
 
 from app.core.config import get_settings
 from app.db.session import SessionLocal
@@ -24,6 +25,9 @@ from app.modules.admin.deps import (
 from app.modules.auth import repositories as repo
 
 router = APIRouter(tags=["admin-org-switch"])
+
+TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "admin"
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 
 def _org_cookie(value: str) -> dict:
@@ -120,27 +124,14 @@ def switch_org_form(
     finally:
         db.close()
 
-    # Escaped explicitly. This is the one admin page built by string
-    # concatenation instead of Jinja, and therefore the one page without
-    # autoescaping: an organization name is admin-supplied text that reaches
-    # every other admin's browser, so interpolating it raw is stored XSS
-    # (D-108). Entity-escape all three slots, not just the obvious one.
-    forms = "".join(
-        f'<li><form method="post" action="/admin/switch-org">'
-        f'<input type="hidden" name="org_id" value="{html.escape(str(o.id), quote=True)}">'
-        f'<input type="hidden" name="next" value="{html.escape(_safe_next(next), quote=True)}">'
-        f'<button>{html.escape(o.name)}</button></form></li>'
-        for o in orgs
+    # Rendered through Jinja like every other admin page (D-108 follow-up).
+    # It used to be built by string concatenation, which made it the one page
+    # without autoescaping — an organization name is admin-supplied text that
+    # reaches every other admin's browser, so raw interpolation there was
+    # stored XSS. Escaping three call sites fixed that instance; deleting the
+    # hand-built HTML fixes the class.
+    return templates.TemplateResponse(
+        request,
+        "switch_org.html",
+        {"orgs": orgs, "next_url": _safe_next(next)},
     )
-    body = (
-        "<!doctype html><meta charset='utf-8'><title>Switch organization</title>"
-        "<h1>Switch organization</h1><ul>"
-        '<li><form method="post" action="/admin/switch-org">'
-        '<input type="hidden" name="org_id" value="platform">'
-        f'<input type="hidden" name="next" value="{html.escape(_safe_next(next), quote=True)}">'
-        "<button>Platform view</button></form></li>"
-        f"{forms}</ul>"
-    )
-    from fastapi.responses import HTMLResponse
-
-    return HTMLResponse(body)

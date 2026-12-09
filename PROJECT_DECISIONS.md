@@ -4408,3 +4408,88 @@ stays visible, a school's own questions stay readable and answerable.
 audit so far. It is also the clearest illustration of why the earlier fixes were
 not enough on their own: D-121 fixed the admin pages and left the learner path,
 which is the one that hands out answers.
+
+---
+
+## D-135 — `users.view` and `org.manage` are tenant permissions; the pages treated them as platform ones
+
+**Found** by generalising D-134's sweep from `Question` to every model with an
+`organization_id` column. The three hits were `User` and `Organization`, and
+following them produced the largest cross-tenant surface in the audit.
+
+The mechanism is one sentence: `require_admin_permission("users.view")` asks
+whether the caller holds the permission **somewhere**. It does not ask *where*.
+The seeded roles map it as:
+
+```python
+"org_owner":  ["users.view", "users.manage", "content.manage", "analytics.view", "org.manage"],
+"org_admin":  ["users.view", "content.manage", "analytics.view"],
+"teacher":    ["users.view", "content.manage"],
+```
+
+So a school admin holds `users.view` and a school owner holds `users.manage` and
+`org.manage` — and every page behind those permissions queried the whole product.
+Verified as a plain school owner/admin, no platform role:
+
+```
+GET  /admin/users                                  -> 200, other schools' emails + names
+GET  /admin/users?q=<their email>                  -> their row
+GET  /admin/users/<other school's user>            -> 200
+POST /admin/users/<other school's user>/suspend    -> 303, status = suspended
+GET  /admin/                                        -> dashboard "recent users" is product-wide
+GET  /admin/orgs                                   -> 200, every school's name + member count
+POST /admin/orgs                                   -> 303, created a brand-new organization
+```
+
+The suspend is the sharp end: it also calls `revoke_all_for_user`, so a school
+owner could end every session of any account in the product. That is a
+cross-tenant denial of service, not just disclosure.
+
+`/admin/orgs/<id>` and the org write routes have carried `_assert_acting_org`
+since D-107 — the check existed, it had simply never been applied to the *list*,
+or to the user surface, which lives in a different module.
+
+**Fix.** A new `app/modules/admin/scope.py` answers the second question:
+
+- `visible_user_ids(db, org)` — user ids sharing a tenant with the caller, or
+  `None` for platform staff.
+- `visible_org_ids(db, org)` — exactly the caller's own organization, or `None`.
+- `POST /admin/orgs` is platform-only: creating an organization is not "editing
+  my tenant", it is adding a tenant.
+
+`None` means "no filter" everywhere, matching the repositories' existing
+`organization_id is None` convention, so an empty tenant cannot be mistaken for a
+silent privilege drop.
+
+`visible_user_ids` reads **both** `User.organization_id` and `OrgMember`: they are
+written at different times (account creation vs joining) and a filter on one of
+them hides colleagues from their own admin. That is the failure mode that makes
+people stop trusting the page, and the tests caught it: the first version used
+`OrgMember` only and a colleague created by the fixture was invisible.
+
+**Tests** (`tests/test_user_org_scope.py`, 11). Includes a sweep that fails any
+`select(User)` / `select(Organization)` outside a repository, the scope helper and
+the acting-org check that carries no scope.
+
+**Discrimination** (reverted to the merge commit `0c52e0c`):
+
+| test | before | after |
+|---|---|---|
+| users page does not list another school's users | FAIL | pass |
+| user search cannot find another school's user | FAIL | pass |
+| dashboard does not show another school's users | FAIL | pass |
+| user detail is 404 for another school's user | FAIL (200) | pass |
+| a tenant owner cannot suspend another school's user | FAIL (suspended) | pass |
+| orgs page does not list other schools | FAIL | pass |
+| a tenant owner cannot create an organization | FAIL (created) | pass |
+| no admin page queries users/orgs without a scope (sweep) | FAIL, 4 sites | pass |
+| a school admin still sees its own users | pass | pass |
+| platform staff still see everything | pass | pass |
+| `visible_user_ids` is exactly my tenant's | pass | pass |
+
+**Verified:** 463 passed on both database shapes, ruff clean.
+
+**Pattern count: twenty-four.** The generalised sweep is what found this — the
+same instrument that found D-129 and D-131, pointed at a different model. The
+audit's own tools are now doing the finding, which is the only way the list stops
+depending on my attention.

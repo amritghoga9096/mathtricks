@@ -1416,6 +1416,8 @@ admin editor so copy ships without a deploy.
 | D-086 | Restore rehearsal scripted + verified (dump→restore→RLS/indexes→counts) | ✅ Verified |
 | D-087 | Production startup guard refuses BYPASSRLS role / missing policies (243 passed) | ✅ Implemented |
 | D-088 | CI: backend (lint/test/migrations round trip) + Flutter (analyze/test) | ✅ Implemented |
+| D-089 | Prod compose + NOBYPASSRLS app role (D-087 item closed with evidence) | ✅ Verified |
+| D-090 | Prod nginx (TLS/HSTS/rate zones) + 12 posture tests, mutation-checked | ✅ Verified |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

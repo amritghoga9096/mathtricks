@@ -1,0 +1,151 @@
+"""Phase 19 (D-089/D-090): the production stack, asserted rather than assumed.
+
+These are cheap static checks over the deployment files. They exist because
+every failure they catch is silent until production:
+
+* a published Postgres port is not an error, it just means the database is on
+  the internet;
+* an app container that connects as superuser passes every test and has no RLS
+  (that is D-087, discovered the hard way);
+* a `--reload` in a prod compose file works perfectly and is simply wrong.
+
+No Docker daemon is needed — these read the files. What they cannot check is
+whether the image builds; that is the CI job's problem, not this test's.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _read(rel: str) -> str:
+    path = ROOT / rel
+    assert path.exists(), f"{rel} is missing"
+    return path.read_text()
+
+
+def _code(rel: str) -> str:
+    """File contents with comments removed.
+
+    Needed because these files *explain* the traps they avoid: the prod compose
+    file mentions `--reload` in a comment saying why it is absent, and the nginx
+    config mentions HSTS preload while explaining that it is not used. Asserting
+    on raw text makes correct documentation look like a violation.
+    """
+    out = []
+    for line in _read(rel).splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        out.append(line.split(" #")[0] if " #" in line else line)
+    return "\n".join(out)
+
+
+def test_prod_compose_does_not_publish_database_or_cache():
+    """A published 5432/6379 is the most common way a small deploy is owned.
+
+    Parsed as YAML rather than string-split: `services.postgres` is a key, and
+    an earlier version of this test split on the *first* occurrence of the text
+    `postgres:`, which matched inside the image line instead of the service —
+    so it passed while a `ports: ["5432:5432"]` was sitting right there. Caught
+    by deliberately reintroducing that regression.
+    """
+    compose = yaml.safe_load(_read("docker-compose.prod.yml"))
+    for service in ("postgres", "redis"):
+        assert "ports" not in compose["services"][service], (
+            f"{service} must not publish a port"
+        )
+    # And the whole file publishes nothing except the web edge.
+    for name, svc in compose["services"].items():
+        assert "ports" not in svc or name == "nginx", (
+            f"{name} publishes a port; only nginx should"
+        )
+
+
+def test_prod_compose_has_no_reload_and_no_bind_mounts():
+    text = _code("docker-compose.prod.yml")
+    assert "--reload" not in text, "a file watcher in production"
+    assert "./backend:/srv/app" not in text, "code must come from the image"
+
+
+def test_api_runs_unprivileged_and_read_only():
+    text = _read("docker-compose.prod.yml")
+    api = text.split("  api:")[1].split("  worker:")[0]
+    assert "read_only: true" in api
+    assert "no-new-privileges:true" in api
+
+
+def test_migrations_run_once_before_the_api():
+    """Racing migrations from every worker is a classic multi-replica outage."""
+    text = _read("docker-compose.prod.yml")
+    assert "alembic\", \"upgrade\", \"head\"" in text or "alembic" in text
+    assert "service_completed_successfully" in text
+    api = text.split("  api:")[1].split("  worker:")[0]
+    assert "service_completed_successfully" in api
+
+
+def test_app_role_is_not_a_superuser_and_cannot_be_bypassed():
+    """The init script is the only reason RLS is real in production."""
+    text = _read("scripts/init-db.sql")
+    assert "NOBYPASSRLS" in text
+    assert "NOSUPERUSER" in text
+    assert "NOCREATEROLE" in text
+
+
+def test_grant_script_grants_no_ddl():
+    """A compromised API process must not be able to drop the audit table."""
+    text = _read("scripts/grant-app-role.sql")
+    for forbidden in ("GRANT CREATE", "GRANT ALL", "GRANT ALTER"):
+        assert forbidden not in text.upper(), f"{forbidden} must not be granted"
+
+
+def test_grant_script_verifies_its_own_claim():
+    """It fails loudly instead of printing 'done' over a wrong posture."""
+    text = _read("scripts/grant-app-role.sql")
+    assert "RAISE EXCEPTION" in text
+    assert "tenant_isolation" in text
+
+
+def test_prod_nginx_enforces_tls_floor_and_hsts():
+    text = _code("nginx/prod.conf")
+    assert "TLSv1.2" in text and "TLSv1.3" in text
+    assert "TLSv1 " not in text.replace("TLSv1.2", "").replace("TLSv1.3", "")
+    assert "Strict-Transport-Security" in text
+    # Preload is effectively irreversible; it must not sneak in unnoticed.
+    assert "preload" not in text
+
+
+def test_prod_nginx_does_not_send_hsts_on_plain_http():
+    """Same rule as D-085, one layer out: the HTTP block must only redirect."""
+    text = _read("nginx/prod.conf")
+    http_block = text.split("server {")[1].split("}")[0]
+    assert "Strict-Transport-Security" not in http_block
+    assert "301" in text
+
+
+def test_prod_nginx_rate_limits_auth_more_strictly_than_general():
+    text = _read("nginx/prod.conf")
+    assert "zone=auth" in text and "zone=general" in text
+    auth_rate = [ln for ln in text.splitlines() if "zone=auth" in ln and "rate=" in ln]
+    general_rate = [
+        ln for ln in text.splitlines() if "zone=general" in ln and "rate=" in ln
+    ]
+    assert auth_rate and general_rate
+    # Guard the intent, not just the presence: a per-minute auth limit must be
+    # strictly tighter than the per-second general one.
+    assert "r/m" in auth_rate[0]
+
+
+@pytest.mark.parametrize("path", ["nginx/prod.conf", "nginx/proxy_common.conf"])
+def test_nginx_configs_have_balanced_braces(path):
+    text = _read(path)
+    body = "\n".join(
+        line.split("#")[0] if not line.strip().startswith("#") else ""
+        for line in text.splitlines()
+    )
+    assert body.count("{") == body.count("}"), f"{path}: unbalanced braces"

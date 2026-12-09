@@ -1780,3 +1780,76 @@ the sandbox DB and got back 38 tables and 12 policies.
 workflows themselves are unproven until the first run. What I verified is the
 content of each step, not that GitHub runs them. If a job fails on first run the
 fix belongs in the workflow, not in a deleted job.
+
+### D-089 — PRODUCTION STACK, AND D-087'S OPEN ITEM ACTUALLY CLOSED
+`docker-compose.yml` was a development file: `--reload`, bind-mounted source,
+Postgres and Redis published on the host, and the app connecting as
+`mathtricks` — which is the **owner** of every table. D-087 said production must
+not connect as a role RLS is bypassed for; that was a recommendation. This makes
+it real.
+
+**`docker-compose.prod.yml`** differences, each one a specific failure:
+| change | what it prevents |
+|--------|------------------|
+| no `--reload`, image-shipped code | the running code being whatever is on disk |
+| Postgres/Redis on an `internal` network | the most common way a small deploy is owned |
+| `read_only: true`, `no-new-privileges` | the API writing to its own filesystem |
+| `migrate` as a one-shot job | every worker racing to migrate on deploy |
+| no `DOCS_ENABLED` | an admin API with a public Swagger page |
+
+**The important part is the role split.** `scripts/init-db.sql` creates
+`mathtricks_app` as `NOSUPERUSER NOCREATEROLE NOINHERIT NOBYPASSRLS` and the
+API connects as it. `scripts/grant-app-role.sql` grants row access only — no
+`CREATE`, no `ALTER`, no `DROP` — then **verifies its own claim** and raises if
+the role is superuser, bypasses RLS, or the 12 policies are missing.
+
+**Run for real, not read.** Against a freshly created database:
+```
+NOTICE:  app role OK: superuser=f, bypassrls=f, policies=12
+mathtricks_app|f|f|f        -- rolsuper, rolbypassrls, rolcreaterole
+ERROR:  permission denied for schema public     -- DDL attempt, correctly refused
+ count 0                                         -- row reads still work
+```
+So the app can read and write rows and cannot reshape the schema, and the 12
+`tenant_isolation` policies apply to it. That is D-087 §5 item 1 closed with
+evidence instead of a note.
+
+Also fixed a bug in my own verification path: the first `grant-app-role.sql` run
+failed with "no policies" because I had migrated a throwaway database that was
+gone by the next command — every Python process in this sandbox boots its own
+`pgserver`. Re-ran against the persistent instance and got 12.
+
+### D-090 — PRODUCTION NGINX: THE EDGE HALF OF THE POSTURE
+`nginx/dev.conf` proxies everything with no TLS, no limits, no size cap.
+`nginx/prod.conf` + `proxy_common.conf`:
+* TLS 1.2 floor (1.0/1.1 are dead), **HSTS one year without `preload`** —
+  preload is effectively irreversible for a domain and should not happen on day
+  one.
+* `X-Forwarded-Proto` set properly, which the app reads to decide whether to
+  send HSTS (D-085) and to build absolute URLs in password-reset emails. Getting
+  this wrong produces reset links pointing at `http://`, which is the kind of
+  bug that only shows up in production.
+* **Separate rate-limit zones for auth (`5r/m`) and general (`20r/s`).** One
+  shared zone means a burst of legitimate browsing locks people out of login,
+  and the resulting ticket looks like a bug in the login code. `burst=10 nodelay`
+  lets a human fix a typo while throttling a script.
+* ACME challenge stays reachable on HTTP; everything else is a 301.
+
+**`tests/test_deployment_posture.py` (12)** pins all of it — including two
+things that look like pedantry and are not:
+* The nginx HTTP block must **not** carry HSTS (same rule as D-085, one layer
+  out).
+* `preload` must not appear in the TLS directives.
+
+**Two of those tests were wrong when written, and I only found out by trying to
+break them.** The port test string-split on the first occurrence of `postgres:`,
+which matches inside `image: postgres:18` — so it passed with
+`ports: ["5432:5432"]` sitting in the file. It parses YAML now, and
+re-introducing the published port makes it fail. The other one asserted on raw
+text, so a comment *explaining* that `--reload` is deliberately absent counted
+as a violation. Comments are stripped now.
+
+A test that has never failed is a test that has never been verified. These were
+checked by reintroducing the exact regressions they exist to catch.
+
+Backend 243 -> 255 passed, ruff clean.

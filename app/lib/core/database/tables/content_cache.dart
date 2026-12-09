@@ -5,6 +5,13 @@ import 'package:drift/drift.dart';
 class CachedNodes extends Table {
   TextColumn get id => text()();
 
+  /// Tenant this row was served for, null = platform (D-113).
+  ///
+  /// The cache used to be keyed by id alone, so school A's content stayed
+  /// readable after switching to school B and was served whenever the network
+  /// was down — a topic the user cannot otherwise reach.
+  TextColumn get organizationId => text().nullable()();
+
   /// Full node payload JSON (as served by /math/nodes/{id}).
   TextColumn get payload => text()();
 
@@ -19,6 +26,11 @@ class CachedQuestions extends Table {
   TextColumn get id => text()();
 
   TextColumn get nodeId => text()();
+
+  /// Tenant this row was served for, null = platform (D-113). Scoped reads
+  /// matter more here than on nodes: the payload carries the answer schema
+  /// used for offline adjudication.
+  TextColumn get organizationId => text().nullable()();
 
   /// Full question payload JSON (includes the answer schema — used
   /// for local verdicts while offline).

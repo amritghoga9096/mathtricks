@@ -3094,3 +3094,66 @@ should be `+91` with no drift warning.
 `_offlineBannerTests()`. Checked: it constructs no `AppDatabase`, so it produces
 no such warning, and I left it alone rather than tidying a file for symmetry —
 a test file changed for neatness is a test file that needs re-running.
+
+---
+
+## D-113 — the content cache was not scoped to a tenant (Phase 24)
+
+Found by asking the D-110 question of a different table: **which fact does this
+row not carry, that it is silently borrowing from the present?** The queue row
+was missing its tenant. `cached_nodes` and `cached_questions` are missing theirs
+too — they are keyed by content id alone, and content ids are only unique per
+tenant. Platform content is shared (`organization_id IS NULL`), but school A's
+topics and questions are A's.
+
+So, with the network down (the only time the cache is read as the primary
+source, not a fallback):
+
+1. In school A, browse a topic and practise it. A's nodes and questions are
+   cached, **including the answer schema** used for offline adjudication.
+2. Switch to school B. Online, B's tree is fetched and merged over the top of
+   A's (writes are upserts and nothing is deleted), so A's rows stay.
+3. Go offline inside B. `fetchTree`, `fetchNode` and `fetchQuestions` all fall
+   through to the cache, which has no tenant predicate — **A's topics and
+   questions are served inside B**, with A's answers attached.
+
+**What kind of defect this is.** Not a cross-tenant *leak*: it is the same user's
+own device, their own prior session, and every row was content the server had
+already shown them. It is a **tenant-scoping (functional) defect**: content from
+a school they are currently not in is presented as that school's content, which
+mis-attributes work and can put a student on material their current school does
+not assign. The answer schema being cached is what makes it more than a display
+staleness issue — a local verdict is computed from it.
+
+**Fix**, same shape as D-110: the cache records where a row came from.
+
+* `cached_nodes.organization_id` and `cached_questions.organization_id`
+  (schema **v4**), stamped from `TokenStorage.readActiveOrg()` **at fetch
+  time**.
+* Reads take `_belongs(column, org)` — the row's tenant, or platform (`NULL`),
+  which every tenant may see. This mirrors the server's `_visible_to`
+  (`ContentNode.organization_id IS NULL OR = org`), so the cache cannot become
+  more permissive than the API it mirrors.
+* The prune step (`questions removed server-side`) takes `_sameTenant`, so a
+  refresh inside B never deletes A's rows. Getting this one wrong would have
+  re-created the bug in the opposite direction — a cache that empties itself on
+  every tenant switch.
+* `NULL` from `storage == null` (tests, and the pre-upgrade case) means platform,
+  which is the narrower view, matching D-110's choice.
+
+**Migration note:** v4 leaves existing rows `NULL`, i.e. visible to everyone.
+That is a deliberate trade — content downloaded before this version keeps
+working rather than being declared foreign — and it means the sharing behaviour
+persists for already-cached rows until they are re-fetched online.
+
+**Verification:** five Dart tests in `app/test/content_cache_tenant_test.dart`,
+driving the real repository through a scripted `HttpClientAdapter` so the
+prune DELETE is the repository's own. **Not executed here** (no Dart toolchain);
+the fourth test is written specifically so that it fails if the prune is not
+scoped — it performs an online refresh that would delete A's row under the old
+code. Confirmation needed locally, exactly as with D-110/D-111.
+
+**Not changed, on purpose:** nothing clears the cache on logout or tenant
+switch. Deleting a student's downloaded content because they glanced at another
+school would be a worse bug than the one being fixed; scoping the reads is
+enough, and the rows stay available if they switch back.

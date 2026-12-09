@@ -8,6 +8,7 @@ import 'package:mathtricks_app/core/database/app_database.dart';
 import 'package:mathtricks_app/core/errors/app_exception.dart';
 import 'package:mathtricks_app/core/network/api_client.dart';
 import 'package:mathtricks_app/core/network/api_error.dart';
+import 'package:mathtricks_app/core/storage/token_storage.dart';
 import 'package:mathtricks_app/features/categories/domain/content_models.dart';
 import 'package:mathtricks_app/features/categories/domain/content_repository.dart';
 
@@ -16,10 +17,18 @@ import 'package:mathtricks_app/features/categories/domain/content_repository.dar
 /// online → fetch + cache; offline → serve cache, else typed
 /// `offline` error ("connect once to download").
 class ContentRepositoryImpl implements ContentRepository {
-  ContentRepositoryImpl({required this.api, required this.db});
+  ContentRepositoryImpl({required this.api, required this.db, this.storage});
 
   final ApiClient api;
   final AppDatabase db;
+
+  /// Source of the tenant a cached row belongs to (D-113). Same reasoning as
+  /// D-110's queue: the cache must record where content came from, not assume
+  /// it is whatever the device is looking at now. Null = platform content,
+  /// which every tenant can see, so it is shared rather than duplicated.
+  final TokenStorage? storage;
+
+  Future<String?> _tenant() => storage?.readActiveOrg() ?? Future.value(null);
 
   @override
   Future<List<ContentNodeModel>> fetchTree() async {
@@ -78,11 +87,13 @@ class ContentRepositoryImpl implements ContentRepository {
   // --- cache --------------------------------------------------------------
 
   Future<void> _cacheNodes(List<ContentNodeModel> roots) async {
+    final org = await _tenant();
     for (final root in roots) {
       await db.into(db.cachedNodes).insert(
             CachedNodesCompanion.insert(
               id: root.id,
               payload: jsonEncode(_nodeToJson(root)),
+              organizationId: Value(org),
             ),
             mode: InsertMode.replace,
           );
@@ -94,14 +105,27 @@ class ContentRepositoryImpl implements ContentRepository {
           CachedNodesCompanion.insert(
             id: id,
             payload: jsonEncode(payload),
+            organizationId: Value(await _tenant()),
           ),
           mode: InsertMode.replace,
         );
   }
 
+  /// A row belongs to [org] if it was served for it, or is platform content
+  /// (null), which every tenant may see (D-113). Anything cached for a
+  /// different school is not served — that is the whole point.
+  Expression<bool> _belongs(NullableTextColumn column, String? org) =>
+      org == null ? column.isNull() : column.isNull() | column.equals(org);
+
+  /// Delete condition matching [_belongs] exactly: scoped so refreshing one
+  /// tenant's node never prunes another tenant's rows.
+  Expression<bool> _sameTenant(NullableTextColumn column, String? org) =>
+      org == null ? column.isNull() : column.equals(org);
+
   Future<ContentNodeModel?> _cachedNode(String id) async {
+    final org = await _tenant();
     final row = await (db.select(db.cachedNodes)
-          ..where((t) => t.id.equals(id))
+          ..where((t) => t.id.equals(id) & _belongs(t.organizationId, org))
           ..limit(1))
         .getSingleOrNull();
     if (row == null) return null;
@@ -111,7 +135,10 @@ class ContentRepositoryImpl implements ContentRepository {
   }
 
   Future<List<ContentNodeModel>> _cachedTree() async {
-    final rows = await db.select(db.cachedNodes).get();
+    final org = await _tenant();
+    final rows = await (db.select(db.cachedNodes)
+          ..where((t) => _belongs(t.organizationId, org)))
+        .get();
     final roots = <ContentNodeModel>[];
     for (final row in rows) {
       final payload = jsonDecode(row.payload) as Map<String, dynamic>;
@@ -137,6 +164,7 @@ class ContentRepositoryImpl implements ContentRepository {
     List<dynamic> data,
     List<QuestionModel> questions,
   ) async {
+    final org = await _tenant();
     for (final raw in data) {
       if (raw is! Map<String, dynamic>) continue;
       final model = QuestionModel.fromJson(raw);
@@ -146,21 +174,26 @@ class ContentRepositoryImpl implements ContentRepository {
               nodeId: nodeId,
               payload: jsonEncode(raw),
               contentVersion: Value(model.contentVersion),
+              organizationId: Value(org),
             ),
             mode: InsertMode.replace,
           );
     }
-    // questions removed server-side no longer belong to this node
+    // questions removed server-side no longer belong to this node — scoped to
+    // this tenant, so refreshing school B does not prune school A's cache
+    // (D-113)
     await (db.delete(db.cachedQuestions)
           ..where((t) =>
               t.nodeId.equals(nodeId) &
+              _sameTenant(t.organizationId, org) &
               t.id.isNotIn([for (final q in questions) q.id])))
         .go();
   }
 
   Future<List<QuestionModel>> _cachedQuestions(String nodeId) async {
+    final org = await _tenant();
     final rows = await (db.select(db.cachedQuestions)
-          ..where((t) => t.nodeId.equals(nodeId))
+          ..where((t) => t.nodeId.equals(nodeId) & _belongs(t.organizationId, org))
           ..orderBy([(t) => OrderingTerm.asc(t.fetchedAt)]))
         .get();
     return [

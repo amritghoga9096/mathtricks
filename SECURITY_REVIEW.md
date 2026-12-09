@@ -420,3 +420,19 @@ inside another school. No escalation: nothing is writable through these paths.
 Note the difference from D-114, which disclosed foreign *titles*. A wrong number
 in the place a right number belongs is harder to notice and harder to file as a
 bug, which is why it is rated higher despite leaking nothing new.
+
+### D-116 — sessions were never stamped with a tenant
+
+Severity: **low, functional with an information side-effect**. A session opened
+in one school blocked every new session in another (`409 session_in_progress`)
+and the refusal body contained the other school's session id. No cross-user
+access, no data destroyed.
+
+The instructive part is that the fix is a *write*. The tenant column had existed
+on `practice_sessions` since the table was created and was simply never filled,
+so the read-side guard could not have been written correctly — and
+`complete_session`'s existing `get_level(..., session.organization_id)` call had
+been silently degrading to the platform view for every session ever run. A
+filter that is always handed `None` looks like a filter and behaves like
+nothing. Same shape as D-110 (queue) and D-113 (cache): the fact was missing at
+capture time, not at read time.

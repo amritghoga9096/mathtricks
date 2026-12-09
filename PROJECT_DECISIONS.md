@@ -3289,3 +3289,73 @@ failure count had changed between attempts. Fixed by seeding the platform row
 first, which is now documented in a comment in the test itself. That is the
 fourth time this phase has found an assertion its own setup satisfied — the
 most common mistake here is not a wrong fix, it is a test that cannot fail.
+
+---
+
+## D-116 — practice sessions were never stamped with a tenant (Phase 24, server)
+
+Found by sweeping rather than by following one endpoint. Seven instances of the
+same pattern in this phase made the next step obvious: stop looking, start
+enumerating. A script listed every `select(<tenant-bearing model>)` in
+`backend/app/modules/` whose statement never mentions `organization_id` — 34
+candidates, most benign (idempotency lookups, user-by-email). Two were not, and
+one of them led here.
+
+**The defect, as a student meets it.** A student with two schools, working:
+
+```
+start a session in school A                                  : 201
+start school B's level, acting as B                          : 409
+  {"error": "session_in_progress",
+   "details": {"session_id": "<A's session>"}}
+```
+
+An open session in A blocks *every* new session in B, and the 409 hands over
+A's session id. Nothing crosses users and nothing is destroyed: B's work simply
+cannot begin until the student returns to A and finishes or abandons what is
+open there. It is a functional defect with an information side-effect.
+
+**The root cause is a write, not a read.** `start_session` built the session
+without `organization_id` — the column existed from the start and was never
+filled. So the tenant was *unknown*, and the read-side fix could not have been
+made alone: `active_session(db, user.id)` filters on user and status because
+those were the only facts that existed. Worse, `complete_session` already asks
+the tenant-aware question —
+
+```python
+level = repo.get_level(db, session.level_id, session.organization_id)
+```
+
+— and since `session.organization_id` was always `None`, that call silently
+degraded to the platform view for every session ever run. A filter that is
+always given `None` does not fail; it just never narrows.
+
+**Fix.** `start_session` stamps the tenant, `attempts` inherit it,
+`active_session` narrows with `IS NULL OR = org`. Platform sessions remain
+reachable from any tenant so pre-upgrade work is not orphaned.
+
+**Backfill (migration 0015).** Old sessions genuinely do not know their tenant.
+The only surviving evidence is the level they ran against, and `level_id` was
+already tenant-checked at start (D-080), so attributing a session to its level's
+school is sound rather than a guess. Free-practice sessions have no level and
+stay `NULL`; the residual cost is that one such session, left open before the
+upgrade, can still block a new session in a school until it is finished.
+
+**A mistake worth keeping.** My first migration also backfilled
+`user_level_progress`, and my first service patch wrote a tenant onto
+`UserLevelProgress(...)` — a column that does not exist. The sweep had flagged
+`user_level_progress` only because `organization_id` appears elsewhere in that
+file. `pytest` failed loudly on the insert, which is the good outcome; the
+lesson is that the sweep produces *candidates*, and I treated one as a finding
+without checking the model. It also produced a correction: that table needs no
+tenant column at all, because it is keyed by `level_id`, which is already
+scoped.
+
+**Verification:** `backend/tests/test_session_tenant_scope.py`, 4 tests,
+**373 passed** overall, ruff clean. Reverting fails **3 of 4**; the fourth pins
+"the same school still refuses a second session" — the guard that was never
+broken and must keep working, so it passes on both sides by design.
+
+**Pattern count: eight.** And the eighth came from enumeration rather than
+inspiration, which is the point: one-at-a-time discovery found seven, and the
+sweep found the eighth in an hour.

@@ -27,6 +27,7 @@ from sqlalchemy import select
 
 from app.core.exceptions import AppError
 from app.core.security import hash_password
+from app.db.models.auth import AuthToken
 from app.db.models.email_outbox import EmailOutbox
 from app.db.models.orgs import OrgMember
 from app.db.models.user import User
@@ -161,5 +162,74 @@ def test_someone_elses_token_is_refused_and_not_consumed():
         result = org_service.accept_invite(db, token=token, user_id=intended)
         db.commit()
         assert result["organization_id"] == str(org_a)
+    finally:
+        db.close()
+
+
+# --- atomicity (D-097) -------------------------------------------------------
+
+
+def test_consuming_a_token_twice_in_parallel_only_succeeds_once():
+    """`consume_auth_token` claimed to be atomic and was a read-then-write.
+
+    Two threads, one token: before the fix both accepted and both joined, which
+    means the invite was spent twice and an audit trail said one use. A
+    conditional UPDATE makes the database enforce it instead of Python.
+    """
+    import threading
+
+    org_a, _org_b, inviter = _orgs_and_inviter()
+    email = f"race-{uuid.uuid4().hex[:8]}@example.com"
+    victim = _victim(email)
+
+    setup = SessionLocal()
+    try:
+        token = _invite_token(setup, org_a, email, inviter)
+    finally:
+        setup.close()
+
+    outcomes: list[str] = []
+
+    def accept() -> None:
+        db = SessionLocal()
+        try:
+            org_service.accept_invite(db, token=token, user_id=victim)
+            db.commit()
+            outcomes.append("ok")
+        except AppError:
+            db.rollback()
+            outcomes.append("refused")
+        finally:
+            db.close()
+
+    threads = [threading.Thread(target=accept) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert sorted(outcomes) == ["ok", "refused"], outcomes
+
+
+def test_a_token_is_never_left_usable_after_a_failed_attempt():
+    """The atomic path must not mark a token consumed when it refuses it."""
+    org_a, _org_b, inviter = _orgs_and_inviter()
+    email = f"v-{uuid.uuid4().hex[:8]}@example.com"
+    victim = _victim(email)
+    stranger = _victim(f"v-{uuid.uuid4().hex[:8]}@example.com")
+
+    db = SessionLocal()
+    try:
+        token = _invite_token(db, org_a, email, inviter)
+        with pytest.raises(AppError):
+            org_service.accept_invite(db, token=token, user_id=stranger)
+        db.rollback()
+
+        consumed = db.execute(
+            select(AuthToken.used_at).where(
+                AuthToken.user_id == victim, AuthToken.purpose == "org_invite"
+            )
+        ).scalar_one()
+        assert consumed is None, "a refused attempt must not burn the token"
     finally:
         db.close()

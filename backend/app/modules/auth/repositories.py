@@ -380,10 +380,34 @@ def get_auth_token(db: Session, token_hash: str, purpose: str) -> AuthToken | No
 
 
 def consume_auth_token(db: Session, token: AuthToken) -> bool:
-    """Atomically single-use: returns False if already consumed."""
+    """Atomically single-use: returns False if already consumed.
+
+    **This used to be a lie** (D-097). The old body checked `used_at` in Python
+    and then set it, which is a read-then-write: two concurrent requests both
+    saw NULL and both succeeded. Reproduced with two threads and one invite
+    token — both accepted, both joined the org.
+
+    Now the guard and the write are the same statement. A conditional UPDATE on
+    `used_at IS NULL` blocks the second session on the row lock, re-evaluates
+    the predicate after the first commits, and updates **zero rows** — which is
+    what the caller is told. The Python check is kept only to avoid a pointless
+    round trip for a token the caller already knows is spent.
+    """
     if token.used_at is not None:
         return False
     if token.expires_at <= _now():
+        return False
+    result = db.execute(
+        update(AuthToken)
+        .where(
+            AuthToken.id == token.id,
+            AuthToken.used_at.is_(None),
+            AuthToken.expires_at > _now(),
+        )
+        .values(used_at=_now())
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
         return False
     token.used_at = _now()
     return True

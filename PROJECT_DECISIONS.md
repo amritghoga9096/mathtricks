@@ -2134,3 +2134,54 @@ failure message, because the check order changed — the token is found and vali
 while the *membership* is gone. The refusal is what matters, not the wording.
 
 Backend 294 -> 298 passed, ruff clean.
+
+### D-097 — "ATOMICALLY SINGLE-USE" WAS A READ-THEN-WRITE
+`consume_auth_token`'s docstring said *"Atomically single-use: returns False if
+already consumed."* The body was:
+
+```python
+if token.used_at is not None:   # read
+    return False
+token.used_at = _now()          # write
+return True
+```
+
+That is not atomic, and nothing about reading it makes that obvious — the
+comment says atomic and the code is a two-step. Reproduced with two threads and
+one invite token:
+
+```
+RACE results: [('ok', '<org>'), ('ok', '<org>')]
+RACE accepted count: 2   (1 expected)
+```
+
+Both accepted. So a single-use invite was spent twice, an audit entry recorded
+one use, and the "single-use" guarantee applied to sequential requests only —
+which is not the case an attacker exercises.
+
+**Fixed:** the guard and the write became one statement.
+
+```sql
+UPDATE auth_tokens SET used_at = now()
+ WHERE id = :id AND used_at IS NULL AND expires_at > now()
+```
+The second session blocks on the row lock, re-evaluates the predicate after the
+first commits, and updates **zero rows**, which is what the caller is told. The
+Python pre-check stays only to skip a pointless round trip. Verified: same
+two-thread probe now returns `[('ok', ...), ('err', AppError)]`.
+
+**This affects every single-use token in the system**, not just invites:
+password reset, email verification, and MFA setup all call this function. A
+doubled password-reset consumption is not an escalation on its own, but it is
+the same class of defect and it was in one place, so one fix covers them.
+
+**The pattern worth keeping:** the two bugs this slice found (D-096, D-097) were
+both invisible to reading and both found by *doing the wrong thing on purpose* —
+accepting a token that belonged to another org, and firing one token twice at
+once. 300 tests passed before and after; only the new ones distinguish.
+
+**Tests: 2** — parallel consumption succeeds exactly once · a *refused* attempt
+leaves the token usable (the atomic path must not burn it). Reverting the fix
+fails the first.
+
+Backend 298 -> 300 passed, ruff clean.

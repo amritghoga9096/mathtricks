@@ -245,3 +245,34 @@ def test_a_malformed_setting_is_treated_as_no_tenant(scoped):
     finally:
         db.rollback()
         db.close()
+
+
+def test_startup_guard_refuses_a_bypassrls_role():
+    """D-087: the whole point is failing *before* serving traffic.
+
+    The test DB connects as `postgres` (superuser, BYPASSRLS), which is exactly
+    the configuration that must be rejected in production — so no fixture is
+    needed to simulate the bad case.
+    """
+    from app.db.rls import assert_rls_is_effective
+    from app.db.session import engine
+
+    with engine.connect() as conn:
+        with pytest.raises(RuntimeError) as exc:
+            assert_rls_is_effective(conn)
+    message = str(exc.value)
+    assert "BYPASSRLS" in message or "superuser" in message
+    # And it must point at the fix, not just complain.
+    assert "SECURITY_REVIEW" in message
+
+
+def test_startup_guard_accepts_the_restricted_role():
+    """The same check must pass for a role that RLS actually applies to."""
+    from app.db.rls import assert_rls_is_effective
+
+    engine = _scoped_engine()
+    try:
+        with engine.connect() as conn:
+            assert_rls_is_effective(conn)  # no raise
+    finally:
+        engine.dispose()

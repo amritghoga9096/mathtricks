@@ -1710,3 +1710,31 @@ not just schema.
 **Not claimed:** this is a rehearsal, not a backup schedule. The cron, offsite
 copy and retention policy are deployment work (Phase 19) — this only proves the
 dump/restore pair works and that the security controls survive it.
+
+### D-087 — CLOSING MY OWN TOP OPEN ITEM IN CODE, NOT IN A DOC
+`SECURITY_REVIEW.md` §5 item 1 said production must not connect as a
+`BYPASSRLS` superuser "or RLS is silently absent while every test passes". A
+document is not a control — nobody reads §5 at 2am during a deploy, and the
+failure mode is invisible (everything works, the net is simply not there).
+
+So the check moved into startup: `app.db.rls.assert_rls_is_effective` queries
+`pg_policies` and `pg_roles`, and `create_app()` calls it **in production
+only**. It refuses to boot when either
+* no `tenant_isolation` policies exist (migration 0011 was skipped), or
+* the connected role is `rolsuper` or `rolbypassrls`.
+
+Deliberate shape of the check:
+* **Production-only.** Tests and local dev connect as `postgres`; failing there
+  would make the guard unshippable and it would be deleted within a week.
+* **Not `rolbypassrls` alone.** A staging box may legitimately run as the
+  table owner, which `FORCE ROW LEVEL SECURITY` already handles. Checking both
+  the policy count and the role exemption tests what actually makes the net
+  work, rather than one proxy for it.
+* **The error names the fix** and points at the review section.
+
+**Tests (2):** the guard raises against the superuser connection (which is what
+the test DB already is — the bad configuration needs no simulation), and
+passes against the restricted `mathtricks_app` role.
+
+This is the difference worth keeping: §5 was a *recommendation*; this is a
+deployment that fails loudly. Backend 241 -> 243 passed, ruff clean.

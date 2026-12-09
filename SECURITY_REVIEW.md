@@ -170,10 +170,12 @@ mitigation.
 
 ## 5. Open items, ranked by what would bite first
 
-1. **Production must not connect as a `BYPASSRLS` superuser.** If it does, RLS
-   (T1 layer 3) silently does nothing while every test still passes — exactly
-   the false confidence `D-079` documented. Needs a dedicated app role in the
-   deployment config and a startup assertion.
+1. ~~Production must not connect as a `BYPASSRLS` superuser.~~ **Enforced since
+   D-087:** startup now refuses to boot in production if no
+   `tenant_isolation` policies exist or if the role is `rolsuper` /
+   `rolbypassrls`, naming the fix in the error. What remains is deployment
+   work: creating that dedicated role and granting it. The code now fails
+   loudly instead of silently.
 2. **Enforce MFA for platform-admin roles** (T8), or state explicitly that it is
    optional.
 3. **Drop `unsafe-eval`** by building Tailwind instead of using the CDN build

@@ -82,3 +82,49 @@ def tenant_scope(db: Session, organization_id: uuid.UUID | None):
         yield
     finally:
         set_tenant(db, previous)
+
+
+def assert_rls_is_effective(connection) -> None:
+    """Fail fast if RLS is structurally absent (Phase 18, D-087).
+
+    The trap this exists for: the test database connects as `postgres`, which
+    is superuser + BYPASSRLS, so migration 0011 lands and *every test still
+    passes* whether or not the policies do anything. A green suite is not
+    evidence that the safety net is deployed.
+
+    Rather than fail on `rolbypassrls` alone (a staging box may legitimately
+    run as owner), this checks the two things that make the net real:
+    policies exist, and the connected role is not exempt from them.
+
+    Called at startup in production only. Returns normally in every other
+    environment so local/test work is unaffected.
+    """
+    from sqlalchemy import text
+
+    row = connection.execute(
+        text(
+            """
+            select
+              (select count(*) from pg_policies
+                where policyname = 'tenant_isolation') as policies,
+              (select rolbypassrls from pg_roles
+                where rolname = current_user) as bypassrls,
+              (select rolsuper from pg_roles
+                where rolname = current_user) as is_super
+            """
+        )
+    ).mappings().one()
+
+    policies = row["policies"]
+    if policies == 0:
+        raise RuntimeError(
+            "RLS is not deployed: no 'tenant_isolation' policies found. "
+            "Run `alembic upgrade head` (migration 0011) before starting."
+        )
+    if row["bypassrls"] or row["is_super"]:
+        raise RuntimeError(
+            f"The application role ({row!r}) is superuser or BYPASSRLS, so "
+            "row-level security is silently bypassed and the tenant safety net "
+            "is absent. Connect as a dedicated NOBYPASSRLS role; see "
+            "SECURITY_REVIEW.md §5 item 1."
+        )

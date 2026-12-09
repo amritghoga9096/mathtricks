@@ -149,3 +149,48 @@ def test_nginx_configs_have_balanced_braces(path):
         for line in text.splitlines()
     )
     assert body.count("{") == body.count("}"), f"{path}: unbalanced braces"
+
+
+# --- Backups (D-091) ---------------------------------------------------------
+
+
+def test_backup_writes_a_partial_file_and_renames_on_success():
+    """The empty-dump bug: pg_dump creates its file before connecting.
+
+    If the rename is removed, a failed dump leaves an empty `.dump` that the
+    rotation glob happily counts as a backup.
+    """
+    text = _read("scripts/backup.sh")
+    assert ".partial" in text
+    assert "pg_restore --list" in text
+    # The rename must come after the verification, not before.
+    assert text.index("pg_restore --list") < text.index('mv "$PARTIAL" "$OUT"')
+
+
+def test_backup_says_loudly_when_it_is_local_only():
+    """Silence is how people assume offsite copying is configured."""
+    text = _read("scripts/backup.sh")
+    assert "LOCAL ONLY" in text
+
+
+def test_backup_rotates_by_count_not_by_date():
+    # Comments are stripped: this script *documents* the `find -mtime` trap it
+    # avoids, and asserting on raw text would flag its own explanation.
+    text = _code("scripts/backup.sh")
+    assert "RETENTION" in text
+    assert "-mtime" not in text, "date arithmetic deletes more than intended"
+
+
+def test_restore_rehearsal_asserts_on_rls_not_just_exit_code():
+    """A restore that dropped RLS yields a working DB with no tenant isolation."""
+    text = _read("scripts/restore_rehearsal.sh")
+    assert "tenant_isolation" in text
+    assert "ix_sync_events_pending" in text
+    assert "RAISE EXCEPTION" in text
+
+
+def test_backup_and_recovery_doc_exists_and_names_the_rpo():
+    text = _read("BACKUP_AND_RECOVERY.md")
+    assert "RPO" in text
+    # The grants are not in a --no-privileges dump; the doc must say so.
+    assert "grant-app-role.sql" in text

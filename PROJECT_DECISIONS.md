@@ -1853,3 +1853,40 @@ A test that has never failed is a test that has never been verified. These were
 checked by reintroducing the exact regressions they exist to catch.
 
 Backend 243 -> 255 passed, ruff clean.
+
+### D-091 — BACKUPS: THE SCRIPT, AND THE BUG RUNNING IT FOUND
+`SYSTEM_ARCHITECTURE.md` §10 has said "nightly `pg_dump` + offsite copy" since
+Phase 1 and named `BACKUP_AND_RECOVERY.md`, which did not exist. D-086 proved a
+dump *can* be restored; nothing produced dumps.
+
+**`scripts/backup.sh`**, and the reasons behind the boring bits:
+* **Writes to `*.dump.partial`, renames only after `pg_restore --list`
+  succeeds.** This is the bug the script found in itself on its third run:
+  `pg_dump` creates its output file *before* connecting, so dumping a
+  non-existent database left an **empty `.dump`** behind. An empty file matching
+  the rotation glob is exactly how "we keep 14 days of backups" becomes 14 empty
+  files nobody noticed. Verified: failure now leaves 0 files, success leaves 1.
+* **Warns when the dump is less than half the previous one.** A database that
+  lost its data still dumps successfully.
+* **Retention by count, not `find -mtime +7`.** Date arithmetic deletes things
+  you did not expect when the clock or run frequency changes. Verified: 5 runs
+  with retention 3 left exactly 3 files.
+* **Says "LOCAL ONLY" out loud when `BACKUP_REMOTE` is unset.** A backup on the
+  same disk as the database is a second copy of the same failure, and silence is
+  how people assume it is configured.
+
+**`BACKUP_AND_RECOVERY.md`** documents what is in the backup and — more
+usefully — what is not (Redis by design, uploads because they do not exist yet),
+the incident procedure (stop writes, rename the broken DB rather than dropping
+it, restore into a new database), and the numbers to quote to customers
+(24h RPO, not "continuous").
+
+**A claim in that document I did not want to guess at:** step 3 says the grant
+script must be re-run after a restore. Verified rather than assumed — after
+`pg_restore --no-privileges`, the app role gets `permission denied for table
+organizations`; after `grant-app-role.sql` the same query returns a row count
+and prints `app role OK: superuser=f, bypassrls=f, policies=12`.
+
+**§7 lists what is still missing**, and the first item is the one that matters:
+no automated restore verification. The rehearsal is a script a human runs. A
+nightly run against the latest dump would turn a ritual into a guarantee.

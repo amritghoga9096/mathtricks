@@ -1,0 +1,141 @@
+# Backup & recovery
+
+Phase 19 (`D-091`). `SYSTEM_ARCHITECTURE.md` §10 asks for "nightly `pg_dump` +
+offsite copy; restore rehearsed in Phase 18/19".
+
+Both halves now exist and both were **run**, not just written:
+
+| Concern | Artifact | Status |
+|---------|----------|--------|
+| Producing backups | `scripts/backup.sh` | run: success, failure, rotation |
+| Proving a backup restores | `scripts/restore_rehearsal.sh` | run end to end (D-086) |
+| The application role | `scripts/init-db.sql`, `scripts/grant-app-role.sql` | run (D-089) |
+
+A backup schedule nobody restores is unverified. A restore script with no
+schedule never runs. They are deliberately separate jobs.
+
+---
+
+## 1. What is backed up
+
+**Postgres only, and that is a decision, not an oversight.**
+
+| Data | In the database backup? | Why |
+|------|------------------------|-----|
+| Tenants, users, content, attempts, ledgers, audit log | yes | source of truth |
+| Redis (rate-limit counters, leaderboard cache) | **no** | disposable by design; a lost counter resets a throttle, it does not lose a student's work |
+| Uploaded files (MinIO/R2) | **no** | object storage keeps its own durability; see §6 |
+| Secrets | **no** | they live in `.env`, backed up separately and encrypted |
+
+The rule of thumb: if it cannot be rebuilt from the database, it is not in the
+database and needs its own story.
+
+## 2. Running a backup
+
+```bash
+export PGHOST=... PGUSER=... PGDATABASE=mathtricks
+export BACKUP_DIR=/var/backups/mathtricks
+export BACKUP_REMOTE=b2:mathtricks-backups     # optional but strongly advised
+./scripts/backup.sh
+```
+
+What it does, in order, and why each step is not optional:
+
+1. `pg_dump -Fc` to `*.dump.partial`. Custom format is compressed and can be
+   restored table-by-table.
+2. **Renames to `.dump` only after `pg_restore --list` succeeds.** `pg_dump`
+   creates its output file *before* connecting, so a failed dump leaves an
+   empty file behind — and an empty file matching the rotation glob is how
+   "14 days of backups" becomes 14 empty files. This was a real bug in the
+   first version of the script, found by running it against a database that
+   does not exist (0 files left behind now).
+3. Warns if the new dump is less than half the previous one. A database that
+   silently lost its data still dumps happily.
+4. Copies offsite with `rclone` if `BACKUP_REMOTE` is set, and **says loudly
+   when it is not** ("backup is LOCAL ONLY").
+5. Retention by **count** (`BACKUP_RETENTION`, default 14), newest first.
+   Count rather than `find -mtime +7`: date arithmetic deletes things you did
+   not expect when the clock or run frequency changes.
+
+## 3. Schedule
+
+`/etc/cron.d/mathtricks-backup`:
+
+```cron
+# Nightly at 02:15 UTC, with output to syslog so a silent failure is visible.
+15 2 * * *  root  . /etc/mathtricks/backup.env; /opt/mathtricks/scripts/backup.sh 2>&1 | logger -t mathtricks-backup
+```
+
+Not `@daily`: pinning the hour means you know when to look.
+
+**The cron job is not enough on its own.** A backup that has been failing for
+a month looks identical to one that works, from the outside. The check that
+matters is §4.
+
+## 4. Verifying — the part that is usually skipped
+
+Run the rehearsal **monthly**, and after any migration that touches a tenant
+table:
+
+```bash
+export PGHOST=... PGUSER=...
+./scripts/restore_rehearsal.sh mathtricks mathtricks_restore_rehearsal
+```
+
+It restores into a **fresh** database and fails unless:
+- `pg_restore` succeeded,
+- all **12** `tenant_isolation` RLS policies came back,
+- the **3** partial indexes came back,
+- row counts match for `organizations`, `users`, `content_nodes`,
+  `questions`, `attempts`.
+
+Restoring *over* the live database hides dependency-ordering errors because the
+objects already exist. An incident restores somewhere else, so that is what the
+rehearsal does.
+
+Note the last two checks: a restore that silently dropped RLS would leave a
+database that works perfectly and has **no tenant isolation**. `pg_restore`
+exiting 0 says nothing about that.
+
+## 5. Recovery procedure (actual incident)
+
+1. **Stop writing.** `docker compose -f docker-compose.prod.yml stop api worker beat`.
+   Anything written after this point is lost, so decide that deliberately.
+2. **Preserve the broken database.** Rename, do not drop:
+   `ALTER DATABASE mathtricks RENAME TO mathtricks_corrupt_20260101`.
+   Post-mortems need the corpse.
+3. **Create and restore into a new database** — never restore over the old one.
+   ```bash
+   createdb mathtricks
+   pg_restore --no-owner --no-privileges -d mathtricks <backup>.dump
+   psql -d mathtricks -f scripts/grant-app-role.sql
+   ```
+   That last line is required: the grants are not in the dump (it is taken with
+   `--no-privileges`), and without it the app connects and gets permission
+   errors on every query.
+4. **Verify before starting traffic:** `alembic current` matches the expected
+   revision, the 12 policies exist, `/readyz` returns 200.
+5. **Start one API worker**, watch logs, then the rest.
+
+**Target:** a 14-day retention window with nightly dumps means an RPO of 24
+hours and an RTO measured in minutes for a database of this size. State that to
+customers accurately — "up to 24 hours of data may be lost" is a very different
+promise from "backed up continuously".
+
+## 6. Files / object storage
+
+Uploads are not implemented in this codebase yet (`SECURITY_REVIEW.md` §4). When
+they are, the storage bucket needs its own lifecycle policy plus a documented
+restore path — a database backup does not contain them, and that asymmetry has
+surprised people during incidents.
+
+## 7. What is still missing
+
+- **No automated restore verification in CI.** The rehearsal is a script a
+  human runs. A nightly `restore_rehearsal.sh` against the latest dump in a
+  scratch database would turn this from a ritual into a guarantee.
+- **No measured RTO.** The numbers in §5 come from the size of the database
+  today, not from a timed drill.
+- **Offsite copy is unverified here** — this sandbox has no object storage
+  credentials, so `rclone` was never exercised. The code path is three lines;
+  the `BACKUP_REMOTE` unset warning is what keeps it from being forgotten.

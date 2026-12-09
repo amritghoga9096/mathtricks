@@ -1412,6 +1412,7 @@ admin editor so copy ships without a deploy.
 | D-082 | Student path scoped: foreign level not served; two false passes caught (228 passed) | ✅ Implemented |
 | D-083 | Sweep finished (badges/achievements) + inspect-based guard test (230 passed) | ✅ Implemented |
 | D-084 | Partial indexes for active rows; fixed 0007→model drift; EXPLAIN-pinned (235 passed) | ✅ Implemented |
+| D-085 | Security headers (CSP/HSTS/framing) + SECURITY_REVIEW.md threat model (241 passed) | ✅ Implemented |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

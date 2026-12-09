@@ -1,0 +1,199 @@
+# Security review & threat model
+
+**Phase 18 pre-production gate** (`SYSTEM_ARCHITECTURE.md` §8: "Threat model +
+security review before production").
+
+Written **against the running code**, not against the architecture table. Every
+"verified" line below is either a test name you can run or a command whose
+output I checked; anything I could not verify is listed in §5 as unverified
+rather than assumed.
+
+Last updated: Phase 18 (`D-085`), backend 241 tests passing.
+
+---
+
+## 1. What this system is
+
+Multi-tenant SaaS: a FastAPI backend serving both a JSON API (Flutter app) and
+server-rendered admin/website pages, Postgres for data, Redis for rate limits
+and leaderboards. Tenants are `organizations`; content is either platform-owned
+(`organization_id IS NULL`) or tenant-owned.
+
+Trust boundaries:
+
+```
+Flutter app ──HTTPS──►  API (JWT bearer)        ─┐
+Browser     ──HTTPS──►  Admin UI (session cookie)├──► Postgres (RLS + repo scoping)
+Browser     ──HTTPS──►  Public site (anonymous)   ┘
+```
+
+The one that matters most: **the browser is untrusted, and so is the app.** Both
+send ids (org, node, level, session, question) that the server must re-check
+against the caller's tenant on every request.
+
+---
+
+## 2. Assets, ranked by what an attacker wants
+
+| Asset | Why | Where it lives |
+|-------|-----|----------------|
+| Student answers/progress | Personal data, and answer keys sit next to it | `attempts`, `questions.answer` |
+| Other tenants' content | Commercial value; a leak is a breach of a school's trust | `content_nodes`, `questions`, `levels` |
+| Admin sessions & password hashes | Full tenant takeover | `admin_sessions`, `users.password_hash` |
+| Invite tokens | Join a tenant as a member | `invitations`, URL path |
+| Refresh tokens | Long-lived account access | `refresh_tokens`, Flutter storage |
+| Audit log | Integrity of the record after an incident | `audit_logs` |
+
+---
+
+## 3. Threats and current state
+
+Severity is about *this* system, pre-production, single VPS.
+
+### T1 — Cross-tenant read/write (severity: critical) · **found and fixed**
+
+*Attack:* a tenant-A admin or student supplies a tenant-B uuid and reads or
+mutates the row.
+
+*State:* this was the real finding of Phase 18. Attack tests written as attacks
+found it in **six** places (`D-080` … `D-083`): node pages, question page, level
+page, `/admin/orgs/{uuid}`, badge/achievement pages, and
+`POST /progress/sessions` accepting a foreign `level_id`. All fixed.
+
+*Defence in depth, in the order a request traverses it:*
+
+1. Repository scoping — `get_node`/`get_question`/`get_level`/`get_badge`/
+   `get_achievement` all take `organization_id`; `None` means **platform-only**,
+   never "unscoped". Enforced by
+   `test_every_tenant_scoped_getter_takes_an_organization_argument`.
+2. RBAC on the actor — `require_admin_permission(...)`, which alone was **not
+   enough** because it proves the actor holds a permission somewhere, not that
+   the object is theirs.
+3. Postgres RLS (`D-079`) — `FORCE ROW LEVEL SECURITY` policies on 12 tables,
+   GUC set per transaction with `is_local => true`. Verified from a
+   **non-superuser role**: without a tenant the query returns platform rows
+   only; with a tenant, exactly that tenant's rows; a foreign write is refused.
+
+*Tests:* `tests/test_tenant_isolation.py` (27), `tests/test_rls.py` (7).
+
+*Residual risk:* RLS is **not** a substitute for (1). The app connects as a
+superuser in the test DB; production must use a `NOBYPASSRLS` role or the net is
+absent. Recorded in §5.
+
+### T2 — The app sends credentials or ids it was given (severity: high) · **verified**
+
+Ids arrive in JSON bodies (`level_id`, `node_id`), paths (`/admin/content/{id}`)
+and headers (`X-Organization-Id`). Every one is re-resolved server-side;
+`X-Organization-Id` is checked against real memberships and a non-member gets
+`403`, not a silent fallback (`D-071`).
+
+### T3 — Session and token theft (severity: high) · **verified, one gap**
+
+* Admin session cookie: `HttpOnly`, `SameSite`, server-side revocation.
+* Refresh tokens: rotated, family-revoked on reuse, partial index on the active
+  slice.
+* Invite/reset tokens: single-use with `used_at IS NULL` predicate.
+* **Gap:** the Flutter app stores tokens via `flutter_secure_storage`
+  (Keychain/Keystore). That is correct on a non-rooted device and is *not*
+  protection on a rooted one — accepted, documented, not fixable in-app.
+
+### T4 — XSS in server-rendered pages (severity: high) · **found and fixed**
+
+*Attack:* content titles, org names and question statements are admin-supplied
+and rendered into HTML.
+
+*State:* Jinja2 autoescape covers the templates (no `|safe` on user data —
+grepped). But **no CSP was sent at all** before `D-085`. Now: `script-src
+'self' https://cdn.jsdelivr.net 'unsafe-eval'` with **no `unsafe-inline` for
+scripts**, `object-src 'none'`, `base-uri 'self'`. Inline `<style>` blocks are
+why `style-src` allows `unsafe-inline`; there are no inline `<script>` blocks,
+which is what makes the strict script policy possible.
+
+*Tests:* `tests/test_security_headers.py` (6).
+
+*Residual risk:* `unsafe-eval` is required by Tailwind's browser build. Moving
+Tailwind to a build step removes it — a Phase 19 task, listed in §5.
+
+### T5 — Transport and framing (severity: medium) · **fixed**
+
+`X-Frame-Options: DENY` + `frame-ancestors 'none'`; `nosniff`;
+`Referrer-Policy: strict-origin-when-cross-origin` (invite tokens live in the
+URL path); HSTS **only when the request arrived over TLS** — sending it over
+plain-HTTP localhost would force HTTPS on every other localhost project.
+
+### T6 — Credential stuffing / brute force (severity: medium) · **verified**
+
+`rate_limit(...)` on login, registration, password reset, admin login, and
+invite acceptance; per-IP and per-account. Login failures return one generic
+message (`{"code":"unauthorized","message":"Invalid email or password"}`)
+verified live, so the response is not an account-existence oracle. Argon2id
+hashing.
+
+### T7 — Phishing the reset flow (severity: medium) · **accepted**
+
+Reset emails point at the web origin; the token is single-use and expiring. Not
+in scope to harden further before launch.
+
+### T8 — Admin MFA bypass (severity: medium) · **partial**
+
+TOTP MFA exists for admin roles. It is **not enforced** for every admin — a role
+without MFA enrolled can still sign in. Enforcing it is a product decision, not
+a code gap; flagged in §5.
+
+### T9 — Secrets at rest (severity: medium) · **verified**
+
+Integration secrets are AES-256-GCM with the master key from env, never beside
+ciphertext; admin fields are write-only. `.env` is not in Git.
+
+### T10 — SQL injection (severity: high) · **verified**
+
+SQLAlchemy bound parameters throughout. `text()` appears in migrations and in
+index predicates (developer-authored constants), not in request paths.
+
+### T11 — Denial of service (severity: low, pre-launch) · **accepted**
+
+Single VPS, no CDN/WAF yet (Phase 19, deployment). Rate limits blunt the cheap
+attacks. A determined flood takes the box down; that is a deployment-tier
+mitigation.
+
+---
+
+## 4. Deliberate non-goals (so nobody assumes they are done)
+
+* **Payments** — no billing integration exists; "plans" are a catalogue only
+  (`D-070`). Payment security is untested because there is no payment code.
+* **Per-tenant SSO / custom domains** — not built.
+* **File uploads** — the §8 table has a row for them; nothing in this codebase
+  accepts an upload. The row describes a future feature.
+
+---
+
+## 5. Open items, ranked by what would bite first
+
+1. **Production must not connect as a `BYPASSRLS` superuser.** If it does, RLS
+   (T1 layer 3) silently does nothing while every test still passes — exactly
+   the false confidence `D-079` documented. Needs a dedicated app role in the
+   deployment config and a startup assertion.
+2. **Enforce MFA for platform-admin roles** (T8), or state explicitly that it is
+   optional.
+3. **Drop `unsafe-eval`** by building Tailwind instead of using the CDN build
+   (T4).
+4. **Restore rehearsal** — `SYSTEM_ARCHITECTURE.md` §10 asks for it in Phase
+   18/19. `pg_dump` exists in the deployment plan; a *rehearsed restore* has not
+   been performed.
+5. **Third-party review** before production, as §8 asks. This document is a
+   self-review; it cannot substitute for someone hostile reading the code.
+
+---
+
+## 6. How to re-run this review
+
+```bash
+cd backend
+../.venv/bin/python -m pytest tests/test_tenant_isolation.py tests/test_rls.py \
+    tests/test_security_headers.py tests/test_indexes.py -v
+```
+
+If those four suites pass and §5 item 1 is solved in the deployment config, the
+claims above hold. If any of them starts failing, this document is out of date
+before the code is.

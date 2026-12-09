@@ -1628,3 +1628,45 @@ choice depends on statistics that a test DB does not have), and no
 `ANALYZE`/vacuum tuning — §11 says wait for real load, and there is none.
 
 Backend 230 -> 235 passed, ruff clean.
+
+### D-085 — SECURITY REVIEW: THE TABLE WAS AN INTENTION, NOT THE CODE
+`SYSTEM_ARCHITECTURE.md` §8 lists CSP, HSTS, `X-Frame-Options`, `nosniff`,
+`Referrer-Policy` as existing controls, and §8's last row asks for a threat
+model + security review before production. I wrote the review against the
+**running app** and the first check killed the table: `GET /healthz` returned
+exactly `content-length, content-type, vary, x-request-id`. **No security
+header of any kind, on any response.** The architecture document had been
+describing a wish since Phase 2 and four phases of tests never noticed, because
+nothing asserts on headers.
+
+**Shipped (`app/core/security_headers.py`):** `nosniff`, `X-Frame-Options:
+DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`,
+`Cross-Origin-Opener-Policy`, and a CSP on HTML responses.
+
+Three decisions inside that middleware that are the actual work:
+1. **`script-src` has no `unsafe-inline`.** That is the XSS defence; without it
+   the header is decoration. It is only possible because the templates use
+   inline `<style>` blocks and **no inline `<script>`** — verified by grep
+   before writing the policy, and pinned by a test that fails if someone adds
+   `unsafe-inline` to `script-src` later.
+2. **HSTS only when the request actually arrived over TLS.** Sending it from
+   plain-HTTP localhost makes the browser force HTTPS on `localhost` for *every
+   other project on that machine*. A test asserts the header is **absent** on
+   plain HTTP, because "we forgot to send HSTS" and "we deliberately do not send
+   HSTS here" look identical from the outside.
+3. **No CSP on JSON.** It costs nothing and prevents the class of bug where a
+   CSP breaks an API client for no security benefit.
+
+**`SECURITY_REVIEW.md`**: 11 threats, each marked verified / found-and-fixed /
+accepted / open — every "verified" line naming a test you can run or a command I
+ran. Assets ranked, trust boundaries drawn, and a §4 listing what is
+deliberately **not** built (payments, uploads, SSO) so nobody reads the §8 table
+and assumes it.
+
+**The finding I care most about is in §5 of that document**, not the code:
+production must not connect as a `BYPASSRLS` superuser, or RLS is silently
+absent while every test passes. That is exactly the false confidence D-079
+recorded, now flagged where a deployer will hit it.
+
+Backend 235 -> 241 passed, ruff clean. Verified live: 6 header tests, and
+`grep` confirms zero `|safe` / zero `Markup(` on user data.

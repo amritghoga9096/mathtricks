@@ -13,6 +13,7 @@ from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import setup_logging
+from app.core.security_headers import SecurityHeadersMiddleware
 from app.modules.admin.router import router as admin_router
 from app.modules.admin.switch_org import router as admin_switch_router
 from app.modules.content.admin_router import router as content_admin_router
@@ -48,6 +49,8 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if settings.docs_enabled else None,
         openapi_url="/openapi.json" if settings.docs_enabled else None,
     )
+
+    app.add_middleware(SecurityHeadersMiddleware)
 
     app.add_middleware(
         CORSMiddleware,

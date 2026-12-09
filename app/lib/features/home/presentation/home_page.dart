@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:mathtricks_app/app/di/app_scope.dart';
 import 'package:mathtricks_app/app/theme/app_tokens.dart';
+import 'package:mathtricks_app/features/auth/presentation/organization_switcher.dart';
 import 'package:go_router/go_router.dart';
 
 /// Home shell — browse entry + sync status surface (§9, D-047).
@@ -13,7 +14,12 @@ class HomePage extends StatelessWidget {
     final tokens =
         Theme.of(context).extension<AppTokens>() ?? AppTokens.light;
     return Scaffold(
-      appBar: AppBar(title: const Text('MathTricks')),
+      appBar: AppBar(
+        title: const Text('MathTricks'),
+        // Tenant switcher (D-076): rendered only when the account belongs to
+        // an organization, so a solo learner sees the old bar unchanged.
+        actions: const [OrganizationSwitcherAction()],
+      ),
       body: Center(
         child: SingleChildScrollView(
           padding: EdgeInsets.all(tokens.spacingMd),

@@ -11,6 +11,9 @@ abstract final class ApiPaths {
   static const verifyEmail = '/api/v1/auth/verify-email';
   static const resendVerification = '/api/v1/auth/resend-verification';
 
+  // Tenants (Phase 17, D-076).
+  static const organizations = '/api/v1/orgs';
+
   // content (Phase 6 contracts)
   static const mathTree = '/api/v1/math/tree';
   static String mathNode(String nodeId) => '/api/v1/math/nodes/$nodeId';

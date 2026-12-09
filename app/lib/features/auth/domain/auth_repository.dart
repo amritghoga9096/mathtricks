@@ -1,4 +1,5 @@
 import 'package:mathtricks_app/features/auth/domain/auth_user.dart';
+import 'package:mathtricks_app/features/auth/domain/organization.dart';
 
 /// Auth operations the presentation layer depends on (D-042).
 abstract interface class AuthRepository {
@@ -33,4 +34,15 @@ abstract interface class AuthRepository {
 
   /// POST /auth/resend-verification — generic response either way.
   Future<String> resendVerification({required String email});
+
+  // --- tenants (Phase 17, D-076) ------------------------------------------
+
+  /// GET /orgs — every organization this account belongs to.
+  Future<List<OrganizationMembership>> myOrganizations();
+
+  /// Which tenant the device is currently acting in (null = platform view).
+  Future<String?> readActiveOrganization();
+
+  /// Switches the tenant for all future requests.
+  Future<void> selectOrganization(String? organizationId);
 }

@@ -6,6 +6,7 @@ import 'package:mathtricks_app/core/network/api_client.dart';
 import 'package:mathtricks_app/core/storage/token_storage.dart';
 import 'package:mathtricks_app/features/auth/domain/auth_repository.dart';
 import 'package:mathtricks_app/features/auth/domain/auth_user.dart';
+import 'package:mathtricks_app/features/auth/domain/organization.dart';
 
 /// Dio-backed auth repository against the Phase 4 contracts.
 class AuthRepositoryImpl implements AuthRepository {
@@ -101,7 +102,40 @@ class AuthRepositoryImpl implements AuthRepository {
         'If the account exists, a verification email was sent';
   }
 
+  // --- tenants (Phase 17, D-076) -----------------------------------------
+
+  @override
+  Future<List<OrganizationMembership>> myOrganizations() async {
+    final data = await _get(ApiPaths.organizations);
+    final rows = data['organizations'];
+    if (rows is! List) return const [];
+    return rows
+        .whereType<Map<String, dynamic>>()
+        .map(OrganizationMembership.fromJson)
+        .toList();
+  }
+
+  @override
+  Future<String?> readActiveOrganization() => storage.readActiveOrg();
+
+  @override
+  Future<void> selectOrganization(String? organizationId) =>
+      storage.saveActiveOrg(organizationId);
+
   // --- helpers -----------------------------------------------------------
+
+  Future<Map<String, dynamic>> _get(String path) async {
+    try {
+      final response = await api.dio.get<dynamic>(path);
+      final data = response.data;
+      if (data is! Map<String, dynamic>) {
+        throw const AppException('invalid_response', 'Unexpected response');
+      }
+      return data;
+    } on DioException catch (error) {
+      throw _mapError(error);
+    }
+  }
 
   Future<Map<String, dynamic>> _post(
     String path,

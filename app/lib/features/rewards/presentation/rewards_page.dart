@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:mathtricks_app/app/di/app_scope.dart';
+import 'package:mathtricks_app/core/events/tenant_change_bus.dart';
 import 'package:mathtricks_app/features/rewards/domain/rewards_models.dart';
 import 'package:mathtricks_app/features/rewards/presentation/rewards_cubit.dart';
 import 'package:mathtricks_app/features/rewards/presentation/rewards_state.dart';
@@ -20,6 +21,7 @@ class RewardsPage extends StatefulWidget {
 
 class _RewardsPageState extends State<RewardsPage> {
   RewardsCubit? _cubit;
+  TenantChangeBus? _tenantBus;
 
   /// Only a cubit this page built itself gets closed here; an injected one
   /// belongs to the caller (and closing it inside a widget test's teardown
@@ -38,11 +40,21 @@ class _RewardsPageState extends State<RewardsPage> {
       if (_cubit!.state.phase == RewardsPhase.loading) {
         _cubit!.load();
       }
+      // Switching organization changes the leaderboard (Phase 17, D-076).
+      _tenantBus = AppScope.maybeOf(context)?.tenantChanges;
+      _tenantBus?.addListener(_onTenantChanged);
     }
+  }
+
+  void _onTenantChanged() {
+    // Quietly re-fetch: the screen is already showing data from the old
+    // tenant, and `load()` takes it straight to the loading state.
+    _cubit?.load();
   }
 
   @override
   void dispose() {
+    _tenantBus?.removeListener(_onTenantChanged);
     if (_ownsCubit) {
       _cubit?.close();
     }

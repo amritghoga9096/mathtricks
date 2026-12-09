@@ -1314,3 +1314,48 @@ validation, and visibility to a platform admin.
 **Backend now 213 passed** (was 207), `ruff check .` clean. Live-verified:
 create → 201 trial/org_owner → `/me` reports the tenant with `content.manage`
 → second attempt 409.
+
+### D-076 — APP TENANT SWITCHER (Phase 17, app side)
+The backend has been tenant-aware since D-069 and self-service since D-075,
+but the app could not act in a tenant at all: it never sent
+`X-Organization-Id`, so every request was platform-scoped. A teacher who
+owned a school saw **platform content and a 403-free empty view** — the data
+was correct and completely useless.
+
+**Transport.** `TokenStorage` gained `active_organization_id`, and
+`AuthInterceptor` attaches it as `X-Organization-Id` on every request.
+It lives beside the tokens **on purpose**: the choice is session state, so
+`clear()` wipes it with the tokens and the next person on the device never
+inherits someone else's school. Absent header = platform view, which is the
+narrow one.
+
+**Reconciliation in `AuthCubit.loadOrganizations()`.** A stored id that no
+longer matches a membership is **discarded rather than sent** — the server
+would answer 403 and the app would look broken instead of falling back. One
+membership auto-selects (a single-school teacher should never have to pick);
+several with nothing stored stay platform-scoped until a choice is made.
+`selectOrganization` refuses an id the account does not hold, so the UI cannot
+even offer it.
+
+**Switching has to invalidate data, or the feature is a lie.** The content
+tree and rewards screens load once on entry, so after a switch they would
+keep showing the previous school. Rather than couple three features to
+`AuthCubit`, `AuthCubit` takes an optional `onTenantChanged` callback and
+`main.dart` wires it to a `TenantChangeBus` (`AppScope.tenantChanges`) that
+those pages listen to. `loadOrganizations` deliberately does **not** notify —
+nothing changed yet — and a rejected switch doesn't either, so pages do not
+refetch on every app start.
+
+**UI.** `OrganizationSwitcherAction` in the Home app bar: hidden with no
+memberships (most users), a static label with one (the information matters,
+the interaction does not), a menu with several. A suspended tenant is listed
+and marked rather than hidden — hiding it would make a teacher think their
+school vanished.
+
+**Tests.** `test/organization_switcher_test.dart` (10): no switcher without
+orgs, single membership as a label, menu + switch, platform option clears,
+stale stored id discarded, valid stored id kept, two memberships default to
+platform, unknown switch ignored, failing tenant list does not break the app,
+logout clears the choice, plus three notification tests (switch notifies
+once, load does not, rejected switch does not). App total **72 → 82**.
+`flutter analyze`/`flutter test` remain **user-run** (§2.4).

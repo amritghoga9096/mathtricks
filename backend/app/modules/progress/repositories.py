@@ -16,11 +16,24 @@ from app.db.models.progress import (
 
 
 def get_level(
-    db: Session, level_id: uuid.UUID, organization_id: uuid.UUID | None = None
+    db: Session,
+    level_id: uuid.UUID,
+    organization_id: uuid.UUID | None = None,
+    *,
+    writable_by: uuid.UUID | None = None,
 ) -> Level | None:
-    """Level by id, scoped to platform content or [organization_id] (D-080)."""
+    """Level by id, scoped to platform content or [organization_id] (D-080).
+
+    Phase 30 (D-128): `writable_by` is the write predicate, same as `get_node`.
+    The positional `organization_id` answers "may this tenant **see** it", and
+    for platform levels the answer is legitimately yes -- which is why three
+    write paths that used it could grant a school admin publish/unpublish/delete
+    over the shared graded content.
+    """
     stmt = select(Level).where(Level.id == level_id)
-    if organization_id is None:
+    if writable_by is not None:
+        stmt = stmt.where(Level.organization_id == writable_by)
+    elif organization_id is None:
         stmt = stmt.where(Level.organization_id.is_(None))
     else:
         stmt = stmt.where(
@@ -168,16 +181,29 @@ def descendant_node_ids(db: Session, root_id: uuid.UUID) -> set[uuid.UUID]:
 
 
 def published_questions_in(
-    db: Session, node_ids: set[uuid.UUID]
+    db: Session, node_ids: set[uuid.UUID], organization_id: uuid.UUID | None = None
 ) -> list[Question]:
+    """Questions a session may be built from: platform, plus this tenant's.
+
+    D-134: there was no tenant at all, so a session on a public platform node
+    drew from every school's private questions -- the same selection that made
+    `/nodes/<id>/questions` leak. `None` keeps the platform view, as everywhere
+    else (D-080).
+    """
     if not node_ids:
         return []
-    return list(
-        db.execute(
-            select(Question).where(
-                Question.node_id.in_(node_ids),
-                Question.status == "published",
-                Question.deleted_at.is_(None),
-            )
-        ).scalars().all()
+    stmt = select(Question).where(
+        Question.node_id.in_(node_ids),
+        Question.status == "published",
+        Question.deleted_at.is_(None),
     )
+    if organization_id is None:
+        stmt = stmt.where(Question.organization_id.is_(None))
+    else:
+        stmt = stmt.where(
+            or_(
+                Question.organization_id.is_(None),
+                Question.organization_id == organization_id,
+            )
+        )
+    return list(db.execute(stmt).scalars().all())

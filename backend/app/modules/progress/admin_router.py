@@ -152,8 +152,11 @@ def _form_ctx(nodes: list[ContentNode], levels: list[Level], **extra) -> dict:
 def levels_home(request: Request, error: str | None = None):
     db = SessionLocal()
     try:
-        levels = repo.list_levels(db)
-        node_map = {n.id: n for n in list_all_nodes(db)}
+        # D-132: unscoped, `list_levels` resolves to the platform view, so a
+        # school could not see the levels it had just created.
+        org_id = getattr(request.state, "organization_id", None)
+        levels = repo.list_levels(db, organization_id=org_id)
+        node_map = {n.id: n for n in list_all_nodes(db, org_id)}
         return _page(
             request,
             "levels_list.html",
@@ -169,12 +172,13 @@ def level_create_form(
 ):
     db = SessionLocal()
     try:
+        org_id = getattr(request.state, "organization_id", None)
         return _page(
             request,
             "level_form.html",
             _form_ctx(
-                list_all_nodes(db),
-                repo.list_levels(db),
+                list_all_nodes(db, org_id),
+                repo.list_levels(db, organization_id=org_id),
                 level=None,
                 preselect_node=node or "",
                 error=error,
@@ -243,9 +247,8 @@ def level_detail(
             lid = uuid.UUID(level_id)
         except ValueError:
             return _redirect("/admin/levels")
-        level = repo.get_level(
-            db, lid, getattr(request.state, "organization_id", None)
-        )
+        org_id = getattr(request.state, "organization_id", None)
+        level = repo.get_level(db, lid, org_id)
         if level is None:
             return _redirect("/admin/levels")
         prereq_ids = set(repo.get_prereq_ids(db, lid))
@@ -253,8 +256,12 @@ def level_detail(
             request,
             "level_form.html",
             _form_ctx(
-                list_all_nodes(db),
-                [lv for lv in repo.list_levels(db) if lv.id != lid],
+                list_all_nodes(db, org_id),
+                [
+                    lv
+                    for lv in repo.list_levels(db, organization_id=org_id)
+                    if lv.id != lid
+                ],
                 level=level,
                 prereq_ids=prereq_ids,
                 error=error,

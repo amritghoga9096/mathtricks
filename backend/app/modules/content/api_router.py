@@ -23,6 +23,16 @@ from app.modules.auth.deps import get_current_user
 router = APIRouter(prefix="/api/v1/math", tags=["math"])
 
 
+def _question_visible_to(org_id: uuid.UUID | None):
+    """SQL predicate for Question: platform content, plus this tenant's."""
+    if org_id is None:
+        return Question.organization_id.is_(None)
+    return or_(
+        Question.organization_id.is_(None),
+        Question.organization_id == org_id,
+    )
+
+
 def _visible_to(org_id: uuid.UUID | None):
     """SQL predicate: platform content, plus this tenant's when there is one.
 
@@ -185,6 +195,10 @@ def node_questions(
     ).scalar_one_or_none()
     if node is None:
         raise AppError(404, "not_found", "Node not found")
+    # D-134: the node was scoped above, the questions in it were not. A public
+    # platform node is the normal case -- the seeded curriculum -- so every
+    # school's private questions inside it (with `answer`, the key) were
+    # readable by every other school. Same read predicate as `_visible_to`.
     questions = list(
         db.execute(
             select(Question)
@@ -192,6 +206,7 @@ def node_questions(
                 Question.node_id == nid,
                 Question.status == "published",
                 Question.deleted_at.is_(None),
+                _question_visible_to(org_id),
             )
             .order_by(Question.created_at)
         )

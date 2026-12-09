@@ -4115,3 +4115,296 @@ wrong scope, but **a documented remedy that was never implemented**, recorded in
 a security review as though the design decision covered the implementation.
 Writing "the usual answer is X" in a review is not the same as X existing, and a
 review is exactly where that distinction gets lost.
+
+---
+
+## D-128 + D-129 — the sweep found two more, and the guard found one by itself
+
+### D-128 — level writes had D-120's defect, one module over
+
+`progress/repositories.get_level(db, level_id, organization_id)` is the **read**
+predicate. Three write paths passed the tenant to it and acted on the result:
+
+```
+update_level, set_level_status, delete_level
+```
+
+Verified through the admin UI: a school's `org_admin` unpublished a **platform
+level** (status → `draft`) and then **hard-deleted** it. Those are the graded
+levels every school shares — the same defect as D-120, in the module next door,
+found nine decisions later.
+
+### D-129 — and so did the reward definitions
+
+Same shape in `gamification/repositories`: `get_badge` / `get_achievement` take
+the read predicate, and `update_badge`, `update_achievement`, `delete_definition`
+used it. Verified: `POST /admin/badges/<platform id>/delete` → the platform badge
+was gone.
+
+### How these were actually found, because it matters
+
+Not by reading the code looking for the pattern. By **two different machines**:
+
+1. **A sweep.** A script listed every function in `repositories.py` whose
+   signature accepts a tenant predicate, then every call site that omits it. That
+   produced 8 `get_level` call sites and 3 `get_badge`/`get_achievement` ones.
+   This is the same technique that found D-116, and it found these in seconds.
+2. **The guard, once it was fixed.** D-123's discipline test knew three hardcoded
+   helper names, so it never looked at `get_level` — that is the documented
+   limitation, and D-128 is what it costs when it bites. The fix was to
+   **discover** scoped lookups from the AST instead of listing them: any function
+   in a `repositories.py` that accepts `organization_id` or `writable_by` is now
+   checked at every write-named call site. The moment that change landed, the
+   guard reported `get_badge` and `get_achievement` — functions nobody had told
+   it about, in a module nobody was examining.
+
+That is the whole argument for building guards rather than fixing findings. The
+guard did not know D-129 existed; it knew the shape, and the shape was there.
+
+**Fix.** `writable_by=` added to `get_level`, `get_badge`, `get_achievement`,
+following `get_node`/`get_question`, and the seven write call sites migrated.
+Tenants write their own rows; platform staff (no tenant) write platform rows;
+the two sets do not overlap.
+
+**Discrimination** (reverted to pre-fix `a3522bb`):
+
+| test | before | after |
+|---|---|---|
+| a school admin cannot unpublish a platform level | FAIL | pass |
+| a school admin cannot delete a platform level | FAIL | pass |
+| a school admin cannot delete a platform badge | FAIL | pass |
+| a school admin cannot delete a platform achievement | FAIL | pass |
+| a school can still manage its own levels | pass | pass |
+| a school can still manage its own badges/achievements | pass | pass |
+
+**Verified:** 427 passed on both database shapes, ruff clean.
+
+**Pattern count: seventeen.** D-128 and D-129 are the same defect as D-120 and
+D-121 — *visible* used where *mine* was meant — in two modules that had never
+been opened. The guard's discovery change is the first thing in this audit that
+found a defect without being told where to look, and that is the difference
+between the seventeen findings so far and the ones that have not happened yet.
+
+---
+
+## D-130 / D-131 — Content a school creates belongs to that school (and its copies do too)
+
+**Found:** `create_level` (`progress/service.py`) and `_admin_save`
+(`gamification/service.py`, behind `create_badge` / `create_achievement`)
+constructed the row without `organization_id`. Verified through the admin UI:
+
+```
+school org_admin -> POST /admin/levels/new
+level.organization_id == None        # platform-wide
+```
+
+That is the *fourth* module with this defect — after node (D-120), question
+(D-121) and import (D-122). The consequences stack with D-128/D-129: a school's
+own level, badge or achievement is stored as platform content, so it appears in
+every school's catalogue, and the write paths that D-128/D-129 tightened treat
+"platform" as writable by platform staff — but the row is still the school's own
+work, and the tenant that made it has silently published it to its competitors.
+
+**D-131** was found by the guard, not by hand. After D-130 the sweep that walks
+every constructor of a table with an `organization_id` column was extended to
+look through helpers — and it reported one site nobody had looked at:
+
+```
+school org_admin -> POST /admin/questions/<id>/duplicate
+duplicate.organization_id == None    # platform-wide copy of a school's question
+```
+
+`duplicate_question` copied `node_id`, `statement`, `answer`, `options`,
+`scoring`, `language` — everything except the column that says whose it is. The
+function already refuses to copy a row the caller cannot write, so the source's
+owner is the correct owner of the copy.
+
+**Fix.** `create_level` inherits its owner from the node it is attached to (same
+shape as D-121); `_admin_save` uses the request tenant; `duplicate_question`
+copies `question.organization_id`.
+
+**Guard** (`tests/test_create_ownership.py`, 6 tests). The one that matters is
+`test_no_authored_row_is_constructed_without_an_owner`: it parses every file
+under `app/` and fails on any constructor of an *authored* model
+(`ContentNode`, `Question`, `Level`, `Badge`, `Achievement`) that does not pass
+`organization_id`, **including** constructors hidden behind a helper that takes
+`model` as a parameter — which is exactly how `_admin_save` escaped the first
+version of the sweep. A companion test classifies every table that *has* an
+`organization_id` column, so a new tenant-scoped table cannot be silently
+skipped: it must be declared authorship or declared-not.
+
+**Discrimination** (reverted to pre-fix `3030fd5`):
+
+| test | before | after |
+|---|---|---|
+| a level a school creates belongs to that school | FAIL | pass |
+| a badge a school creates belongs to that school | FAIL | pass |
+| an achievement a school creates belongs to that school | FAIL | pass |
+| no authored row is constructed without an owner (sweep) | FAIL, names 6 sites | pass |
+| platform staff still create platform content | pass | pass |
+| every scoped table has been classified | pass | pass |
+
+**Verified:** 433 passed on both database shapes, ruff clean.
+
+**Pattern count: nineteen.** Two more findings, both the same omission, and the
+second one found by a guard written for the first. That is the useful result:
+the audit has stopped depending on where I happen to look next.
+
+---
+
+## D-132 / D-133 — The pages showed the platform's content and hid the school's own
+
+**Found:** every write path had been fixed (D-120 … D-131), so a school admin
+*could* create content — and then could not see it. The pages built their lists
+with no tenant:
+
+```
+/admin/levels        repo.list_levels(db)          -> platform levels only
+/admin/levels/new    list_all_nodes(db)            -> platform nodes only
+/admin/questions/new list_all_nodes(db)            -> platform nodes only
+/admin/questions     list_all_nodes(db)            -> platform nodes only
+```
+
+Both helpers default `organization_id=None`, and `None` means the platform view.
+So omitting the argument was not neutral: it selected a different catalogue.
+
+**The consequence was not cosmetic.** `/admin/questions/new` offered *only*
+platform nodes, and D-120 correctly refuses to write a question into platform
+content — so posting the form's own first option returned "Node not found". The
+school's own node was not in the list at all. Verified as a school org_admin:
+
+```
+POST /admin/questions/new  node=<offered platform node>  -> ?error=Node not found
+POST /admin/questions/new  node=<own node, pasted>       -> 303 created
+form offers own node: False
+```
+
+The only route to creating a question was to paste an id the form never showed.
+
+**D-133** surfaced while writing a fixture for D-132. `_validate_unlock_rule`
+looked prerequisites up unscoped, so:
+
+```
+school org_admin -> POST /admin/levels/new  unlock_mode=prerequisites
+                    prereq=<the school's own level>
+-> /admin/levels/new?error=Prerequisite level <id> not found
+```
+
+Prerequisites are the one relation levels exist for, and they were impossible to
+express for any level a school had created. The tenant now flows through both
+call sites (`create_level`, `update_level`).
+
+`_newly_unlocked` had the same omission in the service layer: it listed
+published levels with no tenant, so a school's level could never be announced as
+unlocked, even though the student's own level list (`levels_payload`, D-114) is
+tenant-scoped and does show it. The tenant comes from `session.organization_id`.
+
+**Guard** (`tests/test_tenant_scope_discipline.py`, +2 tests). The existing
+guard only inspects write functions, which is why this whole class went
+unnoticed — the calls were in page handlers. The new
+`test_every_catalogue_page_passes_a_tenant` fails any call to `list_all_nodes`
+or `list_levels` that omits the tenant, anywhere under `app/`. It found both
+remaining sites (`questions_home`'s node map, `_newly_unlocked`) on its first
+run, before either had a test.
+
+**Discrimination** (reverted to `5d88e6b`, pre-fix):
+
+| test | before | after |
+|---|---|---|
+| the levels page lists the school's own levels | FAIL | pass |
+| the level form offers the school's own nodes | FAIL | pass |
+| the question form offers a node the school can use | FAIL | pass |
+| the question list names the node of the school's own question | FAIL | pass |
+| `_newly_unlocked` sees the tenant's levels | FAIL | pass |
+| a school can make its own level a prerequisite | FAIL | pass |
+| every catalogue page passes a tenant (sweep) | FAIL, names 5 sites | pass |
+| a tenant admin can still ask for the platform view | pass | pass |
+| platform staff still see the platform tree | pass | pass |
+| a school cannot make another school's level a prerequisite | pass | pass |
+
+The last three are the guard against over-correction: `?scope=platform` still
+narrows to platform, platform staff are unchanged, and widening the prerequisite
+lookup did not widen it to other tenants.
+
+**Verified:** 444 passed on both database shapes, ruff clean.
+
+**Pattern count: twenty-two.** The read side of the same defect. Worth noting
+where it came from: not from reading more code, but from writing a fixture that
+tried to *use* the feature and could not. The tests are now the instrument.
+
+---
+
+## D-134 — Every school could read every other school's questions, with the answer key
+
+**Found** by following D-132/D-133 into the learner-facing API rather than the
+admin pages. `node_questions` scopes the *node*:
+
+```python
+node = ...where(ContentNode.id == nid, ..., _visible_to(org_id))
+```
+
+and then selects the questions inside it with nothing:
+
+```python
+select(Question).where(Question.node_id == nid, Question.status == "published", ...)
+```
+
+A public platform node is the normal case — the seeded curriculum every school
+shares — so **the node that is visible to everyone is a doorway into the private
+questions every school put inside it.** Verified with a real API session:
+
+```
+student in school A (no membership of B)
+GET /api/v1/math/nodes/<public platform node>/questions
+-> 200 [{"statement": "ORG-B SECRET ...", "answer": {"option_keys": ["A"]}, ...}]
+```
+
+The payload carries `answer`. This is not only a content leak — it is the answer
+key of a competitor's paid material.
+
+**Two more layers of the same hole:**
+
+- `published_questions_in` (progress/repositories.py) builds a practice session's
+  candidate pool with no tenant, so a session on the same public node draws from
+  other schools' questions.
+- `answer_question` selects the question by id with no tenant. Once an id is read
+  from layer one, it can be submitted. Verified end-to-end before the fix:
+
+```
+POST /api/v1/progress/sessions       {"mode":"free","node_id":<public>}  -> 201
+POST /api/v1/progress/sessions/<id>/answer  {"question_id": <B's id>}   -> 200 accepted
+```
+
+So the leak composed into cross-tenant scoring, not just disclosure.
+
+**Fix.** The D-080 read predicate (`organization_id IS NULL OR = org`) applied at
+all three layers: `_question_visible_to()` in the content API,
+`published_questions_in(..., organization_id=)` in the progress repository, and
+`_question_readable_by(session.organization_id)` in `answer_question`.
+
+**Tests** (`tests/test_question_visibility.py`, 8). The last one is a sweep: any
+`select(Question)` outside a repository or the admin router that carries no
+tenant predicate — inline or through one of the named predicate helpers — fails.
+
+**Discrimination** (reverted to pre-fix `af431a5`):
+
+| test | before | after |
+|---|---|---|
+| a school cannot read another school's questions | FAIL (leaked) | pass |
+| a school cannot answer another school's question | FAIL (200 accepted) | pass |
+| a practice session does not draw from other schools' questions | FAIL | pass |
+| `published_questions_in` keeps the platform view by default | FAIL | pass |
+| `select(Question)` sweep | FAIL, names 2 sites | pass |
+| a school still sees platform questions | pass | pass |
+| a school sees its own questions in the same node | pass | pass |
+| fixtures really create tenant-owned questions | pass | pass |
+
+The three passing guards are the over-correction check: the shared curriculum
+stays visible, a school's own questions stay readable and answerable.
+
+**Verified:** 452 passed on both database shapes, ruff clean.
+
+**Pattern count: twenty-three.** This is the highest-severity finding of the
+audit so far. It is also the clearest illustration of why the earlier fixes were
+not enough on their own: D-121 fixed the admin pages and left the learner path,
+which is the one that hands out answers.

@@ -531,6 +531,12 @@ def duplicate_question(db: Session, admin: User, question_id: uuid.UUID, ctx) ->
     copy = Question(
         id=uuid7(),
         node_id=question.node_id,
+        # D-131: the copy must inherit the source's owner, not the NULL default.
+        # A duplicate of a school's question was being minted as platform
+        # content -- visible to every school and writable by whoever can write
+        # platform rows. `duplicate_question` already refuses to copy a row the
+        # caller cannot write, so the source's owner is the right owner.
+        organization_id=question.organization_id,
         type=question.type,
         statement=question.statement,
         answer=question.answer,

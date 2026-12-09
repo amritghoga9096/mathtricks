@@ -29,8 +29,7 @@ def last_balance(
         stmt.where(model.organization_id.is_(None))
         if organization_id is None
         else stmt.where(
-            (model.organization_id.is_(None))
-            | (model.organization_id == organization_id)
+            (model.organization_id.is_(None)) | (model.organization_id == organization_id)
         )
     )
     row = db.execute(
@@ -40,15 +39,11 @@ def last_balance(
 
 
 def find_ledger_by_event(db: Session, model, event_id: uuid.UUID):
-    return db.execute(
-        select(model).where(model.event_id == event_id)
-    ).scalar_one_or_none()
+    return db.execute(select(model).where(model.event_id == event_id)).scalar_one_or_none()
 
 
 def get_streak(db: Session, user_id: uuid.UUID) -> UserStreak | None:
-    return db.execute(
-        select(UserStreak).where(UserStreak.user_id == user_id)
-    ).scalar_one_or_none()
+    return db.execute(select(UserStreak).where(UserStreak.user_id == user_id)).scalar_one_or_none()
 
 
 def list_badges(db: Session, status: str | None = None) -> list[Badge]:
@@ -59,9 +54,7 @@ def list_badges(db: Session, status: str | None = None) -> list[Badge]:
     return list(db.execute(stmt).scalars().all())
 
 
-def list_achievements(
-    db: Session, status: str | None = None
-) -> list[Achievement]:
+def list_achievements(db: Session, status: str | None = None) -> list[Achievement]:
     stmt = select(Achievement)
     if status:
         stmt = stmt.where(Achievement.status == status)
@@ -70,15 +63,25 @@ def list_achievements(
 
 
 def get_badge(
-    db: Session, badge_id: uuid.UUID, organization_id: uuid.UUID | None = None
+    db: Session,
+    badge_id: uuid.UUID,
+    organization_id: uuid.UUID | None = None,
+    *,
+    writable_by: uuid.UUID | None = None,
 ) -> Badge | None:
     """Badge by id, scoped like every other getter (D-080/D-081).
 
     `None` means platform-only, not unscoped — an admin acting for a tenant
     passes their org explicitly.
+
+    Phase 31 (D-129): `writable_by` is the write predicate, same as `get_node`.
+    Three write paths used the read predicate and could therefore edit and
+    hard-delete **platform** badges, which every school shares.
     """
     stmt = select(Badge).where(Badge.id == badge_id)
-    if organization_id is None:
+    if writable_by is not None:
+        stmt = stmt.where(Badge.organization_id == writable_by)
+    elif organization_id is None:
         stmt = stmt.where(Badge.organization_id.is_(None))
     else:
         stmt = stmt.where(
@@ -94,10 +97,14 @@ def get_achievement(
     db: Session,
     achievement_id: uuid.UUID,
     organization_id: uuid.UUID | None = None,
+    *,
+    writable_by: uuid.UUID | None = None,
 ) -> Achievement | None:
-    """Achievement by id, same scoping contract as `get_badge`."""
+    """Achievement by id, same scoping contract as `get_badge` (D-129)."""
     stmt = select(Achievement).where(Achievement.id == achievement_id)
-    if organization_id is None:
+    if writable_by is not None:
+        stmt = stmt.where(Achievement.organization_id == writable_by)
+    elif organization_id is None:
         stmt = stmt.where(Achievement.organization_id.is_(None))
     else:
         stmt = stmt.where(
@@ -110,20 +117,18 @@ def get_achievement(
 
 
 def granted_badge_ids(db: Session, user_id: uuid.UUID) -> set[uuid.UUID]:
-    rows = db.execute(
-        select(UserBadge.badge_id).where(UserBadge.user_id == user_id)
-    ).scalars().all()
+    rows = (
+        db.execute(select(UserBadge.badge_id).where(UserBadge.user_id == user_id)).scalars().all()
+    )
     return set(rows)
 
 
-def granted_achievement_ids(
-    db: Session, user_id: uuid.UUID
-) -> set[uuid.UUID]:
-    rows = db.execute(
-        select(UserAchievement.achievement_id).where(
-            UserAchievement.user_id == user_id
-        )
-    ).scalars().all()
+def granted_achievement_ids(db: Session, user_id: uuid.UUID) -> set[uuid.UUID]:
+    rows = (
+        db.execute(select(UserAchievement.achievement_id).where(UserAchievement.user_id == user_id))
+        .scalars()
+        .all()
+    )
     return set(rows)
 
 
@@ -143,8 +148,7 @@ def user_badges(
         stmt.where(Badge.organization_id.is_(None))
         if organization_id is None
         else stmt.where(
-            (Badge.organization_id.is_(None))
-            | (Badge.organization_id == organization_id)
+            (Badge.organization_id.is_(None)) | (Badge.organization_id == organization_id)
         )
     )
     return list(db.execute(stmt.order_by(UserBadge.awarded_at)).all())

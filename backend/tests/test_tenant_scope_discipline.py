@@ -26,9 +26,19 @@ BACKEND = pathlib.Path(__file__).resolve().parents[1]
 APP = BACKEND / "app"
 
 # Functions that *decide by lookup* and whose answer changes what the caller is
-# allowed to do. Only the ones that carry a tenant predicate; a pure id fetch
-# has nothing to get wrong.
-SCOPED_LOOKUPS = {"get_node", "get_question", "get_node_by_slug"}
+# allowed to do, discovered from the source rather than listed here.
+#
+# D-128 is why this is discovered and not hardcoded. The first version of this
+# guard knew exactly three names (`get_node`, `get_question`,
+# `get_node_by_slug`) and therefore did not look at `get_level` at all -- which
+# had the identical defect, in a module one directory away. A list of names is a
+# list of the defects you have already found; the point of a guard is the one you
+# have not.
+#
+# A "scoped lookup" is now: a function in a `repositories.py` whose signature
+# accepts a tenant predicate. Any such function can be called either way, so any
+# call from a write path is checked.
+SCOPED_LOOKUP_DISCOVERY = "repositories.py"
 
 # A function whose name says it writes. Matching on the verb is crude, and that
 # is the point: a new `archive_node` / `merge_questions` will match too, and a
@@ -53,6 +63,29 @@ WRITE_PREFIXES = (
 WRITE_KEYWORD = "writable_by"
 
 
+def _discover_scoped_lookups() -> set[str]:
+    """Every repository function that takes a tenant predicate.
+
+    Cheap (a few hundred files, parsed once per session) and, unlike a written
+    list, it cannot go stale: adding `writable_by=` to a new repository function
+    enrols it in the check automatically.
+    """
+    cache = globals().get("_SCOPED_CACHE")
+    if cache is not None:
+        return cache
+    found: set[str] = set()
+    for path in sorted(APP.rglob(SCOPED_LOOKUP_DISCOVERY)):
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            names = {a.arg for a in fn.args.args} | {a.arg for a in fn.args.kwonlyargs}
+            if names & {"organization_id", "writable_by"}:
+                found.add(fn.name)
+    globals()["_SCOPED_CACHE"] = found
+    return found
+
+
 def _scoped_lookup_calls_in(func: ast.FunctionDef | ast.AsyncFunctionDef):
     """Yield (function, call, helper, keyword names) for scoped lookups in [func].
 
@@ -64,7 +97,7 @@ def _scoped_lookup_calls_in(func: ast.FunctionDef | ast.AsyncFunctionDef):
         if not isinstance(call, ast.Call):
             continue
         helper = getattr(call.func, "id", None) or getattr(call.func, "attr", None)
-        if helper not in SCOPED_LOOKUPS:
+        if helper not in _discover_scoped_lookups():
             continue
         yield func, call, helper, {kw.arg for kw in call.keywords}
 
@@ -137,7 +170,7 @@ def delete_thing(db, node_id, ctx):
 """
 
     def _kwargs_of_first_call(src: str) -> set[str]:
-        """Keywords of the first call to a name in SCOPED_LOOKUPS.
+        """Keywords of the first call to a discovered scoped lookup.
 
         Not "the first Call node": `getattr(ctx, "organization_id", None)` is
         also a Call and comes first in the walk, which is how this helper was
@@ -147,7 +180,7 @@ def delete_thing(db, node_id, ctx):
         for call in ast.walk(func):
             if isinstance(call, ast.Call):
                 helper = getattr(call.func, "id", None) or getattr(call.func, "attr", None)
-                if helper in SCOPED_LOOKUPS:
+                if helper in _discover_scoped_lookups():
                     return {kw.arg for kw in call.keywords}
         raise AssertionError("no scoped lookup found in the fixture source")
 
@@ -190,3 +223,84 @@ def delete_thing(db, node_id, ctx):
 def test_the_verb_matching_is_what_it_says(name, should_match):
     """Pinned so the guard cannot silently stop matching writes."""
     assert name.startswith(WRITE_PREFIXES) is should_match
+
+
+# ---------------------------------------------------------------------------
+# D-132: the read side. A page that forgets the tenant silently shows the
+# *platform* view — narrower, so it is not a leak, which is exactly why it went
+# unnoticed for three modules: nothing failed, the school just could not see its
+# own content. The write guard above cannot catch it, because these calls are not
+# in write functions.
+# ---------------------------------------------------------------------------
+
+# Reads that answer "what is in my catalogue". Calling one with no tenant
+# resolves to platform-only, which is the platform view by accident.
+CATALOGUE_READS = {"list_all_nodes", "list_levels"}
+
+
+def _unscoped_catalogue_reads_in(func):
+    """The detector itself, split out so the meta-test drives the real logic."""
+    if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return
+    for call in ast.walk(func):
+            if not isinstance(call, ast.Call):
+                continue
+            helper = getattr(call.func, "id", None) or getattr(call.func, "attr", None)
+            if helper not in CATALOGUE_READS:
+                continue
+            keywords = {kw.arg for kw in call.keywords}
+            if "organization_id" in keywords or len(call.args) >= 2:
+                continue
+            yield func, call, helper
+
+
+def _unscoped_catalogue_reads(path: pathlib.Path):
+    tree = ast.parse(path.read_text(), filename=str(path))
+    for func in ast.walk(tree):
+        yield from _unscoped_catalogue_reads_in(func)
+
+
+def test_every_catalogue_page_passes_a_tenant():
+    """A page must say whose catalogue it is showing, even when that is "platform".
+
+    Both helpers have an `organization_id=None` default that means the platform
+    view. Omitting the argument is therefore not neutral: it chooses platform.
+    """
+    problems = []
+    for path in sorted(APP.rglob("*.py")):
+        for func, call, helper in _unscoped_catalogue_reads(path):
+            rel = path.relative_to(BACKEND)
+            problems.append(
+                f"{rel}:{call.lineno} in {func.name}(): {helper}(...) with no tenant. "
+                "The default resolves to the platform view, so a tenant's own rows "
+                "are hidden from it (D-132). Pass organization_id=."
+            )
+    assert not problems, "catalogue reads must name their tenant:\n  " + "\n  ".join(problems)
+
+
+def test_the_catalogue_guard_can_actually_fail():
+    """A guard nobody has seen fail is a guard nobody knows works."""
+    bad = """
+def levels_home(request, db):
+    return repo.list_levels(db)
+"""
+    found = [
+        (f.name, call.lineno, helper)
+        for f, call, helper in _unscoped_catalogue_reads_in(ast.parse(bad).body[0])
+    ]
+    assert found == [("levels_home", 3, "list_levels")]
+
+    good = """
+def levels_home(request, db, org_id):
+    return repo.list_levels(db, organization_id=org_id)
+"""
+    assert not list(_unscoped_catalogue_reads_in(ast.parse(good).body[0]))
+
+    # The tenant passed positionally is equally correct here -- this is a read
+    # predicate, so position 3 is the tenant, unlike the write guard where a
+    # positional tenant is the D-120 bug.
+    positional = """
+def levels_home(request, db, org_id):
+    return repo.list_levels(db, org_id)
+"""
+    assert not list(_unscoped_catalogue_reads_in(ast.parse(positional).body[0]))

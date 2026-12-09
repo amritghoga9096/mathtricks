@@ -3723,3 +3723,75 @@ mistake, and in every case the parameter was named `organization_id`, which
 reads like ownership and is not. If there is one refactor this codebase wants
 next, it is making that distinction structural everywhere rather than
 remembered per call site.
+
+---
+
+## D-122 — the bulk importer was the last unscoped write path (Phase 26, server)
+
+The lead that had been open since the Phase 24 sweep: `_resolve_node_path`
+walked the content tree with `get_node_by_slug(db, parent_id, slug)` — no tenant
+argument anywhere in the function. Every other write path in the module had been
+fixed; this one had not, because it did not look like a write path. It is one:
+it decides which node a row is written into.
+
+Reproduced, not inferred. A school `org_admin` imports a CSV whose `node_path`
+is another school's topic title; the row lands in that topic:
+
+```
+import_questions -> {'inserted': 1, 'errors': [], 'total': 1}
+questions in A's topic: 1
+statement: INJECTED BY B | organization_id: None
+```
+
+Two defects stacked in one flow:
+
+1. **the path resolved across tenants** — a `node_path` is words a teacher
+   types, so guessing another school's topic name is the whole attack;
+2. **the imported question inherited no owner** — the importer builds its own
+   `Question(...)` rows rather than calling `create_question`, so it missed
+   D-121's stamp. The row was stored as **platform content**: injected into
+   another school *and* republished to all of them.
+
+**Fix.**
+
+- `get_node_by_slug` takes `organization_id` and filters on it. `None` means the
+  platform tree — which is what platform staff mean, and what every unscoped
+  caller was accidentally getting.
+- `_resolve_node_path` threads the importing tenant through every segment, so a
+  path that touches a node the tenant cannot write resolves to `None` and the
+  row is rejected with the existing "create the category/topic tree first"
+  error.
+- imported questions inherit `organization_id` from the resolved node, matching
+  `create_question`.
+
+**A correctness fix fell out of it, and it is not cosmetic.** Sibling slug
+uniqueness is per owner — two schools may each have `algebra` under the platform
+root, and platform staff create under the platform tree. `create_node`'s
+"slug already exists" check and `update_node`'s rename check both used the
+unscoped lookup, so a school creating `algebra` could be told the name was taken
+by *the platform's* `algebra`, or by another school's, depending on which row
+the query returned first. Both now scope to the owner. That also means the
+unique index and the application's idea of uniqueness now agree; before, the
+database would have allowed what the application refused.
+
+**Discrimination** (reverted to pre-fix):
+
+| test | before | after |
+|---|---|---|
+| a school cannot import into another school's topic | FAIL | pass |
+| an imported question belongs to the importing school | FAIL | pass |
+| a school can still import into its own topic | pass | pass |
+| platform staff can still import into platform topics | pass | pass |
+
+Four of four, two of each kind — the guards matter as much as the failures here,
+because "refuse everything" would pass the first two.
+
+**Verified:** 394 passed on both database shapes (unix socket/trust and
+TCP/scram, fresh database), ruff clean.
+
+**Pattern count: twelve.** D-114, D-115, D-116, D-120, D-121, D-122. Six of the
+twelve findings in this audit are one mistake: **a tenant filter applied to the
+thing that was obviously a query, and not to the thing next to it that was
+also a query.** The importer is the clearest case — the same function that had
+already been fixed twice elsewhere, sitting two screens below, unfixed, because
+its signature did not mention a tenant and so it did not look like it needed one.

@@ -55,8 +55,28 @@ def get_node(
     return db.execute(stmt).scalar_one_or_none()
 
 
-def get_node_by_slug(db: Session, parent_id: uuid.UUID | None, slug: str) -> ContentNode | None:
+def get_node_by_slug(
+    db: Session,
+    parent_id: uuid.UUID | None,
+    slug: str,
+    organization_id: uuid.UUID | None = None,
+) -> ContentNode | None:
+    """Sibling lookup by slug, scoped to one tenant's writable set (D-122).
+
+    Slug uniqueness is per (parent, owner) in practice: two schools may each
+    have `algebra` under the platform root, and platform staff create under the
+    platform tree. Before this the lookup ignored the owner entirely, so a
+    caller that meant "my sibling with this slug" matched whichever row came
+    back first -- possibly another school's -- and then treated it as its own.
+
+    `organization_id=None` means the platform tree, which is what platform staff
+    mean and what every unscoped caller was accidentally getting.
+    """
     stmt = select(ContentNode).where(ContentNode.slug == slug, ContentNode.deleted_at.is_(None))
+    if organization_id is None:
+        stmt = stmt.where(ContentNode.organization_id.is_(None))
+    else:
+        stmt = stmt.where(ContentNode.organization_id == organization_id)
     if parent_id is None:
         stmt = stmt.where(ContentNode.parent_id.is_(None))
     else:

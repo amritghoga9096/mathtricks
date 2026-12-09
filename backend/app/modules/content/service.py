@@ -110,18 +110,22 @@ def create_node(
     elif node_type != "category":
         raise AppError(400, "invalid_hierarchy", "Root nodes must be categories")
 
-    final_slug = slugify(slug or title)
-    if not final_slug:
-        raise AppError(400, "invalid_slug", "Slug is required")
-    if get_node_by_slug(db, parent_id, final_slug):
-        raise AppError(409, "slug_exists", f"A sibling with slug '{final_slug}' already exists")
-
     # D-120: a node inherits its owner from its parent; a root created by a
     # tenant belongs to that tenant. Before this the column was left at its
     # default (NULL), so a school's own content was stored as platform-wide.
     owner_org = (
         parent.organization_id if parent is not None else getattr(ctx, "organization_id", None)
     )
+
+    final_slug = slugify(slug or title)
+    if not final_slug:
+        raise AppError(400, "invalid_slug", "Slug is required")
+    # D-122: sibling uniqueness is per owner. A school's `algebra` must not
+    # collide with the platform's, and must not be able to *find* the platform's
+    # and conclude the name is taken.
+    if get_node_by_slug(db, parent_id, final_slug, organization_id=owner_org):
+        raise AppError(409, "slug_exists", f"A sibling with slug '{final_slug}' already exists")
+
     node = ContentNode(
         id=uuid7(),
         parent_id=parent_id,
@@ -172,7 +176,9 @@ def update_node(
     final_slug = slugify(slug or title)
     if not final_slug:
         raise AppError(400, "invalid_slug", "Slug is required")
-    existing = get_node_by_slug(db, node.parent_id, final_slug)
+    existing = get_node_by_slug(
+        db, node.parent_id, final_slug, organization_id=node.organization_id
+    )
     if existing is not None and existing.id != node.id:
         raise AppError(409, "slug_exists", f"A sibling with slug '{final_slug}' already exists")
     node.title = title.strip()
@@ -409,9 +415,7 @@ def update_question(
     marks: int,
     ctx,
 ) -> Question:
-    question = get_question(
-        db, question_id, writable_by=getattr(ctx, "organization_id", None)
-    )
+    question = get_question(db, question_id, writable_by=getattr(ctx, "organization_id", None))
     if question is None:
         raise AppError(404, "not_found", "Question not found")
     # Ownership, not visibility (D-120): a tenant admin may see platform
@@ -469,9 +473,7 @@ def set_question_status(
 ) -> Question:
     if status not in ("draft", "published"):
         raise AppError(400, "invalid_status", "Status must be draft or published")
-    question = get_question(
-        db, question_id, writable_by=getattr(ctx, "organization_id", None)
-    )
+    question = get_question(db, question_id, writable_by=getattr(ctx, "organization_id", None))
     if question is None:
         raise AppError(404, "not_found", "Question not found")
     if status == "published":
@@ -506,9 +508,7 @@ def set_question_status(
 
 
 def delete_question(db: Session, admin: User, question_id: uuid.UUID, ctx) -> None:
-    question = get_question(
-        db, question_id, writable_by=getattr(ctx, "organization_id", None)
-    )
+    question = get_question(db, question_id, writable_by=getattr(ctx, "organization_id", None))
     if question is None:
         raise AppError(404, "not_found", "Question not found")
     statement = question.statement
@@ -527,9 +527,7 @@ def delete_question(db: Session, admin: User, question_id: uuid.UUID, ctx) -> No
 
 
 def duplicate_question(db: Session, admin: User, question_id: uuid.UUID, ctx) -> Question:
-    question = get_question(
-        db, question_id, writable_by=getattr(ctx, "organization_id", None)
-    )
+    question = get_question(db, question_id, writable_by=getattr(ctx, "organization_id", None))
     if question is None:
         raise AppError(404, "not_found", "Question not found")
     copy = Question(
@@ -583,14 +581,23 @@ IMPORT_COLUMNS = [
 ]
 
 
-def _resolve_node_path(db: Session, path: str) -> ContentNode | None:
+def _resolve_node_path(
+    db: Session, path: str, organization_id: uuid.UUID | None = None
+) -> ContentNode | None:
+    """Resolve a typed `A > B > C` path to the node it ends at (D-122).
+
+    `organization_id` is the importing tenant, or None for platform staff. Each
+    segment must resolve to a node that tenant may **write**, not merely see:
+    a path is just words a teacher types, so naming another school's topic was
+    enough to have rows written into it. See `get_node(writable_by=...)`.
+    """
     segments = [s.strip() for s in path.replace(">", "/").split("/") if s.strip()]
     if not segments:
         return None
     parent_id: uuid.UUID | None = None
     node: ContentNode | None = None
     for segment in segments:
-        node = get_node_by_slug(db, parent_id, slugify(segment))
+        node = get_node_by_slug(db, parent_id, slugify(segment), organization_id=organization_id)
         if node is None:
             return None
         parent_id = node.id
@@ -613,7 +620,7 @@ def import_questions(
         errors.extend(row_errors)
         if payload is None:
             continue
-        node = _resolve_node_path(db, payload["node_path"])
+        node = _resolve_node_path(db, payload["node_path"], getattr(ctx, "organization_id", None))
         if node is None:
             errors.append(
                 f"row {index}: node_path '{payload['node_path']}' not found "
@@ -626,6 +633,7 @@ def import_questions(
             continue
         seen.add(key)
         payload["node_id"] = node.id
+        payload["organization_id"] = node.organization_id
         validated.append(payload)
 
     if errors:
@@ -636,6 +644,10 @@ def import_questions(
             Question(
                 id=uuid7(),
                 node_id=payload["node_id"],
+                # D-122: inherit the owner from the node, like create_question
+                # does (D-121). This path built its own rows and skipped it, so
+                # imported questions were published as platform content.
+                organization_id=payload["organization_id"],
                 type=payload["type"],
                 statement=payload["statement"],
                 answer=payload["answer"],

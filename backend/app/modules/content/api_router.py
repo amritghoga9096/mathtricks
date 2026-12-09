@@ -100,21 +100,24 @@ def content_tree(
                 _visible_to(org_id),
             )
             .order_by(ContentNode.display_order, ContentNode.title)
-        ).scalars().all()
+        )
+        .scalars()
+        .all()
     )
     child_ids = [r.id for r in roots]
     children_by_parent: dict = {rid: [] for rid in child_ids}
     if child_ids:
         direct_children = list(
             db.execute(
-                select(ContentNode)
-                .where(
+                select(ContentNode).where(
                     ContentNode.parent_id.in_(child_ids),
                     ContentNode.status == "published",
                     ContentNode.deleted_at.is_(None),
                     _visible_to(org_id),
                 )
-            ).scalars().all()
+            )
+            .scalars()
+            .all()
         )
         for c in direct_children:
             children_by_parent.setdefault(c.parent_id, []).append(c)
@@ -147,14 +150,15 @@ def node_detail(
         raise AppError(404, "not_found", "Node not found")
     children = list(
         db.execute(
-            select(ContentNode)
-            .where(
+            select(ContentNode).where(
                 ContentNode.parent_id == nid,
                 ContentNode.status == "published",
                 ContentNode.deleted_at.is_(None),
                 _visible_to(org_id),
             )
-        ).scalars().all()
+        )
+        .scalars()
+        .all()
     )
     return _node_payload(node, children)
 
@@ -190,6 +194,8 @@ def node_questions(
                 Question.deleted_at.is_(None),
             )
             .order_by(Question.created_at)
-        ).scalars().all()
+        )
+        .scalars()
+        .all()
     )
     return [_question_payload(q) for q in questions]

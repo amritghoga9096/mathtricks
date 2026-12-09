@@ -102,8 +102,11 @@ and headers (`X-Organization-Id`). Every one is re-resolved server-side;
 *Attack:* content titles, org names and question statements are admin-supplied
 and rendered into HTML.
 
-*State:* Jinja2 autoescape covers the templates (no `|safe` on user data —
-grepped). But **no CSP was sent at all** before `D-085`. Now: `script-src
+*State:* Jinja2 autoescape covers the templates. **Correction (D-094):** an
+earlier revision of this line claimed "no `|safe` on user data — grepped". That
+was wrong; there are three (`body_html`, `jsonld`, `jsonld_extra`). The claim
+survived because none of them is *user* data in the narrow sense — and one of
+them still shipped a stored XSS, see T12. But **no CSP was sent at all** before `D-085`. Now: `script-src
 'self' https://cdn.jsdelivr.net 'unsafe-eval'` with **no `unsafe-inline` for
 scripts**, `object-src 'none'`, `base-uri 'self'`. Inline `<style>` blocks are
 why `style-src` allows `unsafe-inline`; there are no inline `<script>` blocks,
@@ -149,6 +152,26 @@ ciphertext; admin fields are write-only. `.env` is not in Git.
 
 SQLAlchemy bound parameters throughout. `text()` appears in migrations and in
 index predicates (developer-authored constants), not in request paths.
+
+### T12 — Stored XSS via CMS markdown (severity: high) · **found and fixed**
+
+*Attack:* an admin-authored CMS body contains `[click](javascript:...)`. Admin
+accounts are what an attacker wants; a CMS body is a stored-XSS delivery
+vehicle on the most public surface in the product.
+
+*State:* raw HTML fragments were correctly escaped since D-059, which is why
+this looked safe. Markdown's own link syntax builds a real `<a href>` and the
+`markdown` library does not vet schemes, so six payloads executed:
+`javascript:`, mixed case, `java\tscript:` (browsers strip control characters
+inside a scheme), `data:text/html`, `vbscript:`, and `![x](...)` producing
+`<img src="javascript:...">`.
+
+*Fixed (D-094):* URLs are normalised (control characters stripped, lowercased)
+and `javascript/vbscript/data/file/blob` are rewritten to `#`, for `href` **and**
+`src`. The `src` half was missed by the first fix and found by a second round of
+payloads.
+
+*Tests:* `tests/test_markdown_safety.py` (25).
 
 ### T11 — Denial of service (severity: low, pre-launch) · **accepted**
 
@@ -208,6 +231,9 @@ The CSP tightened after Phase 18: assets are now vendored (`D-093`), so
 `script-src` is `'self'` with **no** `cdn.jsdelivr.net` and **no**
 `'unsafe-eval'`. §5 item 3 is therefore closed, and T4's residual risk drops to
 `style-src 'unsafe-inline'` only.
+
+T4's claim about `|safe` was corrected, and T12 was added: the vendoring work
+turned out to be the thing that surfaced a stored XSS that predated it.
 
 Remaining, unchanged:
 - Tailwind's runtime build still generates CSS in the browser. A build step

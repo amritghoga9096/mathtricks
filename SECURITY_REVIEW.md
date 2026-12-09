@@ -288,13 +288,20 @@ mitigation.
 
 ## 5. Open items, ranked by what would bite first
 
-0. **Login lockout is by design, not fixed.** The limiter now counts per
-   account as well as per IP, which closed the botnet bypass (D-098) — but a
-   single attacker still spends the *account's* budget and keeps the real user
-   out for the window. Verified after the fix. The usual answers are an unlock
-   link by verified email or a CAPTCHA after N failures; both are product
-   decisions, so this is recorded rather than improvised. See
-   `tests/test_login_lockout.py`, which states the same thing in its docstring.
+0. ~~**Login lockout has no way out.**~~ **Half closed by D-127.** The limiter
+   counts per account as well as per IP (D-098), so a single attacker still
+   spends the *account's* budget — that part is inherent to any account-keyed
+   throttle. What was broken is that the remedy this item named ("unlock via
+   verified email") **did not exist**: a user could complete a verified password
+   reset and still get 429, which made the lockout a free, renewable denial of
+   service with no exit for the owner. A completed reset now clears that
+   account's counters (`ratelimit.clear`), because proving the mailbox is
+   stronger evidence than the password it replaced.
+   Still product decisions, still open: an unlock link that does *not* force a
+   password change, a CAPTCHA after N failures, exponential backoff, and telling
+   the user their account is under attack. `tests/test_lockout_recovery.py` and
+   `tests/test_login_lockout.py` together state exactly what is and is not
+   covered.
 
 1. ~~Production must not connect as a `BYPASSRLS` superuser.~~ **Enforced since
    D-087:** startup now refuses to boot in production if no
@@ -571,3 +578,34 @@ is not "is the control correct" but "is the control reached from everywhere",
 and that requires grepping for the primitive (`TOTP(...).verify`, in this case)
 rather than inspecting the abstraction. The abstraction looked right because it
 was right; it was just not called.
+
+---
+
+### D-126 — the lockout weapon, closed on one route of three (security control scope, **found and fixed**)
+
+Severity: **medium-high**. A denial-of-service against specific accounts, and the
+second finding in a row where the control was correct but under-applied.
+
+D-098 identified IP-only rate limiting as a lockout weapon and gave the limiter a
+`subject` so a route could count against the account too. The API login adopted
+it. **The admin website login and the MFA challenge did not**, so:
+
+- an attacker spends the admin-login budget and a *different* admin on the same
+  address — school lab, office NAT — cannot sign in with the correct password;
+- five wrong codes against one `mfa_token` spend a bucket keyed only by IP, for
+  every admin behind that address.
+
+**Fixed** by scoping both, which required fixing the reader twice: it parsed JSON
+only (so forms silently fell back to IP-only — the defect wearing the fix's
+costume), and `await request.body()` raises `Stream consumed` once `Form(...)`
+has parsed the body. It now reads `request._form` first, falls back to the body,
+and **logs** any failure instead of degrading silently.
+
+Verified: 415 passed on both database shapes; 2 of 4 new tests fail on revert.
+
+**Standing lesson for this document:** this is the fourteenth finding on the same
+axis, and the third that is about *scope of a control* rather than correctness of
+one (D-098 → three credential routes, D-124 → four TOTP verifiers, D-126 → three
+credential routes again). Every one was found by counting the primitive
+(`.verify(`, `Form(...)`, `rate_limit_dependency(...)`) rather than reading the
+abstraction, because an abstraction that is right looks right from the inside.

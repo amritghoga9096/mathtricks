@@ -42,7 +42,12 @@ login_limiter = rate_limit_dependency(
 )
 register_limiter = rate_limit_dependency("auth_register", limit=5, window_seconds=3600)
 forgot_limiter = rate_limit_dependency("auth_forgot", limit=3, window_seconds=300)
-mfa_limiter = rate_limit_dependency("auth_mfa", limit=5, window_seconds=60)
+# D-126: keyed by account as well as address. The subject is the `mfa_token`
+# (an opaque handle for one account), so five wrong codes against one token no
+# longer spend the budget for every admin behind the same NAT.
+mfa_limiter = rate_limit_dependency(
+    "auth_mfa", limit=5, window_seconds=60, subject_field="mfa_token"
+)
 google_limiter = rate_limit_dependency("auth_google", limit=10, window_seconds=60)
 
 

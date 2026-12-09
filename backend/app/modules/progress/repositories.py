@@ -102,14 +102,30 @@ def get_session(db: Session, session_id: uuid.UUID) -> PracticeSession | None:
     ).scalar_one_or_none()
 
 
-def active_session(db: Session, user_id: uuid.UUID) -> PracticeSession | None:
-    return db.execute(
-        select(PracticeSession).where(
-            PracticeSession.user_id == user_id,
-            PracticeSession.status == "in_progress",
+def active_session(
+    db: Session, user_id: uuid.UUID, organization_id: uuid.UUID | None = None
+) -> PracticeSession | None:
+    """The in-progress session **in this tenant** (D-116).
+
+    Without the tenant filter this was user-wide: a session left open in school
+    A blocked every new session in school B with `409 session_in_progress`, and
+    the 409 body carried A's session id. A student could not practise in B
+    until they went back and finished, or abandoned, work in A.
+    """
+    stmt = select(PracticeSession).where(
+        PracticeSession.user_id == user_id,
+        PracticeSession.status == "in_progress",
+    )
+    stmt = (
+        stmt.where(PracticeSession.organization_id.is_(None))
+        if organization_id is None
+        else stmt.where(
+            (PracticeSession.organization_id.is_(None))
+            | (PracticeSession.organization_id == organization_id)
         )
-        .order_by(PracticeSession.started_at.desc())
-        .limit(1)
+    )
+    return db.execute(
+        stmt.order_by(PracticeSession.started_at.desc()).limit(1)
     ).scalar_one_or_none()
 
 

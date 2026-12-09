@@ -434,7 +434,9 @@ def start_session(
             400, "invalid_mode",
             f"Session mode {mode!r} is not available yet",
         )
-    existing = repo.active_session(db, user.id)
+    existing = repo.active_session(
+        db, user.id, getattr(ctx, "organization_id", None)
+    )
     if existing is not None:
         raise AppError(
             409, "session_in_progress",
@@ -513,6 +515,11 @@ def start_session(
         node_id=anchor_node,
         total_questions=total,
         source=source,
+        # The tenant the practice happened in (D-116). This was never set, so
+        # every session was born platform-owned no matter which school it was
+        # started in -- which is why `active_session` could not have filtered
+        # by tenant even if it had been asked to.
+        organization_id=getattr(ctx, "organization_id", None),
     )
     db.add(session)
     db.commit()
@@ -590,6 +597,10 @@ def answer_question(
         content_version=question.content_version,
         source=source,
         validation_status="accepted",
+        # The tenant of the session it belongs to (D-116). Without it an
+        # attempt was platform-owned and could not be attributed to the school
+        # it was answered in.
+        organization_id=session.organization_id,
     )
     db.add(attempt)
     session.answered += 1

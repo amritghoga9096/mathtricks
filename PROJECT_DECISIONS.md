@@ -2028,3 +2028,54 @@ fails on *correctly escaped* output, because the escaped text contains the
 string. It asserts on tags now.
 
 Backend 268 -> 294 passed, ruff clean.
+
+### D-095 — PHASE 19 CLOSED: WHAT SHIPPED, AND WHAT STILL NEEDS A HUMAN
+Phase 19 is "deployment and operations". `SYSTEM_ARCHITECTURE.md` named four
+things: CI, backups with offsite copy, a provider runbook, and self-hosted
+frontend assets. All four exist now. Two of them found bugs while being built.
+
+**Backend: 294 passed** (was 243 at the end of Phase 18), `ruff check .` clean,
+25 test files. No Flutter changes in this phase, so the app stands at 85 tests as
+last verified on the user's machine — not re-run here.
+
+| Item | Artifact | Verified |
+|------|----------|----------|
+| CI | `.github/workflows/{backend,app}.yml` | YAML parses; each step's content checked; Actions itself not executed here |
+| Production stack | `docker-compose.prod.yml` | posture tests; no Docker daemon here |
+| App role split | `scripts/{init-db,grant-app-role}.sql` | run: `superuser=f bypassrls=f policies=12`, DDL refused |
+| Edge | `nginx/prod.conf`, `proxy_common.conf` | brace/directive check; no nginx binary here |
+| Backups | `scripts/backup.sh` | run: success, failure (0 files), rotation |
+| Restore | `scripts/restore_rehearsal.sh` | run end to end (D-086) |
+| Runbook | `DEPLOYMENT.md` | ✅/⚠️ marked per step, appendix of methods |
+| Vendored assets | `app/static/vendor/` | served, hashed, CSP `script-src 'self'` |
+
+**Bugs this phase found**, all in code that already passed its own tests:
+* `backup.sh` left an empty `.dump` on failure — "14 days of backups" could be
+  14 empty files (D-091).
+* The app would have shipped with **zero security headers** had I not checked
+  the running app against the architecture table (D-085, Phase 18, but the same
+  habit).
+* CMS markdown allowed `javascript:` links — stored XSS on the public site (D-094).
+* My own CSP tightening would have broken the FAQ accordion, because the
+  vendored Alpine build uses `new Function` (D-094).
+* `.dockerignore` did not exist, so tests and fixtures shipped in the image (D-093).
+* Two of my own posture tests passed against broken config; both fixed and
+  mutation-checked (D-090).
+
+**What still needs a human before real users.** These are not code tasks and no
+amount of further work in this sandbox can close them:
+1. **First CI run.** The workflows have never executed. The first push will
+   find whatever is wrong with them.
+2. **First `docker compose -f docker-compose.prod.yml up --build`.** No Docker
+   daemon here; image builds are unproven.
+3. **TLS issuance** and a real domain.
+4. **A timed restore drill** on production-sized data — the rehearsal proves
+   correctness, not speed. `BACKUP_AND_RECOVERY.md` §7 says so.
+5. **An external security review.** `SECURITY_REVIEW.md` is a self-review and
+   should not be treated as one; it found six real defects, which is an argument
+   for how much a hostile reader would still find.
+6. **Monitoring/alerting.** Sentry is wired; nothing pages anyone.
+
+The honest summary of Phase 19: everything a repository can own is done and
+tested; everything that needs a machine this sandbox does not have is written
+down, marked, and waiting.

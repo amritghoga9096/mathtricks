@@ -571,3 +571,34 @@ is not "is the control correct" but "is the control reached from everywhere",
 and that requires grepping for the primitive (`TOTP(...).verify`, in this case)
 rather than inspecting the abstraction. The abstraction looked right because it
 was right; it was just not called.
+
+---
+
+### D-126 — the lockout weapon, closed on one route of three (security control scope, **found and fixed**)
+
+Severity: **medium-high**. A denial-of-service against specific accounts, and the
+second finding in a row where the control was correct but under-applied.
+
+D-098 identified IP-only rate limiting as a lockout weapon and gave the limiter a
+`subject` so a route could count against the account too. The API login adopted
+it. **The admin website login and the MFA challenge did not**, so:
+
+- an attacker spends the admin-login budget and a *different* admin on the same
+  address — school lab, office NAT — cannot sign in with the correct password;
+- five wrong codes against one `mfa_token` spend a bucket keyed only by IP, for
+  every admin behind that address.
+
+**Fixed** by scoping both, which required fixing the reader twice: it parsed JSON
+only (so forms silently fell back to IP-only — the defect wearing the fix's
+costume), and `await request.body()` raises `Stream consumed` once `Form(...)`
+has parsed the body. It now reads `request._form` first, falls back to the body,
+and **logs** any failure instead of degrading silently.
+
+Verified: 415 passed on both database shapes; 2 of 4 new tests fail on revert.
+
+**Standing lesson for this document:** this is the fourteenth finding on the same
+axis, and the third that is about *scope of a control* rather than correctness of
+one (D-098 → three credential routes, D-124 → four TOTP verifiers, D-126 → three
+credential routes again). Every one was found by counting the primitive
+(`.verify(`, `Form(...)`, `rate_limit_dependency(...)`) rather than reading the
+abstraction, because an abstraction that is right looks right from the inside.

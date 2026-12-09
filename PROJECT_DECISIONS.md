@@ -3413,3 +3413,68 @@ environment. All of that was wasted motion, because I was reasoning about what
 might differ instead of getting the one line of output. The lesson is not "try
 harder to reproduce": it is **make the failure say what it is, first**. Ten
 minutes of instrumenting would have replaced an hour of theorising.
+
+---
+
+## D-118 — the RLS tests had never run in CI (Phase 24, CI)
+
+Second and last reason the CI `test` job was red, found the same way as D-117:
+instrument, then read.
+
+```
+tests/test_rls.py — psycopg.OperationalError:
+password authentication failed for user "postgres"
+```
+
+`_scoped_engine()` built the restricted-role connection by string surgery:
+
+```python
+create_engine(str(engine.url).replace("postgres@", f"{SCOPED_ROLE}@"))
+```
+
+That works only when the URL carries no password:
+
+```
+socket URL : postgres@/postgres?host=...  -> mathtricks_app@/postgres?...   correct
+CI URL     : postgres:postgres@localhost  -> postgres:mathtricks_app@...    wrong
+```
+
+With a password present, the first `postgres@` substring it finds is the one
+formed by *username `postgres`, then `:` , then password `postgres` followed by
+`@`* — so the replacement lands on the **password**, and the test connects as
+`postgres` with the password `mathtricks_app`. Hence "authentication failed for
+user postgres".
+
+**What that means.** The nine RLS tests — which exist precisely to prove the
+safety net is real, per D-079 — have **never executed in CI**. They passed on the
+developer's machine because a passwordless socket URL happens to make the
+substring match the username. This is the same failure shape as D-117 and as the
+green test counts earlier in this phase: an environment that makes a test look
+green without the test doing anything.
+
+Worse, the fixture already contained the assertion that would have caught it:
+
+```python
+assert conn.execute(text("select current_user")).scalar() == SCOPED_ROLE
+```
+
+It never ran, because the connection failed first. A guard that is downstream of
+the failure it guards is not a guard.
+
+**Fix:** `engine.url.set(username=SCOPED_ROLE, password="")`. The `""` matters —
+SQLAlchemy's `URL.set(password=None)` means "leave it unchanged" and would carry
+the superuser's password onto the restricted role. Verified on CI's URL shape:
+old → `username=postgres, password=mathtricks_app`; new →
+`username=mathtricks_app, password=''`.
+
+**Verified locally:** the 9 RLS tests pass, 375 overall. Not verified: that CI
+now goes green end to end — that requires the run itself, which is the next
+thing to look at rather than something to assume.
+
+**Pattern count, and the one that matters more.** Nine defects now. But notice
+what this phase's last three had in common: D-117 (a dependency nobody declared),
+D-118 (a role swap that silently kept the superuser), and the earlier `+85`
+checkouts. **None of them were product bugs. All of them were the test suite
+lying about itself** — and every one was found by making the tool say what
+actually happened rather than by reasoning about it. The most useful thing built
+in this phase may turn out to be the habit of distrusting a green number.

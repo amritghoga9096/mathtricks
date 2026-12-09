@@ -49,8 +49,26 @@ def _ensure_scoped_role() -> None:
 
 
 def _scoped_engine():
-    """Engine connected as the non-superuser role (RLS actually applies)."""
-    return create_engine(str(engine.url).replace("postgres@", f"{SCOPED_ROLE}@"))
+    """Engine connected as the non-superuser role (RLS actually applies).
+
+    Built with `URL.set(username=...)`, not string replacement (D-117b).
+
+    The previous version did `str(engine.url).replace("postgres@", ...)`. That
+    only works when the URL has no password:
+
+        socket URL : postgres@/postgres?host=...   -> mathtricks_app@/postgres?...
+        CI URL     : postgres:postgres@localhost  -> postgres:mathtricks_app@...
+
+    With a password the substring match lands on the *password*, so the CI test
+    connected as `postgres` with the password `mathtricks_app` and got
+    "password authentication failed for user postgres" — which the job reported
+    as an operational error, not as "this test has never run in CI". The
+    fixture's own `assert current_user == SCOPED_ROLE` would have caught it
+    immediately; it never got that far.
+    """
+    # `password=""` not `None`: SQLAlchemy treats None as "leave it alone", and
+    # would keep the superuser's password on the scoped role.
+    return create_engine(engine.url.set(username=SCOPED_ROLE, password=""))
 
 
 @pytest.fixture(scope="module")

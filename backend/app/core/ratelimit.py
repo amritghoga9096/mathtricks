@@ -120,6 +120,50 @@ def rate_limit(
             )
 
 
+async def _subject_from_request(request: Request, field: str) -> str | None:
+    """The account a request acts on, from a JSON body or a form POST.
+
+    D-126: two things this has to get right, both of which failed silently the
+    first time it was written.
+
+    **Forms count.** The admin website login is a form POST, not JSON. A
+    JSON-only reader returned `subject=None` for it, and a limiter with no
+    subject is IP-only — the defect, wearing the costume of a fix.
+
+    **A parsed form eats the stream.** If the route declares `Form(...)`,
+    FastAPI has already consumed the body before dependencies run, so
+    `await request.body()` raises `Stream consumed` and a broad `except` turns
+    that into `subject=None`. `request._form` is the only readable source at
+    that point, so it is consulted first.
+    """
+    parsed_form = getattr(request, "_form", None)
+    if parsed_form is not None:
+        value = parsed_form.get(field)
+        text = str(value or "").strip()
+        return text or None
+
+    raw = await request.body()  # cached by Starlette; idempotent for JSON routes
+    if not raw:
+        return None
+
+    ctype = (request.headers.get("content-type") or "").lower()
+    if "application/x-www-form-urlencoded" in ctype or "multipart/form-data" in ctype:
+        import urllib.parse
+
+        parsed = urllib.parse.parse_qs(raw.decode("utf-8", "replace"), keep_blank_values=True)
+        value = (parsed.get(field) or [""])[0]
+    else:
+        import json as _json
+
+        try:
+            payload = _json.loads(raw)
+        except ValueError:
+            return None
+        value = payload.get(field) if isinstance(payload, dict) else None
+    text = str(value or "").strip()
+    return text or None
+
+
 def rate_limit_dependency(
     bucket: str,
     limit: int,
@@ -134,21 +178,22 @@ def rate_limit_dependency(
     The body is read without consuming it.
     """
 
-    def _dep(request: Request) -> None:
+    async def _dep(request: Request) -> None:
         subject = None
         if subject_field:
-            # Reading the body here is safe: Starlette caches it on the request,
-            # so the handler sees the same payload. A body that is not JSON (a
-            # form POST) simply yields no subject rather than an error.
             try:
-                payload = getattr(request, "_json", None)
-                if payload is None:
-                    import json as _json
-
-                    raw = getattr(request, "_body", b"") or b""
-                    payload = _json.loads(raw) if raw else {}
-                subject = str(payload.get(subject_field) or "") or None
-            except Exception:  # noqa: BLE001 — never let throttling 500 the request
+                subject = await _subject_from_request(request, subject_field)
+            except Exception:  # noqa: BLE001 — throttling must never 500 a request
+                # ...but it must not silently do nothing either. A `None` subject
+                # means the limiter falls back to IP-only, which is the defect
+                # this parameter exists to fix; so this is logged loudly rather
+                # than swallowed on the way past.
+                logger.warning(
+                    "rate-limit subject could not be read for bucket %r; falling "
+                    "back to IP-only for this request",
+                    bucket,
+                    exc_info=True,
+                )
                 subject = None
         rate_limit(request, bucket, limit, window_seconds, subject=subject)
 

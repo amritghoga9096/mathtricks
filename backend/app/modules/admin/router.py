@@ -49,7 +49,14 @@ router = APIRouter(tags=["admin"])
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "admin"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
-admin_login_limiter = rate_limit_dependency("admin_ui_login", limit=5, window_seconds=60)
+# D-126: `subject_field` is what stops this being a lockout weapon. The admin
+# login is a form POST, so the subject is taken from the submitted email rather
+# than a JSON body (see `rate_limit_dependency`). Without it, an attacker on a
+# shared address spends the budget and the real admin's correct password 429s --
+# the exact scenario D-098 fixed for the API and left open here.
+admin_login_limiter = rate_limit_dependency(
+    "admin_ui_login", limit=5, window_seconds=60, subject_field="email"
+)
 
 NAV = [
     ("dashboard", "/admin/", "Dashboard"),

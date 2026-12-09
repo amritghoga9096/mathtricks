@@ -114,12 +114,17 @@ class ContentRepositoryImpl implements ContentRepository {
   /// A row belongs to [org] if it was served for it, or is platform content
   /// (null), which every tenant may see (D-113). Anything cached for a
   /// different school is not served — that is the whole point.
-  Expression<bool> _belongs(NullableTextColumn column, String? org) =>
+  ///
+  /// Typed as drift's `GeneratedColumn<String>` rather than a table-specific
+  /// column so the same predicate serves `cachedNodes` and `cachedQuestions`.
+  /// (It is nullable in the schema; `isNull()`/`equals()` work on the generated
+  /// column itself, which is what the verifier accepted.)
+  Expression<bool> _belongs(GeneratedColumn<String> column, String? org) =>
       org == null ? column.isNull() : column.isNull() | column.equals(org);
 
   /// Delete condition matching [_belongs] exactly: scoped so refreshing one
   /// tenant's node never prunes another tenant's rows.
-  Expression<bool> _sameTenant(NullableTextColumn column, String? org) =>
+  Expression<bool> _sameTenant(GeneratedColumn<String> column, String? org) =>
       org == null ? column.isNull() : column.equals(org);
 
   Future<ContentNodeModel?> _cachedNode(String id) async {

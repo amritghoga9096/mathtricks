@@ -52,11 +52,19 @@ def _iso(value: datetime | None) -> str | None:
 
 
 def ingest_batch(
-    db: Session, user: User, batch: SyncBatchIn
+    db: Session, user: User, batch: SyncBatchIn, ctx=None
 ) -> dict:
     """Process each event independently; one bad event never fails the
-    batch (per-event results, OFFLINE_SYNC_DESIGN §5)."""
-    results = [_ingest_one(db, user, ev, batch.device_id) for ev in batch.events]
+    batch (per-event results, OFFLINE_SYNC_DESIGN §5).
+
+    `ctx` carries the request's active tenant, which the ATTEMPT path must
+    forward to `start_session` (D-105) — the same context the online route
+    passes. Optional only so existing direct callers keep working; the HTTP
+    route always supplies it.
+    """
+    results = [
+        _ingest_one(db, user, ev, batch.device_id, ctx) for ev in batch.events
+    ]
     server_time = _now()
     return {
         "results": results,
@@ -65,7 +73,7 @@ def ingest_batch(
     }
 
 
-def _ingest_one(db: Session, user: User, ev, device_id: str) -> dict:
+def _ingest_one(db: Session, user: User, ev, device_id: str, ctx=None) -> dict:
     event_id: UUID = ev.event_id
 
     # 1. idempotency stub (status=received), committed immediately so a
@@ -105,7 +113,7 @@ def _ingest_one(db: Session, user: User, ev, device_id: str) -> dict:
     # 2. process
     try:
         if ev.type == "ATTEMPT":
-            detail = _handle_attempt(db, user, ev)
+            detail = _handle_attempt(db, user, ev, ctx)
         elif ev.type == "PREFERENCE":
             detail = _handle_preference(db, user, ev)
         else:
@@ -196,7 +204,7 @@ def _touch_state(
 # ---------------------------------------------------------------------------
 
 
-def _handle_attempt(db: Session, user: User, ev) -> dict:
+def _handle_attempt(db: Session, user: User, ev, ctx=None) -> dict:
     from app.modules.progress import service as progress
 
     try:
@@ -220,6 +228,8 @@ def _handle_attempt(db: Session, user: User, ev) -> dict:
                     node_id=payload.session.node_id,
                     session_id=payload.session.id,
                     source="offline",
+                    # Same tenant scoping as the online route (D-105).
+                    ctx=ctx,
                 )
         except IntegrityError as exc:
             raise AppError(

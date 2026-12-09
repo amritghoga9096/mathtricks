@@ -1431,6 +1431,7 @@ admin editor so copy ships without a deploy.
 | D-102 | Invite page was an account-existence oracle by timing (12.8x); message was generic, the work was not (316 passed) | ✅ Verified |
 | D-103 | Invite page showed one org/role and `accept_invite` joined another (D-096's other half); page now agrees with the action (321 passed) | ✅ Verified |
 | D-104 | Password reset only spent the presented link — an attacker's older link re-took the account after recovery (326 passed) | ✅ Verified |
+| D-105 | Offline sync resolved levels with no tenant — a school's own level was `not_found` via sync while the online path returned 201 (330 passed) | ✅ Verified |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

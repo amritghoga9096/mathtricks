@@ -2502,3 +2502,68 @@ would cancel other people's work for no security gain.
 5 tests added; the two reproduction tests fail when the fix is reverted, while
 the three "already correct" assertions pass either way — which is what makes
 them worth having. Backend 321 → 326 passed, ruff clean.
+
+---
+
+## D-105 — Offline sync resolved content in the wrong tenant (Phase 23)
+
+**First defect outside the auth surface**, after three phases of auth work. The
+brief was breadth: sync, gamification, admin CRUD.
+
+**The defect.** `progress.start_session` scopes level lookups by the request's
+active tenant:
+
+```python
+level = repo.get_level(db, level_id, getattr(ctx, "organization_id", None))
+```
+
+and `repo.get_level` with `None` matches **only** platform content
+(`Level.organization_id IS NULL`). That is the right fail-closed default. The
+online route passes the context; the offline route did not:
+
+```python
+session = progress.start_session(db, user, ..., source="offline")   # no ctx
+```
+
+so a school's own level was unreachable through sync:
+
+```
+online  POST /api/v1/progress/sessions {"mode":"level","level_id":<school level>} -> 201
+offline same level via POST /api/v1/sync/events                                   -> rejected not_found
+```
+
+The app shows per-event `rejected` as "couldn't sync". A student inside a school
+could start a level in the app and it worked, but the same level answered while
+offline never synced. Platform content was unaffected, which is exactly why it
+survived four phases of testing: every test and every manual check used platform
+levels.
+
+**Not a cross-tenant leak, and worth saying so.** Passing `None` *narrows* to
+platform-only; it does not widen to another tenant's rows. So this is a
+functional gap, not a security hole. Classification matters: calling it a
+vulnerability would be the same overclaim D-098 caught earlier, and it would
+have pushed the fix toward "add a permission check" when the actual bug was a
+forgotten argument.
+
+**Fixed** by threading the request context from the sync route through
+`ingest_batch` → `_ingest_one` → `_handle_attempt` → `start_session`, the same
+context the online route passes. `ctx` stays optional on the service functions
+so direct callers keep working; the HTTP route always supplies it.
+
+**The tests assert symmetry, not statuses.** "The offline path accepts what the
+online path accepts" and, crucially, "the offline path *refuses* what the online
+path refuses" — the second one stops the fix from degrading into "offline
+ignores tenancy". A third test pins platform content (the case that never broke),
+and a fourth pins that unlock rules still apply offline.
+
+**A wrong test caught by being suspicious of a pass.** My first lock test
+created a `level_prerequisites` edge and expected `level_locked`. It passed
+without the lock existing (`processed`) — because `_is_unlocked` reads
+`level.unlock_rule`, not the edge table; the edge alone means nothing. The
+fixture was wrong, not the code. Recorded because "the test passed" is not
+evidence when the test is what's broken, and this one failed *loudly* only
+because it asserted `rejected` rather than `processed`.
+
+4 tests added; 2 fail when the context threading is reverted, and the two
+"already correct" assertions pass either way. Backend 326 → 330 passed, ruff
+clean. Phase 23 continues: gamification and admin CRUD are next.

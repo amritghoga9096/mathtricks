@@ -1437,8 +1437,9 @@ admin editor so copy ships without a deploy.
 | D-108 | Tenant switcher absent from the dashboard (gate never set `admin_user`); its no-JS fallback 500'd and was the only admin page with unescaped HTML (347 passed) | ✅ Verified |
 | D-109 | A crash mid-send left the outbox row `sending` forever — verification/reset mail lost silently; stale claims now requeued (352 passed) | ✅ Verified |
 | D-108b | Tenant-switcher page moved from concatenated HTML to a Jinja template — removes the class, not just the instance (354 passed) | ✅ Verified |
-| D-110 | A queue drained after a tenant switch posted a school's events under the wrong tenant — quarantined and silently lost; tenant now stamped at enqueue (server: 359 passed; **client unverified — needs local `flutter test`**) | ⚠️ Server verified, client pending |
-| D-111 | One tenant's 403 aborted the entire drain (other tenant's batch + changes feed never sent) and was misreported as offline; groups now fail independently into a `blocked` state that a forced sync retries (**client only, unverified — needs local `flutter test`**) | ⚠️ Client pending |
+| D-110 | A queue drained after a tenant switch posted a school's events under the wrong tenant — quarantined and silently lost; tenant now stamped at enqueue (server: 359 passed; client: `flutter test` 91/91 + `flutter analyze` clean on the user's Mac) | ✅ Verified |
+| D-111 | One tenant's 403 aborted the entire drain (other tenant's batch + changes feed never sent) and was misreported as offline; groups now fail independently into a `blocked` state that a forced sync retries (client: 91/91, verified locally) | ✅ Verified |
+| D-112 | The new tests opened two `AppDatabase` instances per test (root `setUp` cascades into groups) — drift warned about racy handles six times in a green run; group moved into `main()` | ✅ Verified |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

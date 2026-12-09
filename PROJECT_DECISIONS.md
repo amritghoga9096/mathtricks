@@ -2940,10 +2940,22 @@ PHASE_PROGRESS and README both say. I stated a conclusion before reconciling it
 with the decision log. Recorded because it is the same error as the bad probes
 earlier: a plausible signal read as proof.
 
-**Client verification status: NOT verified in this sandbox.** No Flutter or Dart
-toolchain here (§2.4), so the Dart changes are static-reviewed only — analyzer
-and `flutter test` must run on the user's machine. The server half is verified:
-5 tests, 2 of which fail when the fix is reverted.
+**Client verification: now verified locally (§2.4).** No Flutter or Dart
+toolchain exists in this sandbox, so the Dart half was static-reviewed only
+until the user ran it: `build_runner` wrote 56 outputs, `flutter analyze` was
+clean, and `flutter test` passed **91/91** — 85 from the base tree plus the six
+new tests, on commit `302d87f`.
+
+Getting there took three attempts, and the failures were mine, not the
+machine's. The first two runs reported **+85** because the checkout had not
+moved: `git fetch` updates remote refs, not the local branch, and
+`git checkout` of the branch already checked out changes nothing — the 37
+commits never arrived. The tell was arithmetic I could compute without a Dart
+toolchain: the base tree declares 85 tests, and this branch declares 91. A run
+that reports 85 is describing a tree that does not contain the new tests, and
+no amount of "All tests passed!" makes that a verification. **A green count that
+matches the old baseline is evidence of the wrong checkout, not of passing
+tests.**
 
 **Two weaknesses found in my own Dart tests before handing them over**, both the
 kind that `flutter test` would not have caught:
@@ -3026,13 +3038,59 @@ Two follow-on decisions that keep the status honest: `blocked` counts as
 "could not be sent" state after "pending" — saying "pending" forever would be a
 lie, and saying nothing would be the silent loss again.
 
-**Verification status.** The server half is thin here — the 403 is correct
-behaviour and needed no change; the defect is client-side. Three Dart tests
-cover it (a refused tenant does not stop the other; a forced sync retries
-blocked work; an unforced drain does not spin on it), and **none of them have
-been executed**: there is no Dart toolchain in this sandbox. I wrote a reverted
-copy of the engine and confirmed it compiles nothing at all here, so I am not
-claiming a discriminating run the way the Python defects have. The tests were
-written to fail on the old shape by construction — without the guard, B is never
-posted and no row can reach `blocked` — but that argument is reasoning, not a
-green result, and it must be confirmed with `flutter test` locally.
+**Verification.** The server half is thin here — the 403 is correct behaviour
+and needed no change; the defect is client-side. Three Dart tests cover it (a
+refused tenant does not stop the other; a forced sync retries blocked work; an
+unforced drain does not spin on it), and they now run green locally as part of
+the 91/91 above.
+
+Honest limit: a passing run proves the tests execute, not that they *discriminate*.
+The Python defects each had a reverted run showing specific tests fail; for
+these three I have no equivalent, only the construction argument (without the
+per-group guard B is never posted and no row can reach `blocked`). I could not
+produce the reverted run because there is no Dart toolchain here. Anyone
+touching `drain` should re-do it: flip the guard off, expect these three to
+fail, flip it back.
+
+---
+
+## D-112 — the D-110 tests opened two databases per test (Phase 24)
+
+Found by **reading the output of the run that finally passed**, not by a failing
+signal. `flutter test` printed `+91: All tests passed!` and, six times over, a
+drift warning naming this project's own test file:
+
+```
+WARNING (drift): It looks like you've created the database class AppDatabase
+multiple times. When these two databases use the same QueryExecutor, race
+conditions will occur and might corrupt the database.
+#5  _d110Tests.<anonymous closure>.<anonymous closure>
+    (sync_engine_test.dart:255:12)
+```
+
+Cause, and it was mine: `_d110Tests()` was called at the top of `main()`, and
+`package:test` **cascades a root-level `setUp` into nested groups**. So every
+test in that group built two `AppDatabase` instances on one in-memory executor —
+one from `main()`'s `setUp`, one from the group's own. Drift warns because two
+handles on one executor can genuinely race.
+
+Why it survived three reviews: the warning does not fail anything, and I could
+not run the file, so the one artefact that could have shown it was the artifact
+I did not have. The green count said nothing about it. That is now a pattern
+worth naming — **this phase produced three defects whose only symptom was
+output nobody was required to read**: a test group that could never run (D-110's
+own dead `_d110Tests`), an assertion the setup already satisfied, and this.
+
+Fix: the group is registered inside `main()` after the six existing tests, so it
+inherits the single root `setUp`/`tearDown` like every other test in the file.
+Its engines are named `tenantEngine` — `engine` is `main()`'s `late` field, and
+shadowing it compiles but invites exactly this kind of confusion.
+
+Verified structurally here (12 test declarations, 1 `setUp`, 1 `tearDown`, one
+group, pre-existing tests byte-identical to the backup); the next local run
+should be `+91` with no drift warning.
+
+`practice_flow_test.dart` uses the same "helper called from `main()`" shape for
+`_offlineBannerTests()`. Checked: it constructs no `AppDatabase`, so it produces
+no such warning, and I left it alone rather than tidying a file for symmetry —
+a test file changed for neatness is a test file that needs re-running.

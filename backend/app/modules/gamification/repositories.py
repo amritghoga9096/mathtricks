@@ -46,18 +46,54 @@ def get_streak(db: Session, user_id: uuid.UUID) -> UserStreak | None:
     return db.execute(select(UserStreak).where(UserStreak.user_id == user_id)).scalar_one_or_none()
 
 
-def list_badges(db: Session, status: str | None = None) -> list[Badge]:
+def list_badges(
+    db: Session, status: str | None = None, organization_id: uuid.UUID | None = None
+) -> list[Badge]:
+    """Badges definitions visible to a tenant (D-136).
+
+    No tenant means the platform view, as everywhere (D-080). Omitting it was not
+    neutral: `evaluate_rewards` walked every school's definitions and granted
+    them, so one tenant's reward configuration was applied to another tenant's
+    students.
+    """
     stmt = select(Badge)
     if status:
         stmt = stmt.where(Badge.status == status)
+    if organization_id is None:
+        stmt = stmt.where(Badge.organization_id.is_(None))
+    else:
+        stmt = stmt.where(
+            or_(
+                Badge.organization_id.is_(None),
+                Badge.organization_id == organization_id,
+            )
+        )
     stmt = stmt.order_by(Badge.display_order, Badge.name)
     return list(db.execute(stmt).scalars().all())
 
 
-def list_achievements(db: Session, status: str | None = None) -> list[Achievement]:
+def list_achievements(
+    db: Session, status: str | None = None, organization_id: uuid.UUID | None = None
+) -> list[Achievement]:
+    """Achievements definitions visible to a tenant (D-136).
+
+    No tenant means the platform view, as everywhere (D-080). Omitting it was not
+    neutral: `evaluate_rewards` walked every school's definitions and granted
+    them, so one tenant's reward configuration was applied to another tenant's
+    students.
+    """
     stmt = select(Achievement)
     if status:
         stmt = stmt.where(Achievement.status == status)
+    if organization_id is None:
+        stmt = stmt.where(Achievement.organization_id.is_(None))
+    else:
+        stmt = stmt.where(
+            or_(
+                Achievement.organization_id.is_(None),
+                Achievement.organization_id == organization_id,
+            )
+        )
     stmt = stmt.order_by(Achievement.display_order, Achievement.name)
     return list(db.execute(stmt).scalars().all())
 

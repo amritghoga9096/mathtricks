@@ -4493,3 +4493,68 @@ the acting-org check that carries no scope.
 same instrument that found D-129 and D-131, pointed at a different model. The
 audit's own tools are now doing the finding, which is the only way the list stops
 depending on my attention.
+
+---
+
+## D-136 — A school's badge was granted to every student on the platform
+
+**Found** by running D-134's sweep over the reward models. Two defects, and the
+second is the serious one.
+
+**1. `/admin/badges` listed every school's definitions.** `list_badges` and
+`list_achievements` took no tenant, and `badges_home` called them bare — the same
+omission as D-132, in the module one directory over.
+
+**2. `evaluate_rewards` granted them to everyone.** This is the grant engine that
+runs after every completed practice session:
+
+```python
+for badge in repo.list_badges(db, status="published"):   # no tenant
+    if evaluate_condition(badge.condition, ...):
+        db.add(UserBadge(user_id=user_id, badge_id=badge.id))
+```
+
+Reward definitions are tenant-owned (D-130 established that — a school's badge
+belongs to the school). So a badge published by school B was evaluated against
+**every student in the product**, and granted to each one whose condition matched.
+Verified:
+
+```
+school B publishes badge "streak1-…"  condition: streak_days >= 1
+student of school A has a 1-day streak
+evaluate_rewards(...) -> granted: ["badge:streak1-…", ...]
+A student HOLDS school B's badge: True
+```
+
+This is not disclosure. It is one tenant's configuration being applied to another
+tenant's users: A's students carry B's rewards on their profiles, B can see its
+own badge attached to students it has never had, and — the other direction — a
+badly-written badge (`xp_total >= 0`) minted by any one school fires for everybody.
+
+**Fix.** `list_badges(..., organization_id=)` and `list_achievements(...)` use the
+D-080 read predicate (platform or mine). `evaluate_rewards` takes the tenant and
+`complete_session` passes `session.organization_id` — the same source D-132 used
+for `_newly_unlocked`, because a session already records the tenant the practice
+happened in.
+
+**Tests** (`tests/test_reward_visibility.py`, 5), including a sweep that fails any
+`list_badges` / `list_achievements` call with no tenant.
+
+**Discrimination** (reverted to the merge commit `d5eb169`):
+
+| test | before | after |
+|---|---|---|
+| badges page does not list another school's badges | FAIL | pass |
+| awarded badges do not cross tenants | FAIL (granted) | pass |
+| a student still gets their own school's badges | FAIL | pass |
+| no reward query lists definitions without a tenant (sweep) | FAIL, 4 sites | pass |
+| platform rewards still apply to everyone | pass | pass |
+
+**Verified:** 468 passed on both database shapes, ruff clean.
+
+**Pattern count: twenty-five.** Worth naming what this one adds to the pattern:
+the previous twenty-four were reads that showed the wrong rows to the wrong
+person. This is a read that *changed state* — the query decided what to grant,
+so a missing tenant filter wrote cross-tenant data. The lesson from the whole
+series is not "add organization_id to queries" but "a query with a missing
+predicate is a write whenever its result is used to create something".

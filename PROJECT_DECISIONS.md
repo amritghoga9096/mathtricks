@@ -3146,12 +3146,21 @@ That is a deliberate trade — content downloaded before this version keeps
 working rather than being declared foreign — and it means the sharing behaviour
 persists for already-cached rows until they are re-fetched online.
 
-**Verification:** five Dart tests in `app/test/content_cache_tenant_test.dart`,
-driving the real repository through a scripted `HttpClientAdapter` so the
-prune DELETE is the repository's own. **Not executed here** (no Dart toolchain);
-the fourth test is written specifically so that it fails if the prune is not
-scoped — it performs an online refresh that would delete A's row under the old
-code. Confirmation needed locally, exactly as with D-110/D-111.
+**Verification: executed locally, on `9e6a187`.** `flutter analyze` clean and
+`flutter test` **96/96** (the 85 the base tree declares, plus 6 for D-110/D-111
+and 5 here). The five tests drive the real repository through a scripted
+`HttpClientAdapter`, so the prune DELETE under test is the repository's own; the
+fourth performs an online refresh that would delete A's row under the old code.
+
+Two rounds were needed, and both failures are worth keeping:
+
+* `flushSync`-style guesswork did not cause the first one — the analyzer did,
+  in one second: I had typed `NullableTextColumn`, which is not a drift class.
+  The generated type for a nullable string column is `GeneratedColumn<String>`.
+  Fixed in `9e6a187`.
+* The count told me nothing about whether the tests *discriminate*. That still
+  rests on the construction argument above, so anyone touching the prune or
+  `_belongs` should revert it and watch these five fail before trusting them.
 
 **Not changed, on purpose:** nothing clears the cache on logout or tenant
 switch. Deleting a student's downloaded content because they glanced at another

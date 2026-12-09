@@ -1427,6 +1427,7 @@ admin editor so copy ships without a deploy.
 | D-097 | Single-use tokens were a read-then-write race; now a conditional UPDATE (300 passed) | ✅ Verified |
 | D-098 | Login limiter: botnet bypass + shared-IP lockout fixed; account lockout recorded not fixed (305 passed) | ✅ Verified |
 | D-099 | Refresh rotation was the same guard-free claim; one token made two sessions (306 passed) | ✅ Verified |
+| D-101 | A TOTP code could be replayed — same code, two live session families, on both MFA entry points (313 passed) | ✅ Verified |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import jwt
+from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.exceptions import AppError
@@ -113,17 +114,31 @@ def resolve_admin_session(cookie_value: str) -> User:
         db.close()
 
 
-def verify_mfa_and_issue(user: User, code: str) -> tuple[str, str]:
-    """Verify TOTP for an admin mid-login, then issue the session cookie."""
-    import pyotp
+def verify_mfa_and_issue(db: Session, user: User, code: str) -> tuple[str, str]:
+    """Verify TOTP for an admin mid-login, then issue the session cookie.
 
-    from app.core.security import decrypt_secret
+    Takes the caller's session (Phase 21): the step claim has to commit
+    together with the session, and a second `SessionLocal` here would be a
+    second transaction that can outlive or precede the one that matters.
+    """
+    from app.modules.auth import mfa as mfa_guard
 
     if not user.mfa_enabled or user.mfa_secret_ciphertext is None:
         raise AppError(400, "mfa_not_enabled", "MFA is not enabled")
-    secret = decrypt_secret(user.mfa_secret_ciphertext, user.mfa_secret_nonce)
-    if not pyotp.TOTP(secret).verify(code, valid_window=1):
-        raise AppError(401, "unauthorized", "Invalid email or password")
+    mfa_guard.verify_or_raise(
+        db,
+        user_id=user.id,
+        ciphertext=user.mfa_secret_ciphertext,
+        nonce=user.mfa_secret_nonce,
+        code=code,
+        wrong_code_message="Invalid email or password",
+    )
+    # The step claim must be durable *before* the session exists. This route
+    # never commits its request session (`issue_admin_session` opens its own),
+    # so without this the claim would be rolled back on close and the code
+    # would stay replayable — a fix that passes a single-process test and does
+    # nothing in production.
+    db.commit()
     return issue_admin_session(user)
 
 

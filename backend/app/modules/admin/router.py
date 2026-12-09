@@ -136,7 +136,7 @@ def login_submit(
                 raise AppError(403, "forbidden", "Not an admin account")
             from app.modules.admin.sessions import verify_mfa_and_issue
 
-            cookie_value, family_id = verify_mfa_and_issue(user, code or "")
+            cookie_value, family_id = verify_mfa_and_issue(db, user, code or "")
         else:
             user = repo.get_user_by_email(db, email)
             if user is None:

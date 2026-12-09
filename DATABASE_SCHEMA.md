@@ -142,6 +142,18 @@ Indexes: `UNIQUE(email)`, `(organization_id)`, `(status)` partial where hot.
 
 Indexes: `(user_id)`, `(family_id)`, partial on active (`revoked_at IS NULL`).
 
+### 2.3a `mfa_used_steps` (single-use TOTP, D-101)
+| Column | Type | Notes |
+|---|---|---|
+| user_id | UUID PK | part of the key on purpose — MFA belongs to an account, not a tenant |
+| step | BIGINT PK | unix seconds ÷ 30; the same code is only ever accepted once |
+| created_at | TIMESTAMPTZ | pruned by age |
+
+Claiming a step is an INSERT on the composite primary key, so "this code was
+already used" is decided by the database and holds across workers. No RLS: the
+check runs before any tenant is resolved. Written by
+`app/modules/auth/mfa.py`, the single implementation both MFA entry points use.
+
 ### 2.4 `roles` / `permissions` / `role_permissions` / `user_roles`
 - `roles`: id, `key` UNIQUE (`platform_super_admin`, `platform_admin`,
   `org_owner`, `org_admin`, `teacher`, `manager`, `student`), name,

@@ -4,7 +4,7 @@ tokens), plus `auth_tokens` for email-verification / password-reset (Phase 4).""
 import uuid as uuid_lib
 from datetime import datetime
 
-from sqlalchemy import TIMESTAMP, Index, Text, text
+from sqlalchemy import TIMESTAMP, BigInteger, Index, Text, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -156,6 +156,38 @@ class UserRole(Base):
         ),
         Index("ix_user_roles_user_id", "user_id"),
     )
+
+
+class MfaUsedStep(Base):
+    """TOTP time-steps already accepted for a user (Phase 21, D-101).
+
+    A TOTP code stays valid for the whole step *and* `valid_window=1` lets the
+    neighbouring steps through, so the same six digits authenticate for up to
+    ~90 seconds. Nothing recorded that a step had been spent, so the same code
+    (and the same `mfa_token`) minted a second, independent session family.
+
+    One row per (user, step) is the database's answer: the primary key makes
+    "claim this step" an INSERT that can only succeed once, exactly like the
+    conditional UPDATEs in D-097/D-099. No counter, no in-process state — two
+    web workers behind nginx must agree about what has been spent.
+
+    Not tenant-scoped: MFA belongs to an account, and the check runs before any
+    tenant is resolved, so there is no organization to bind to.
+    """
+
+    __tablename__ = "mfa_used_steps"
+
+    user_id: Mapped[uuid_lib.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True
+    )
+    # Time-step index (unix seconds // period), not a timestamp: the same code
+    # is only ever accepted once, which is what a replay is.
+    step: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+    __table_args__ = (Index("ix_mfa_used_steps_created_at", "created_at"),)
 
 
 class AuditLog(Base):

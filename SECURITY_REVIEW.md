@@ -137,11 +137,23 @@ hashing.
 Reset emails point at the web origin; the token is single-use and expiring. Not
 in scope to harden further before launch.
 
-### T8 — Admin MFA bypass (severity: medium) · **partial**
+### T8 — Admin MFA bypass (severity: medium) · **partial, one hole closed**
 
 TOTP MFA exists for admin roles. It is **not enforced** for every admin — a role
 without MFA enrolled can still sign in. Enforcing it is a product decision, not
 a code gap; flagged in §5.
+
+**Fixed in D-101:** a code could be *replayed*. The same six digits with the
+same `mfa_pending` token minted a second, independent session family on both
+MFA entry points (API challenge and admin website login). A one-time password
+that works twice is a password; the attack is eavesdropping, not cryptanalysis.
+Codes are now single-use per `(user, time-step)` in `mfa_used_steps`, claimed by
+an INSERT so the database serialises it across workers.
+
+Still open, by choice: MFA is optional for privileged roles (above), and the
+*setup/enable/disable* confirmation codes accept a replay — those re-run an
+operation the owner already performed on themselves, so there is no new
+capability to gain, but it is listed in §5 rather than left unsaid.
 
 ### T9 — Secrets at rest (severity: medium) · **verified**
 
@@ -208,7 +220,12 @@ mitigation.
    work: creating that dedicated role and granting it. The code now fails
    loudly instead of silently.
 2. **Enforce MFA for platform-admin roles** (T8), or state explicitly that it is
-   optional.
+   optional. (Code replay within MFA was fixed in D-101; this item is about
+   requiring enrolment at all.)
+2b. **MFA setup/enable/disable codes are not single-use** (D-101 scope note).
+   Replaying one repeats an action the account owner already took on their own
+   account — a no-op, not an escalation — so it was left out of that change
+   rather than merged into a security review of "grants a session".
 3. **Drop `unsafe-eval`** by building Tailwind instead of using the CDN build
    (T4).
 4. **Restore rehearsal** — `SYSTEM_ARCHITECTURE.md` §10 asks for it in Phase

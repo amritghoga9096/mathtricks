@@ -3478,3 +3478,79 @@ checkouts. **None of them were product bugs. All of them were the test suite
 lying about itself** — and every one was found by making the tool say what
 actually happened rather than by reasoning about it. The most useful thing built
 in this phase may turn out to be the habit of distrusting a green number.
+
+---
+
+## D-119 — the RLS tests need a password when the server asks for one (Phase 24, CI)
+
+D-118 fixed the URL surgery and the tests *started running* in CI for the first
+time. They failed immediately:
+
+```
+connection to server at "127.0.0.1", port 5432 failed: fe_sendauth: no password supplied
+```
+
+Which is the whole point of D-118 being worth doing: the previous bug had been
+hiding this one.
+
+**Cause.** `test_rls.py` creates its restricted role as
+`CREATE ROLE mathtricks_app LOGIN NOSUPERUSER NOBYPASSRLS` — no password — and
+then connects as it. Locally that works because the test server is reached over
+a **unix socket** with `trust` in pg_hba.conf. CI reaches `postgres:18` over
+**TCP**, and that image's pg_hba.conf uses `scram-sha-256` for every role:
+
+```
+local   all  all  trust
+host    all  all  127.0.0.1/32  scram-sha-256
+host    all  all  ::1/128       scram-sha-256
+```
+
+There is no trust rule for host connections at all, so a passwordless role
+cannot log in. Reproduced exactly by flipping a local cluster's host rules to
+`scram-sha-256` and pointing `TEST_DATABASE_URL` at it over TCP — one
+environment difference, one failure, no guessing.
+
+**Fix**, and the principle behind it: the test should not *assume* whether the
+server wants a password, it should read that off the environment it was given.
+
+```python
+def _scoped_password() -> str | None:
+    return engine.url.password or None      # superuser URL carries one -> server wants one
+```
+
+- role created without a password (socket/trust case) → connect with `""`
+- `ALTER ROLE ... PASSWORD` the same password the superuser uses (TCP/scram
+  case) → connect with it
+
+`ALTER ROLE` takes a constant, not a bind parameter, so the value is quoted as a
+literal with `'` doubled. The `ALTER` runs every time, not only when the role is
+new, so a role that outlived a database reset still ends up correct — and running
+the file twice in a row passes (checked).
+
+**Discrimination, done properly this time.** The first revert attempt "passed",
+which looked like the test was not discriminating. It wasn't: the password had
+already been written to `pg_authid` and persisted in the role. The honest
+experiment needs the role dropped too, because that is the state CI is in:
+
+| setup | result |
+|---|---|
+| fixed, clean DB, TCP + scram | **9 passed** |
+| no `ALTER ROLE`, clean DB, TCP + scram | **1 failed, 2 passed, 6 errors** |
+| fixed, socket + trust | 9 passed |
+
+Note the shape of the broken run: `1 failed, 2 passed, 6 errors`. Two tests
+passed without ever touching the scoped role, and six errored at fixture setup
+rather than failing an assertion. **A whole file can look half-green while the
+subject of the file never executed.** That is the third instance of this shape in
+this phase (D-117, D-118, and here) and the reason every claim in this phase
+names which environment it was verified in.
+
+**Verified locally, both shapes:** 375 passed on CI's shape (TCP, scram, real
+password) and 375 passed on the local shape (unix socket, trust). ruff clean.
+Not yet verified: CI itself — that is the next run, not an assumption.
+
+**Credit where it is due:** `test_startup_guard_accepts_the_restricted_role` was
+the one test that failed rather than errored, because it opens the scoped engine
+in the test body instead of a fixture. The failure was legible. Fixtures that
+skip themselves on error turn "this never ran" into "2 passed", and that is a
+pattern worth watching across the rest of the suite.

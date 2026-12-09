@@ -25,8 +25,28 @@ pytestmark = requires_db
 SCOPED_ROLE = "mathtricks_app"
 
 
+def _quote_literal(value: str) -> str:
+    """A Postgres string literal. ALTER ROLE takes a constant, not a parameter."""
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _scoped_password() -> str | None:
+    """The password the scoped role needs, or None when the server wants none.
+
+    A test server reached over a unix socket with `trust` accepts this role
+    with no password (that is the local pgserver default). CI's `postgres:18`
+    service is reached over TCP, where the image's pg_hba.conf demands
+    `scram-sha-256` for *every* role (D-119) -- there is no trust rule. So the
+    password has to be derived from the environment rather than assumed absent:
+    if the superuser URL carries one, this server does password auth, and the
+    throwaway role needs the same one.
+    """
+    return engine.url.password or None
+
+
 def _ensure_scoped_role() -> None:
     """Create the non-bypass role and grant it DML on the tenant tables."""
+    pw = _scoped_password()
     with engine.connect() as conn:
         exists = conn.execute(
             text("SELECT 1 FROM pg_roles WHERE rolname = :name"), {"name": SCOPED_ROLE}
@@ -35,15 +55,15 @@ def _ensure_scoped_role() -> None:
             # LOGIN, not NOLOGIN: the point is to connect *as* this role so
             # RLS applies. It is a throwaway test-database role with no
             # password; production grants nothing like this to the app user.
-            conn.execute(
-                text(f"CREATE ROLE {SCOPED_ROLE} LOGIN NOSUPERUSER NOBYPASSRLS")
-            )
+            conn.execute(text(f"CREATE ROLE {SCOPED_ROLE} LOGIN NOSUPERUSER NOBYPASSRLS"))
+        if pw is not None:
+            # Also for a role left over from an earlier run, and for the case
+            # where the cluster was recreated with password auth but the role
+            # survived a database-level reset. Idempotent on purpose.
+            conn.execute(text(f"ALTER ROLE {SCOPED_ROLE} PASSWORD {_quote_literal(pw)}"))
         for table in TENANT_TABLES:
             conn.execute(
-                text(
-                    f'GRANT SELECT, INSERT, UPDATE, DELETE ON "{table}" '
-                    f"TO {SCOPED_ROLE}"
-                )
+                text(f'GRANT SELECT, INSERT, UPDATE, DELETE ON "{table}" TO {SCOPED_ROLE}')
             )
         conn.commit()
 
@@ -66,9 +86,10 @@ def _scoped_engine():
     fixture's own `assert current_user == SCOPED_ROLE` would have caught it
     immediately; it never got that far.
     """
-    # `password=""` not `None`: SQLAlchemy treats None as "leave it alone", and
-    # would keep the superuser's password on the scoped role.
-    return create_engine(engine.url.set(username=SCOPED_ROLE, password=""))
+    # `password=""` not `None` when the server wants none: SQLAlchemy treats
+    # None as "leave it alone" and would keep the superuser's password on the
+    # scoped role. When the server *does* want one, send the role's own.
+    return create_engine(engine.url.set(username=SCOPED_ROLE, password=_scoped_password() or ""))
 
 
 @pytest.fixture(scope="module")
@@ -130,14 +151,13 @@ def _make_node(org: uuid.UUID | None, title: str) -> uuid.UUID:
 
 
 def _titles(db) -> set[str]:
-    return {
-        r[0] for r in db.execute(text("SELECT title FROM content_nodes")).all()
-    }
+    return {r[0] for r in db.execute(text("SELECT title FROM content_nodes")).all()}
 
 
 # ---------------------------------------------------------------------------
 # The safety net itself
 # ---------------------------------------------------------------------------
+
 
 def test_policy_list_matches_the_models():
     """A new tenant table without a policy is a hole nobody would notice."""
@@ -151,10 +171,10 @@ def test_policy_list_matches_the_models():
     asserted = set(tenant_tables()) | set(rls_exempt_tables())
     from app.db.base import Base
 
-    with_column = {
-        t.name for t in Base.metadata.sorted_tables if "organization_id" in t.columns
-    }
-    assert with_column <= asserted, f"tenant tables with no policy or reason: {with_column - asserted}"
+    with_column = {t.name for t in Base.metadata.sorted_tables if "organization_id" in t.columns}
+    assert with_column <= asserted, (
+        f"tenant tables with no policy or reason: {with_column - asserted}"
+    )
 
 
 def test_without_a_tenant_only_platform_rows_are_visible(scoped):

@@ -62,7 +62,18 @@ jobs:
       - run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
       - name: pytest
         working-directory: backend
-        run: python -m pytest -p no:warnings
+        # Temporary diagnostic: surface the failure on the PR check itself,
+        # because the job logs are not reachable from this sandbox.
+        run: |
+          python -m pytest -p no:warnings -q --tb=short 2>&1 | tee /tmp/pytest.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo "===== pytest exit $status ====="
+            grep -E "^(FAILED|ERROR)" /tmp/pytest.log | head -20 || true
+            echo "===== tail ====="
+            tail -40 /tmp/pytest.log
+            exit "$status"
+          fi
 
   migrations:
     runs-on: ubuntu-latest

@@ -19,9 +19,7 @@ def my_rewards(
 ) -> dict:
     """XP/coin balances, streak, granted badges & achievements in the active
     tenant (D-115)."""
-    return service.rewards_payload(
-        db, user, getattr(request.state, "organization_id", None)
-    )
+    return service.rewards_payload(db, user, getattr(request.state, "organization_id", None))
 
 
 # Separate router: the leaderboard is not a "/me" resource (D-050).
@@ -48,7 +46,5 @@ def leaderboard(
     return {
         "days": days,
         "organization_id": str(org_id) if org_id else None,
-        "entries": service.leaderboard(
-            db, days=days, limit=limit, organization_id=org_id
-        ),
+        "entries": service.leaderboard(db, days=days, limit=limit, organization_id=org_id),
     }

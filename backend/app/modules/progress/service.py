@@ -197,7 +197,7 @@ def update_level(
     db: Session, admin: User, level_id: uuid.UUID, *, ctx, **config
 ) -> Level:
     level = repo.get_level(
-        db, level_id, getattr(ctx, "organization_id", None)
+        db, level_id, writable_by=getattr(ctx, "organization_id", None)
     )
     if level is None:
         raise AppError(404, "not_found", "Level not found")
@@ -239,7 +239,7 @@ def set_level_status(
     if status not in ("draft", "published"):
         raise AppError(400, "invalid_status", "Status must be draft or published")
     level = repo.get_level(
-        db, level_id, getattr(ctx, "organization_id", None)
+        db, level_id, writable_by=getattr(ctx, "organization_id", None)
     )
     if level is None:
         raise AppError(404, "not_found", "Level not found")
@@ -261,7 +261,7 @@ def delete_level(
     db: Session, admin: User, level_id: uuid.UUID, ctx
 ) -> None:
     level = repo.get_level(
-        db, level_id, getattr(ctx, "organization_id", None)
+        db, level_id, writable_by=getattr(ctx, "organization_id", None)
     )
     if level is None:
         raise AppError(404, "not_found", "Level not found")

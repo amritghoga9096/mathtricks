@@ -4115,3 +4115,72 @@ wrong scope, but **a documented remedy that was never implemented**, recorded in
 a security review as though the design decision covered the implementation.
 Writing "the usual answer is X" in a review is not the same as X existing, and a
 review is exactly where that distinction gets lost.
+
+---
+
+## D-128 + D-129 — the sweep found two more, and the guard found one by itself
+
+### D-128 — level writes had D-120's defect, one module over
+
+`progress/repositories.get_level(db, level_id, organization_id)` is the **read**
+predicate. Three write paths passed the tenant to it and acted on the result:
+
+```
+update_level, set_level_status, delete_level
+```
+
+Verified through the admin UI: a school's `org_admin` unpublished a **platform
+level** (status → `draft`) and then **hard-deleted** it. Those are the graded
+levels every school shares — the same defect as D-120, in the module next door,
+found nine decisions later.
+
+### D-129 — and so did the reward definitions
+
+Same shape in `gamification/repositories`: `get_badge` / `get_achievement` take
+the read predicate, and `update_badge`, `update_achievement`, `delete_definition`
+used it. Verified: `POST /admin/badges/<platform id>/delete` → the platform badge
+was gone.
+
+### How these were actually found, because it matters
+
+Not by reading the code looking for the pattern. By **two different machines**:
+
+1. **A sweep.** A script listed every function in `repositories.py` whose
+   signature accepts a tenant predicate, then every call site that omits it. That
+   produced 8 `get_level` call sites and 3 `get_badge`/`get_achievement` ones.
+   This is the same technique that found D-116, and it found these in seconds.
+2. **The guard, once it was fixed.** D-123's discipline test knew three hardcoded
+   helper names, so it never looked at `get_level` — that is the documented
+   limitation, and D-128 is what it costs when it bites. The fix was to
+   **discover** scoped lookups from the AST instead of listing them: any function
+   in a `repositories.py` that accepts `organization_id` or `writable_by` is now
+   checked at every write-named call site. The moment that change landed, the
+   guard reported `get_badge` and `get_achievement` — functions nobody had told
+   it about, in a module nobody was examining.
+
+That is the whole argument for building guards rather than fixing findings. The
+guard did not know D-129 existed; it knew the shape, and the shape was there.
+
+**Fix.** `writable_by=` added to `get_level`, `get_badge`, `get_achievement`,
+following `get_node`/`get_question`, and the seven write call sites migrated.
+Tenants write their own rows; platform staff (no tenant) write platform rows;
+the two sets do not overlap.
+
+**Discrimination** (reverted to pre-fix `a3522bb`):
+
+| test | before | after |
+|---|---|---|
+| a school admin cannot unpublish a platform level | FAIL | pass |
+| a school admin cannot delete a platform level | FAIL | pass |
+| a school admin cannot delete a platform badge | FAIL | pass |
+| a school admin cannot delete a platform achievement | FAIL | pass |
+| a school can still manage its own levels | pass | pass |
+| a school can still manage its own badges/achievements | pass | pass |
+
+**Verified:** 427 passed on both database shapes, ruff clean.
+
+**Pattern count: seventeen.** D-128 and D-129 are the same defect as D-120 and
+D-121 — *visible* used where *mine* was meant — in two modules that had never
+been opened. The guard's discovery change is the first thing in this audit that
+found a defect without being told where to look, and that is the difference
+between the seventeen findings so far and the ones that have not happened yet.

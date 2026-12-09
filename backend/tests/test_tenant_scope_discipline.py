@@ -26,9 +26,19 @@ BACKEND = pathlib.Path(__file__).resolve().parents[1]
 APP = BACKEND / "app"
 
 # Functions that *decide by lookup* and whose answer changes what the caller is
-# allowed to do. Only the ones that carry a tenant predicate; a pure id fetch
-# has nothing to get wrong.
-SCOPED_LOOKUPS = {"get_node", "get_question", "get_node_by_slug"}
+# allowed to do, discovered from the source rather than listed here.
+#
+# D-128 is why this is discovered and not hardcoded. The first version of this
+# guard knew exactly three names (`get_node`, `get_question`,
+# `get_node_by_slug`) and therefore did not look at `get_level` at all -- which
+# had the identical defect, in a module one directory away. A list of names is a
+# list of the defects you have already found; the point of a guard is the one you
+# have not.
+#
+# A "scoped lookup" is now: a function in a `repositories.py` whose signature
+# accepts a tenant predicate. Any such function can be called either way, so any
+# call from a write path is checked.
+SCOPED_LOOKUP_DISCOVERY = "repositories.py"
 
 # A function whose name says it writes. Matching on the verb is crude, and that
 # is the point: a new `archive_node` / `merge_questions` will match too, and a
@@ -53,6 +63,29 @@ WRITE_PREFIXES = (
 WRITE_KEYWORD = "writable_by"
 
 
+def _discover_scoped_lookups() -> set[str]:
+    """Every repository function that takes a tenant predicate.
+
+    Cheap (a few hundred files, parsed once per session) and, unlike a written
+    list, it cannot go stale: adding `writable_by=` to a new repository function
+    enrols it in the check automatically.
+    """
+    cache = globals().get("_SCOPED_CACHE")
+    if cache is not None:
+        return cache
+    found: set[str] = set()
+    for path in sorted(APP.rglob(SCOPED_LOOKUP_DISCOVERY)):
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            names = {a.arg for a in fn.args.args} | {a.arg for a in fn.args.kwonlyargs}
+            if names & {"organization_id", "writable_by"}:
+                found.add(fn.name)
+    globals()["_SCOPED_CACHE"] = found
+    return found
+
+
 def _scoped_lookup_calls_in(func: ast.FunctionDef | ast.AsyncFunctionDef):
     """Yield (function, call, helper, keyword names) for scoped lookups in [func].
 
@@ -64,7 +97,7 @@ def _scoped_lookup_calls_in(func: ast.FunctionDef | ast.AsyncFunctionDef):
         if not isinstance(call, ast.Call):
             continue
         helper = getattr(call.func, "id", None) or getattr(call.func, "attr", None)
-        if helper not in SCOPED_LOOKUPS:
+        if helper not in _discover_scoped_lookups():
             continue
         yield func, call, helper, {kw.arg for kw in call.keywords}
 
@@ -137,7 +170,7 @@ def delete_thing(db, node_id, ctx):
 """
 
     def _kwargs_of_first_call(src: str) -> set[str]:
-        """Keywords of the first call to a name in SCOPED_LOOKUPS.
+        """Keywords of the first call to a discovered scoped lookup.
 
         Not "the first Call node": `getattr(ctx, "organization_id", None)` is
         also a Call and comes first in the walk, which is how this helper was
@@ -147,7 +180,7 @@ def delete_thing(db, node_id, ctx):
         for call in ast.walk(func):
             if isinstance(call, ast.Call):
                 helper = getattr(call.func, "id", None) or getattr(call.func, "attr", None)
-                if helper in SCOPED_LOOKUPS:
+                if helper in _discover_scoped_lookups():
                     return {kw.arg for kw in call.keywords}
         raise AssertionError("no scoped lookup found in the fixture source")
 

@@ -68,9 +68,7 @@ def _cfg(
         try:
             return int(float(raw))
         except ValueError:
-            raise AppError(
-                400, "validation_error", f"{field} must be a number"
-            ) from None
+            raise AppError(400, "validation_error", f"{field} must be a number") from None
 
     return {
         "key": key,
@@ -118,8 +116,7 @@ def _form_ctx(db, badge=None, achievement=None, error=None):
     return {
         "badge": badge,
         "achievement": achievement,
-        "condition_text": _json.dumps(raw) if raw else
-        '{"type": "streak_days", "value": 7}',
+        "condition_text": _json.dumps(raw) if raw else '{"type": "streak_days", "value": 7}',
         "condition_types": ["streak_days", "xp_total", "levels_completed"],
         "statuses": ["draft", "published"],
         "error": error,
@@ -130,9 +127,7 @@ def _form_ctx(db, badge=None, achievement=None, error=None):
 def badge_create_form(request: Request, error: str | None = None):
     db = SessionLocal()
     try:
-        return _page(
-            request, "reward_form.html", _form_ctx(db, error=error)
-        )
+        return _page(request, "reward_form.html", _form_ctx(db, error=error))
     finally:
         db.close()
 
@@ -154,9 +149,18 @@ def badge_create(
     db = SessionLocal()
     try:
         badge = service.create_badge(
-            db, admin, ctx=ctx, **_cfg(
-                key, name, description, icon_url, tier, condition,
-                status, display_order,
+            db,
+            admin,
+            ctx=ctx,
+            **_cfg(
+                key,
+                name,
+                description,
+                icon_url,
+                tier,
+                condition,
+                status,
+                display_order,
             ),
         )
         return _redirect(f"/admin/badges/{badge.id}?saved=created")
@@ -168,7 +172,9 @@ def badge_create(
 
 @router.get("/admin/badges/{badge_id}", dependencies=content_dep)
 def badge_detail(
-    request: Request, badge_id: str, error: str | None = None,
+    request: Request,
+    badge_id: str,
+    error: str | None = None,
     saved: str | None = None,
 ):
     db = SessionLocal()
@@ -177,9 +183,7 @@ def badge_detail(
             bid = uuid.UUID(badge_id)
         except ValueError:
             return _redirect("/admin/badges")
-        badge = repo.get_badge(
-            db, bid, getattr(request.state, "organization_id", None)
-        )
+        badge = repo.get_badge(db, bid, getattr(request.state, "organization_id", None))
         if badge is None:
             return _redirect("/admin/badges")
         return _page(
@@ -209,9 +213,19 @@ def badge_update(
     db = SessionLocal()
     try:
         service.update_badge(
-            db, admin, uuid.UUID(badge_id), ctx=ctx, **_cfg(
-                key, name, description, icon_url, tier, condition,
-                status, display_order,
+            db,
+            admin,
+            uuid.UUID(badge_id),
+            ctx=ctx,
+            **_cfg(
+                key,
+                name,
+                description,
+                icon_url,
+                tier,
+                condition,
+                status,
+                display_order,
             ),
         )
         return _redirect(f"/admin/badges/{badge_id}?saved=updated")
@@ -229,8 +243,12 @@ def badge_delete(request: Request, badge_id: str):
         from app.modules.admin.deps import get_admin_user
 
         service.delete_definition(
-            db, get_admin_user(request), Badge, uuid.UUID(badge_id),
-            ctx=get_request_context(request), entity="badge",
+            db,
+            get_admin_user(request),
+            Badge,
+            uuid.UUID(badge_id),
+            ctx=get_request_context(request),
+            entity="badge",
         )
         return _redirect("/admin/badges?saved=deleted")
     except (ValueError, AppError) as exc:
@@ -249,9 +267,7 @@ def badge_delete(request: Request, badge_id: str):
 def achievement_create_form(request: Request, error: str | None = None):
     db = SessionLocal()
     try:
-        return _page(
-            request, "reward_form.html", _form_ctx(db, error=error)
-        )
+        return _page(request, "reward_form.html", _form_ctx(db, error=error))
     finally:
         db.close()
 
@@ -273,9 +289,18 @@ def achievement_create(
     db = SessionLocal()
     try:
         ach = service.create_achievement(
-            db, admin, ctx=ctx, **_cfg(
-                key, name, description, icon_url, tier, condition,
-                status, display_order,
+            db,
+            admin,
+            ctx=ctx,
+            **_cfg(
+                key,
+                name,
+                description,
+                icon_url,
+                tier,
+                condition,
+                status,
+                display_order,
             ),
         )
         return _redirect(f"/admin/achievements/{ach.id}?saved=created")
@@ -287,7 +312,9 @@ def achievement_create(
 
 @router.get("/admin/achievements/{achievement_id}", dependencies=content_dep)
 def achievement_detail(
-    request: Request, achievement_id: str, error: str | None = None,
+    request: Request,
+    achievement_id: str,
+    error: str | None = None,
     saved: str | None = None,
 ):
     db = SessionLocal()
@@ -296,9 +323,7 @@ def achievement_detail(
             aid = uuid.UUID(achievement_id)
         except ValueError:
             return _redirect("/admin/badges")
-        ach = repo.get_achievement(
-            db, aid, getattr(request.state, "organization_id", None)
-        )
+        ach = repo.get_achievement(db, aid, getattr(request.state, "organization_id", None))
         if ach is None:
             return _redirect("/admin/badges")
         return _page(
@@ -328,21 +353,25 @@ def achievement_update(
     db = SessionLocal()
     try:
         service.update_achievement(
-            db, admin, uuid.UUID(achievement_id), ctx=ctx, **_cfg(
-                key, name, description, icon_url, tier, condition,
-                status, display_order,
+            db,
+            admin,
+            uuid.UUID(achievement_id),
+            ctx=ctx,
+            **_cfg(
+                key,
+                name,
+                description,
+                icon_url,
+                tier,
+                condition,
+                status,
+                display_order,
             ),
         )
-        return _redirect(
-            f"/admin/achievements/{achievement_id}?saved=updated"
-        )
+        return _redirect(f"/admin/achievements/{achievement_id}?saved=updated")
     except (ValueError, AppError) as exc:
-        message = (
-            exc.message if isinstance(exc, AppError) else "Invalid achievement"
-        )
-        return _redirect(
-            f"/admin/achievements/{achievement_id}?error={message}"
-        )
+        message = exc.message if isinstance(exc, AppError) else "Invalid achievement"
+        return _redirect(f"/admin/achievements/{achievement_id}?error={message}")
     finally:
         db.close()
 
@@ -357,15 +386,16 @@ def achievement_delete(request: Request, achievement_id: str):
         from app.modules.admin.deps import get_admin_user
 
         service.delete_definition(
-            db, get_admin_user(request), Achievement,
+            db,
+            get_admin_user(request),
+            Achievement,
             uuid.UUID(achievement_id),
-            ctx=get_request_context(request), entity="achievement",
+            ctx=get_request_context(request),
+            entity="achievement",
         )
         return _redirect("/admin/badges?saved=deleted")
     except (ValueError, AppError) as exc:
-        message = (
-            exc.message if isinstance(exc, AppError) else "Invalid achievement"
-        )
+        message = exc.message if isinstance(exc, AppError) else "Invalid achievement"
         return _redirect(f"/admin/badges?error={message}")
     finally:
         db.close()

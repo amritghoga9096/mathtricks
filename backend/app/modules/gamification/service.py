@@ -36,7 +36,11 @@ from app.modules.gamification.validators import (
 )
 
 XP_REASONS = {
-    "level_complete", "practice", "streak", "mission", "ad_reward",
+    "level_complete",
+    "practice",
+    "streak",
+    "mission",
+    "ad_reward",
     "correction",
 }
 COIN_REASONS = XP_REASONS | {"purchase"}
@@ -76,15 +80,14 @@ def _award(
     if reason not in allowed_reasons:
         raise AppError(400, "invalid_reason", f"Unknown reason {reason!r}")
     if source_type not in SOURCE_TYPES:
-        raise AppError(
-            400, "invalid_source", f"Unknown source_type {source_type!r}"
-        )
+        raise AppError(400, "invalid_source", f"Unknown source_type {source_type!r}")
     is_coin = model is CoinLedger
     if delta == 0:
         return None
     if delta < 0 and (not is_coin or reason not in SPEND_REASONS):
         raise AppError(
-            400, "invalid_delta",
+            400,
+            "invalid_delta",
             "Negative deltas are not allowed for this ledger/reason",
         )
     if not is_coin and delta <= 0:
@@ -125,8 +128,14 @@ def award_xp(
     event_id: uuid.UUID | None = None,
 ) -> XpLedger | None:
     return _award(
-        db, XpLedger, user_id=user_id, delta=delta, reason=reason,
-        source_type=source_type, source_id=source_id, event_id=event_id,
+        db,
+        XpLedger,
+        user_id=user_id,
+        delta=delta,
+        reason=reason,
+        source_type=source_type,
+        source_id=source_id,
+        event_id=event_id,
         allowed_reasons=XP_REASONS,
     )
 
@@ -142,15 +151,19 @@ def award_coins(
     event_id: uuid.UUID | None = None,
 ) -> CoinLedger | None:
     return _award(
-        db, CoinLedger, user_id=user_id, delta=delta, reason=reason,
-        source_type=source_type, source_id=source_id, event_id=event_id,
+        db,
+        CoinLedger,
+        user_id=user_id,
+        delta=delta,
+        reason=reason,
+        source_type=source_type,
+        source_id=source_id,
+        event_id=event_id,
         allowed_reasons=COIN_REASONS,
     )
 
 
-def award_level_rewards(
-    db: Session, level: Level, session: PracticeSession
-) -> dict:
+def award_level_rewards(db: Session, level: Level, session: PracticeSession) -> dict:
     """Credit the level's configured xp/coin for a completed session.
 
     Deterministic event_ids per session make replays no-ops — even a
@@ -222,9 +235,7 @@ def update_streak(db: Session, user_id: uuid.UUID) -> UserStreak:
         streak.current_weekly = 1
     elif last.isocalendar()[:2] == today.isocalendar()[:2]:
         pass  # same week — unchanged
-    elif last.isocalendar()[:2] == (
-        today - timedelta(days=7)
-    ).isocalendar()[:2]:
+    elif last.isocalendar()[:2] == (today - timedelta(days=7)).isocalendar()[:2]:
         streak.current_weekly += 1
     else:
         streak.current_weekly = 1
@@ -286,9 +297,7 @@ def evaluate_rewards(db: Session, user_id: uuid.UUID) -> list[str]:
         grant = UserAchievement(
             user_id=user_id,
             achievement_id=ach.id,
-            event_id=_deterministic_event(
-                "achievement", f"{user_id}:{ach.id}"
-            ),
+            event_id=_deterministic_event("achievement", f"{user_id}:{ach.id}"),
         )
         try:
             with db.begin_nested():
@@ -300,9 +309,7 @@ def evaluate_rewards(db: Session, user_id: uuid.UUID) -> list[str]:
     return granted
 
 
-def rewards_payload(
-    db: Session, user: User, organization_id=None
-) -> dict:
+def rewards_payload(db: Session, user: User, organization_id=None) -> dict:
     """Balances, badges and achievements **in this tenant** (D-115).
 
     All four sources it reads from are tenant-scoped (`xp_ledger`,
@@ -337,9 +344,7 @@ def rewards_payload(
     ]
     return {
         "xp_balance": repo.last_balance(db, XpLedger, user.id, organization_id),
-        "coin_balance": repo.last_balance(
-            db, CoinLedger, user.id, organization_id
-        ),
+        "coin_balance": repo.last_balance(db, CoinLedger, user.id, organization_id),
         "streak": {
             "current_daily": streak.current_daily if streak else 0,
             "longest_daily": streak.longest_daily if streak else 0,
@@ -455,9 +460,7 @@ def _admin_save(
         with db.begin_nested():
             db.flush()
     except IntegrityError:
-        raise AppError(
-            409, "key_exists", f"A {entity} with key {key.strip()!r} exists"
-        ) from None
+        raise AppError(409, "key_exists", f"A {entity} with key {key.strip()!r} exists") from None
     db.commit()
     write_audit(
         action=f"gamification.{entity}_{action}",
@@ -472,41 +475,54 @@ def _admin_save(
 
 
 def create_badge(db: Session, admin: User, *, ctx, **cfg) -> Badge:
-    return _admin_save(
-        db, admin, Badge, ctx=ctx, action="created", entity="badge", **cfg
-    )
+    return _admin_save(db, admin, Badge, ctx=ctx, action="created", entity="badge", **cfg)
 
 
-def update_badge(
-    db: Session, admin: User, badge_id: uuid.UUID, *, ctx, **cfg
-) -> Badge:
-    obj = repo.get_badge(db, badge_id, getattr(ctx, "organization_id", None))
+def update_badge(db: Session, admin: User, badge_id: uuid.UUID, *, ctx, **cfg) -> Badge:
+    obj = repo.get_badge(db, badge_id, writable_by=getattr(ctx, "organization_id", None))
     if obj is None:
         raise AppError(404, "not_found", "Badge not found")
     return _admin_save(
-        db, admin, Badge, ctx=ctx, action="updated", entity="badge",
-        existing=obj, **cfg,
+        db,
+        admin,
+        Badge,
+        ctx=ctx,
+        action="updated",
+        entity="badge",
+        existing=obj,
+        **cfg,
     )
 
 
-def create_achievement(
-    db: Session, admin: User, *, ctx, **cfg
-) -> Achievement:
+def create_achievement(db: Session, admin: User, *, ctx, **cfg) -> Achievement:
     return _admin_save(
-        db, admin, Achievement, ctx=ctx, action="created",
-        entity="achievement", **cfg,
+        db,
+        admin,
+        Achievement,
+        ctx=ctx,
+        action="created",
+        entity="achievement",
+        **cfg,
     )
 
 
 def update_achievement(
     db: Session, admin: User, achievement_id: uuid.UUID, *, ctx, **cfg
 ) -> Achievement:
-    obj = repo.get_achievement(db, achievement_id, getattr(ctx, "organization_id", None))
+    obj = repo.get_achievement(
+        db, achievement_id, writable_by=getattr(ctx, "organization_id", None)
+    )
     if obj is None:
         raise AppError(404, "not_found", "Achievement not found")
     return _admin_save(
-        db, admin, Achievement, ctx=ctx, action="updated",
-        entity="achievement", existing=obj, **cfg,
+        db,
+        admin,
+        Achievement,
+        ctx=ctx,
+        action="updated",
+        entity="achievement",
+        existing=obj,
+        **cfg,
     )
 
 
@@ -514,21 +530,20 @@ def delete_definition(
     db: Session, admin: User, model, obj_id: uuid.UUID, *, ctx, entity: str
 ) -> None:
     if model is Badge:
-        obj = repo.get_badge(db, obj_id, getattr(ctx, "organization_id", None))
+        obj = repo.get_badge(db, obj_id, writable_by=getattr(ctx, "organization_id", None))
         fk = UserBadge.badge_id
     else:
-        obj = repo.get_achievement(db, obj_id, getattr(ctx, "organization_id", None))
+        obj = repo.get_achievement(db, obj_id, writable_by=getattr(ctx, "organization_id", None))
         fk = UserAchievement.achievement_id
     if obj is None:
         raise AppError(404, "not_found", f"{entity.capitalize()} not found")
     from sqlalchemy import select
 
-    granted = db.execute(
-        select(fk).where(fk == obj_id).limit(1)
-    ).first()
+    granted = db.execute(select(fk).where(fk == obj_id).limit(1)).first()
     if granted is not None:
         raise AppError(
-            409, "already_granted",
+            409,
+            "already_granted",
             f"Cannot delete: users already own this {entity}",
         )
     key = obj.key

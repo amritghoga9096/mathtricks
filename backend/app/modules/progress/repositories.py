@@ -16,11 +16,24 @@ from app.db.models.progress import (
 
 
 def get_level(
-    db: Session, level_id: uuid.UUID, organization_id: uuid.UUID | None = None
+    db: Session,
+    level_id: uuid.UUID,
+    organization_id: uuid.UUID | None = None,
+    *,
+    writable_by: uuid.UUID | None = None,
 ) -> Level | None:
-    """Level by id, scoped to platform content or [organization_id] (D-080)."""
+    """Level by id, scoped to platform content or [organization_id] (D-080).
+
+    Phase 30 (D-128): `writable_by` is the write predicate, same as `get_node`.
+    The positional `organization_id` answers "may this tenant **see** it", and
+    for platform levels the answer is legitimately yes -- which is why three
+    write paths that used it could grant a school admin publish/unpublish/delete
+    over the shared graded content.
+    """
     stmt = select(Level).where(Level.id == level_id)
-    if organization_id is None:
+    if writable_by is not None:
+        stmt = stmt.where(Level.organization_id == writable_by)
+    elif organization_id is None:
         stmt = stmt.where(Level.organization_id.is_(None))
     else:
         stmt = stmt.where(

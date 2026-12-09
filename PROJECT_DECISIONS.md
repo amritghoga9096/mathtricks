@@ -1590,3 +1590,41 @@ student API is scoped. Deliberately left alone:
   or public routing where the tenant is not yet known.
 
 Backend 228 -> 230 passed, ruff clean.
+
+### D-084 — PARTIAL INDEXES, AND A CLAIM I HAD TO WITHDRAW
+`DATABASE_SCHEMA.md` §11 names three hot slices that deserve partial indexes:
+refresh tokens, published content, pending sync events. Migration `0012`.
+
+**I was wrong about `sync_events`, and the drift check caught it.**
+My first draft said the table had *no index at all*. It has two — migration
+`0007` created `(user_id, status, received_at)` and `(user_id, seq)`. I had
+grepped the models, not the migrations. What is actually missing is narrower
+and more interesting: **both existing indexes lead with `user_id`, so neither
+can serve the worker's global drain** ("next pending events, for anyone"). That
+query was a sequential scan over a table that only ever grows.
+
+**A real drift bug fell out of this.** Those two 0007 indexes were never
+mirrored in the SQLAlchemy model, so `autogenerate` reported them as
+`remove_index` on *every* run — the next person to trust autogenerate would
+have silently dropped both. Now mirrored. The drift check went from 13 diffs to
+11, and none of the remaining ones are mine (they are pre-existing
+model-vs-DB shape differences: unique constraints declared as indexes, etc.).
+
+**What is indexed now:**
+| index | table | partial predicate | serves |
+|-------|-------|------------------|--------|
+| `ix_sync_events_pending` | sync_events | `status = 'received'` | worker drain, global |
+| `ix_sessions_user_active` | practice_sessions | `status = 'in_progress'` | one-active-session lookup on every start |
+| `ix_content_nodes_published` | content_nodes | `status='published' AND deleted_at IS NULL` | student browsing |
+| `ix_refresh_tokens_active` | refresh_tokens | already existed (D-006) | asserted, not recreated |
+
+**Tests (`tests/test_indexes.py`, 5):** each index exists, is partial, and has
+the predicate the query needs — plus one that runs `EXPLAIN` and asserts the
+planner actually picks `ix_sync_events_pending`. An index the planner never
+chooses is decoration, and nothing else in the suite would notice it.
+
+**Deliberately not done:** no EXPLAIN-based assertions on the other three (plan
+choice depends on statistics that a test DB does not have), and no
+`ANALYZE`/vacuum tuning — §11 says wait for real load, and there is none.
+
+Backend 230 -> 235 passed, ruff clean.

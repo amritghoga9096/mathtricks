@@ -153,6 +153,14 @@ class PracticeSession(Base):
         Index("ix_sessions_mode_started", "mode", text("started_at DESC")),
         Index("ix_sessions_org_started", "organization_id",
               text("started_at DESC")),
+        # Phase 18 (D-084): every session start looks for the one active
+        # session; partial so finished sessions do not bloat the index.
+        Index(
+            "ix_sessions_user_active",
+            "user_id",
+            "started_at",
+            postgresql_where=text("status = 'in_progress'"),
+        ),
     )
 
     id: Mapped[uuid_lib.UUID] = mapped_column(

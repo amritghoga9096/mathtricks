@@ -7,9 +7,11 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     ForeignKey,
+    Index,
     PrimaryKeyConstraint,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP
 from sqlalchemy.orm import Mapped, mapped_column
@@ -56,6 +58,19 @@ class SyncEvent(Base):
         CheckConstraint(
             "status IN ('received','processed','rejected','quarantined')",
             name="ck_sync_events_status",
+        ),
+        # These two were created by migration 0007 but never mirrored in the
+        # model, so autogenerate reported them as "to be removed" on every
+        # run — drift that would have dropped them for real (D-084).
+        Index("ix_sync_events_user_status_received", "user_id", "status", "received_at"),
+        Index("ix_sync_events_user_seq", "user_id", "seq"),
+        # Phase 18 (D-084): the worker drain is global ("next pending events
+        # for anyone"), which the user_id-leading indexes above cannot serve.
+        Index(
+            "ix_sync_events_pending",
+            "status",
+            "received_at",
+            postgresql_where=text("status = 'received'"),
         ),
     )
 

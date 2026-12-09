@@ -43,6 +43,14 @@ class ContentNode(Base):
             postgresql_nulls_not_distinct=True,
         ),
         Index("ix_content_nodes_parent_order", "parent_id", "display_order"),
+        # Phase 18 (D-084): student browsing reads only the published slice.
+        Index(
+            "ix_content_nodes_published",
+            "organization_id",
+            "type",
+            "display_order",
+            postgresql_where=text("status = 'published' AND deleted_at IS NULL"),
+        ),
         Index(
             "ix_content_nodes_org_status_type",
             "organization_id",

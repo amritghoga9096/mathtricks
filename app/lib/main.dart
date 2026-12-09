@@ -72,6 +72,7 @@ void main() {
     content: content,
     practice: practice,
     rewards: rewards,
+    tenantChanges: tenantChanges,
     router: router,
   ));
 }
@@ -87,6 +88,7 @@ class MathTricksApp extends StatelessWidget {
     required this.content,
     required this.practice,
     required this.rewards,
+    required this.tenantChanges,
     required this.router,
   });
 
@@ -98,6 +100,11 @@ class MathTricksApp extends StatelessWidget {
   final ContentRepository content;
   final PracticeRepository practice;
   final RewardsRepository rewards;
+
+  /// Tenant switch notifications (D-076) — owned by `main()` and handed
+  /// down, because the pages that listen live below this widget.
+  final TenantChangeBus tenantChanges;
+
   final GoRouter router;
 
   @override

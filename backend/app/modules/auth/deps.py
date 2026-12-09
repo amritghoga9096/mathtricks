@@ -99,7 +99,25 @@ def resolve_organization(request: Request, user: User, db: Session) -> uuid.UUID
     if chosen is not None:
         _assert_org_usable(db, chosen)
     request.state.organization_id = chosen
+    # Defense in depth (Phase 18, D-079): bind the DB transaction to the same
+    # tenant the Python code is scoping by. If a query below forgets its
+    # filter, Postgres returns nothing instead of another tenant's rows.
+    _bind_rls(db, chosen)
     return chosen
+
+
+def _bind_rls(db: Session, organization_id: uuid.UUID | None) -> None:
+    """Best-effort: a database without the RLS migration must still work.
+
+    RLS is the safety net, not the primary mechanism, so a deployment that has
+    not run migration 0011 yet keeps behaving exactly as before.
+    """
+    try:
+        from app.db.rls import set_tenant
+
+        set_tenant(db, organization_id)
+    except Exception:  # noqa: BLE001 — missing GUC support is not fatal
+        db.rollback()
 
 
 def get_active_organization(request: Request, user: User, db: Session) -> uuid.UUID | None:

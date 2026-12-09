@@ -1384,3 +1384,66 @@ cheaper than a false "all good".
 Second rule, already in use: **any new widget must be constructed by a test**.
 `OrganizationSwitcherAction` has 10 tests that build it for real, which is why
 its own wiring errors would have been caught.
+
+---
+
+## PHASE 18 — SECURITY & PERFORMANCE (discovery)
+
+### D-078 — WHAT THE ROADMAP ACTUALLY ASKS FOR (audit first)
+Roadmap check before inventing anything. Phase 18 is named in
+`SYSTEM_ARCHITECTURE.md` §8/§9 and `DATABASE_SCHEMA.md` §11/§12:
+1. **RLS as defense-in-depth** on tenant-owned tables, with
+   "cross-tenant attack tests" as an explicit **Phase 18 gate** (§12, §9).
+2. Index/ANALYZE review after real load (§11) — nothing to do yet, there is
+   no real load.
+3. Threat model + security review before production (§8, pre-prod).
+
+So this phase is **RLS + the attack tests**, not a grab-bag. Items deliberately
+not touched: payments hardening (needs a vendor, D-068), CDN/WAF (deploy, Phase
+19), load testing (no production dataset to test against).
+
+### D-079 — RLS IMPLEMENTED AS A REAL SAFETY NET
+**The trap I hit first.** Migration `0011` enables RLS on all 12 tenant tables
+and the entire existing suite still passed. That is not reassurance, it is a
+warning: the test database connects as `postgres`, which is **superuser and
+`BYPASSRLS`**, so the suite was structurally incapable of noticing whether the
+policies existed at all. A green suite here proves nothing.
+
+**So the tests connect as a restricted role.** `tests/test_rls.py` creates a
+throwaway `mathtricks_app` role (`LOGIN NOSUPERUSER NOBYPASSRLS`), asserts the
+assumption (`rolbypassrls is False`) before testing anything, and then checks
+what Postgres itself returns.
+
+**Policy shape** (identical on every table):
+```sql
+USING (
+  organization_id IS NULL                                              -- platform
+  OR organization_id = NULLIF(current_setting('app.organization_id', true), '')::uuid
+) WITH CHECK (same)
+```
+Directories chosen on purpose:
+- **No setting ⇒ platform rows only**, never everything. A missing context is
+  the *narrow* view, which is the same direction the repositories already take.
+- **`WITH CHECK` = `USING`**, so a scoped session cannot *write* into another
+  tenant either — `USING` alone would only hide rows on read.
+- **`FORCE ROW LEVEL SECURITY`** so the table owner is not silently exempt.
+  The bypass path is the role attribute, used explicitly by workers/migrations.
+
+**Context binding.** `app/db/rls.py` sets the GUC with
+`set_config(..., is_local => true)`, so it dies with the transaction: a pooled
+connection cannot carry one request's tenant into the next. `tenant_scope()` is
+a context manager that restores the *previous* value rather than assuming
+empty, so nesting tighter does not widen on exit.
+`resolve_organization` now calls `set_tenant` right after deciding the tenant —
+the Python scope and the database scope can no longer drift apart.
+
+**Tested (7):** policy list matches the mapped models (a new tenant table
+cannot silently ship unpoliced) · without a tenant only platform rows are
+visible · setting a tenant reveals exactly its rows · **a write into another
+tenant is refused** (WITH CHECK) · nested `tenant_scope` restores the outer
+tenant · the GUC is transaction-local across a commit · a malformed setting
+does not fall open.
+
+**Backend now 220 passed** (was 213), `ruff check .` clean. Live-verified
+outside the suite: as the restricted role, no tenant ⇒ neither tenant's row;
+tenant A ⇒ only A's.

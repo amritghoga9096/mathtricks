@@ -1405,6 +1405,8 @@ admin editor so copy ships without a deploy.
 | D-075 | Self-service organizations (213 passed) | ✅ Implemented |
 | D-076 | App tenant switcher (85 app tests) | ✅ Implemented |
 | D-077 | Phase 17 closed: 213 backend + 85 app = 298 tests | ✅ Verified locally |
+| D-078 | Phase 18 scope: RLS + attack tests (roadmap) | ✅ Approved-by-default |
+| D-079 | RLS implemented + tested as restricted role (220 passed) | ✅ Implemented |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

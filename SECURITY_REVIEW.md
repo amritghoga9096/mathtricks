@@ -609,3 +609,62 @@ one (D-098 → three credential routes, D-124 → four TOTP verifiers, D-126 →
 credential routes again). Every one was found by counting the primitive
 (`.verify(`, `Form(...)`, `rate_limit_dependency(...)`) rather than reading the
 abstraction, because an abstraction that is right looks right from the inside.
+
+---
+
+### D-137 — the level form's topic was never checked, and NULL means "everyone" (cross-tenant write, **found and fixed**)
+
+Severity: **high**. A school admin could write levels into the shared curriculum,
+and move an existing level onto another school's topic.
+
+`create_level` resolved the node with the right predicate
+(`get_node(..., writable_by=org)`) and then used the answer only to derive the
+owner:
+
+```python
+owner_org = None
+node = get_node(db, node_id, writable_by=getattr(ctx, "organization_id", None))
+if node is not None:
+    owner_org = node.organization_id
+```
+
+The `if` is the whole bug. "Not yours" and "no owner" collapse to the same
+branch, and in this schema `organization_id IS NULL` does not mean *nobody* — it
+means *platform*, the widest visibility in the product. So a school admin posting
+a **platform** topic id, or **another school's**, got the level created as shared
+curriculum:
+
+```
+POST /admin/levels/new  node_id=<platform topic>    -> 303, saved
+level.organization_id == None                        # platform-wide
+
+school B's own /admin/levels page lists it:          True
+```
+
+`update_level` never resolved the topic at all — `level.node_id = node_id` — so
+a level could be **moved onto another school's topic**, and a dangling id reached
+the database as an unhandled `IntegrityError` → **500**.
+
+**Fixed:** the node must be writable by the caller or the write is refused with
+404, and `update_level` resolves its target the same way.
+
+Verified: 480 passed on both database shapes; 6 of 10 new tests fail on revert
+(the other 4 are over-correction guards).
+
+**Why this is a *null semantics* finding, not a missing-filter one.** The last
+five findings in the same family (D-120, D-121, D-130, D-131, D-137) are all "the
+owner was not set". The first four were an omission; this one is an *inversion*.
+Because `NULL` is overloaded to mean platform, `if x is not None:` reads like a
+defensive guard and is in fact an authorization decision — and it grants the
+broadest outcome. Every `is not None` that gates an owner assignment in this
+codebase should be read as "if I could not verify this, give it to everyone", and
+the answer is always to raise instead.
+
+**A guard worth *not* writing.** A static sweep for "writes a node_id without
+calling a resolver" was built and discarded: the vulnerable function *does* call
+`get_node`, so the check passes on the broken code. This is the third time in
+this review that the instinct to mechanise a guard produced one that could not
+fail on the real instance (see D-123's name list, D-136's text search); the
+replacement is behavioural — one test per input channel, plus a coverage
+assertion over the handler set so a new route cannot be added without deciding
+its scope.

@@ -4558,3 +4558,130 @@ person. This is a read that *changed state* — the query decided what to grant,
 so a missing tenant filter wrote cross-tenant data. The lesson from the whole
 series is not "add organization_id to queries" but "a query with a missing
 predicate is a write whenever its result is used to create something".
+
+---
+
+## D-137 — The level form's topic was never checked, and "not yours" means "everyone"
+
+**Where.** `app/modules/progress/service.py` — `create_level`, `update_level`.
+Reachable from `/admin/levels/new` and `POST /admin/levels/<id>` (both
+`content.manage`, which `org_admin`, `org_owner` and `teacher` hold).
+
+**Reproduced.** As `org_admin` of school A, straight through the admin UI:
+
+```
+POST /admin/levels/new  node_id=<a PLATFORM topic>     -> 303, saved
+level.organization_id == None                          # platform-wide
+
+POST /admin/levels/new  node_id=<school B's topic>     -> 303, saved
+level.organization_id == None                          # platform-wide
+
+school B's own /admin/levels page lists it:            True
+
+POST /admin/levels/<A's own level>  node_id=<B's topic> -> 303 saved
+level.node_id == school B's topic                      # moved cross-tenant
+
+POST /admin/levels/<A's own level>  node_id=<random>    -> 500 IntegrityError
+```
+
+**Why.** D-130 made a level inherit its owner from its node:
+
+```python
+owner_org = None
+node = get_node(db, node_id, writable_by=getattr(ctx, "organization_id", None))
+if node is not None:
+    owner_org = node.organization_id
+```
+
+Every word of that is right except the `if`. A node the caller may not write
+resolves to `None`, and the code then carries on with `owner_org = None`. In
+this schema `None` is not "unknown" and it is not "nobody" — it is **platform**,
+which is the *widest* bucket there is. The one value that means "no owner" is
+the one value that means "everybody".
+
+So a school admin could take any node id they could *see* — a platform topic is
+the normal case, since the shared curriculum is what a school edits levels
+against — and the level landed in the shared curriculum under a name they chose.
+That is not a disclosure bug or a permission bug; it is a **write into another
+tenant's catalogue**. School B's own levels page then listed it:
+
+```
+school B sees school A's minted level: True
+```
+
+and the level is not editable by the school that created it, because the write
+predicate correctly refuses a platform row. The school sees a level in its list,
+cannot open it for editing, cannot delete it, and cannot ask anyone to remove it
+except a platform admin. An unvalidated foreign key is a publish.
+
+`update_level` had the same value with none of the excuse: it did not resolve
+the topic *at all*.
+
+```python
+level.node_id = node_id      # straight from the form to the row
+```
+
+D-120 fixed exactly this for nodes, D-121 for questions, and nobody re-checked
+the module that hangs levels off those nodes. It is the fifth occurrence of the
+shape (D-120, D-121, D-130, D-131, D-137).
+
+**Fix.** Ask the ownership question before the write, and refuse — never fall
+through to a default:
+
+```python
+node = None
+if node_id is not None:
+    node = get_node(db, node_id, writable_by=getattr(ctx, "organization_id", None))
+    if node is None:
+        raise AppError(404, "not_found", "Topic not found")
+owner_org = node.organization_id if node is not None else None
+```
+
+and in `update_level`, the same resolution for the target topic. **404, not
+403**, for the reason used everywhere else here: a 403 would confirm that the id
+belongs to a real node.
+
+**Tests** (`tests/test_level_node_scope.py`, 10). The three create attacks
+(platform topic, another school's topic, a non-existent topic), the consequence
+stated directly (another school does not see the minted level), the two update
+defects (cross-tenant move refused; dangling id is a form error, not a 500), and
+four over-correction guards: the school's own topic still works, a level can
+still be moved between its own school's topics, platform staff still create on
+platform topics, and a coverage guard over every admin handler that reads a
+content-node id from the request — so a sixth call site fails here.
+
+**Discrimination** (reverted to `bc710f9`, the D-136 merge base):
+
+| test | before | after |
+|---|---|---|
+| a level cannot be created against a platform topic | FAIL (row created, `org=None`) | pass |
+| a level cannot be created against another school's topic | FAIL (row created) | pass |
+| a level cannot be created against a topic that does not exist | FAIL (row created) | pass |
+| a minted level is not visible to another school | FAIL (listed) | pass |
+| an existing level cannot be moved to another school's topic | FAIL (moved) | pass |
+| updating with a missing topic is a form error not a 500 | FAIL (500) | pass |
+| the 4 guards (own topic, own-topic move, platform create, coverage) | pass | pass |
+
+**A guard that was tried and thrown away.** The obvious sweep — "find functions
+that write a `node_id` without calling a resolver" — does not work, and it is
+worth recording why, because it is the same trap as the D-136 sweep. The broken
+`create_level` *does* call `get_node`; it just uses the answer for the *owner*
+and not for the *pointer*. So "does this function mention a resolver" is
+satisfied by the vulnerable code, and the sweep passes it. That was measured,
+not assumed: the first version reported zero offenders against the pre-fix
+source. A static check here can only answer "is a resolver nearby", which is
+exactly the question that was already true. What replaced it is behavioural: one
+test per input channel, plus a coverage assertion over the handler set so the
+table cannot silently fall behind the routes.
+
+**Verified:** 480 passed on both database shapes; `ruff check app tests` clean.
+
+**Pattern count: twenty-six.** What this one adds: the previous twenty-five were
+about *which rows a query returns*. This is about what a **NULL means**. The
+codebase uses `organization_id IS NULL` to mean platform, deliberately and
+consistently — that is why every read sweep works. The same convention makes
+"the lookup failed" and "this belongs to everyone" the same value, so any
+`if x is not None:` that guards an owner assignment is a privilege decision
+written as a null check. The rule to carry forward: when a missing owner is a
+*valid* value with the broadest meaning, a failed lookup must raise, never fall
+through.

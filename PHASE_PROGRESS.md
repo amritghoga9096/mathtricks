@@ -1421,6 +1421,7 @@ admin editor so copy ships without a deploy.
 | D-091 | backup.sh (partial-file bug found by running it) + BACKUP_AND_RECOVERY.md | ✅ Verified |
 | D-092 | DEPLOYMENT.md runbook (verified/unverified marked) + /readyz contract test | ✅ Verified |
 | D-093 | Vendored assets → CSP script-src 'self' (no eval, no CDN) + .dockerignore | ✅ Verified |
+| D-094 | Stored XSS in CMS markdown fixed; Alpine CSP build (my own change would have broken it) | ✅ Verified |
 | D-061 | Contact form wired (was a silent no-op form) | ✅ Delivered in-phase |
 
 ## Phase 16 — Notifications & Account Flows ✅ IMPLEMENTED

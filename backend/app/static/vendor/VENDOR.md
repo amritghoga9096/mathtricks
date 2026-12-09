@@ -17,6 +17,14 @@ while the CDN was in use:
    removing it — the vendored `tailwind-browser-4.3.5.js` contains **zero**
    occurrences of `eval(` or `new Function` (checked, see below).
 
+   **The standard Alpine build did *not* qualify.** `alpinejs@3.17.6` contains
+   one `new Function` (its expression evaluator), which a policy without
+   `'unsafe-eval'` blocks — so the first vendoring attempt would have broken the
+   FAQ accordion on a page that still looked fine. Replaced with
+   `@alpinejs/csp@3.17.6`, the build Alpine publishes for exactly this
+   constraint: zero `eval`/`new Function`. This is why the CSP build is vendored
+   rather than the default one; do not "simplify" it back.
+
 The resulting policy is `script-src 'self'` with no inline and no eval. That is
 a materially different guarantee from the previous one, which is the point.
 
@@ -25,7 +33,7 @@ a materially different guarantee from the previous one, which is the point.
 | File | Source | Size | SHA-256 |
 |------|--------|------|---------|
 | `htmx-2.0.11.min.js` | `registry.npmjs.org/htmx.org/-/htmx.org-2.0.11.tgz` → `dist/htmx.min.js` | 52,182 B | `d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717` |
-| `alpine-3.17.6.min.js` | `registry.npmjs.org/alpinejs/-/alpinejs-3.17.6.tgz` → `dist/cdn.min.js` | 55,969 B | `ec12bbfe1107631b4947819a300ba3a10d648ce440902b66e791f97c044c23fe` |
+| `alpine-csp-3.17.6.min.js` | `registry.npmjs.org/@alpinejs/csp/-/csp-3.17.6.tgz` → `dist/cdn.min.js` | 72,652 B | `4f1fac7f289fcd8ef4d00f8d0d99a002afe0bcc98c8807bc585b0992bf7fc892` |
 | `tailwind-browser-4.3.5.js` | `registry.npmjs.org/@tailwindcss/browser/-/browser-4.3.5.tgz` → `dist/index.global.js` | 287,414 B | `2d0753619d37bb4452761b874ffc6ae6429e9e051eb26f44c5ac83c7362fc7b1` |
 
 These are unmodified upstream build artifacts. Do not hand-edit them: `ruff`
@@ -45,7 +53,8 @@ cd backend && ../.venv/bin/python -m pytest tests/test_static_assets.py
 ```
 
 That test fails if a template still points at a CDN, if a file is smaller than a
-real build, or if the CSP regains `unsafe-eval` or a third-party origin.
+real build, if the Alpine build regains `new Function`, or if the CSP regains
+`unsafe-eval` or a third-party origin.
 
 ## Known limitation
 

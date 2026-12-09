@@ -25,7 +25,10 @@ VENDOR = ROOT / "app" / "static" / "vendor"
 # name -> (expected minimum bytes, marker that must appear in the file)
 EXPECTED = {
     "htmx-2.0.11.min.js": (40_000, "htmx"),
-    "alpine-3.17.6.min.js": (40_000, "Alpine"),
+    # The CSP build specifically: the standard Alpine build uses
+    # `new Function`, which a strict CSP without 'unsafe-eval' blocks. Using the
+    # wrong one is invisible until an accordion silently stops opening.
+    "alpine-csp-3.17.6.min.js": (50_000, "Alpine"),
     "tailwind-browser-4.3.5.js": (100_000, "tailwind"),
 }
 
@@ -50,6 +53,18 @@ def test_no_template_references_a_third_party_cdn():
         if "cdn.jsdelivr" in p.read_text() or "unpkg.com" in p.read_text()
     ]
     assert not offenders, f"still loading from a CDN: {offenders}"
+
+
+def test_alpine_build_contains_no_eval_so_a_strict_csp_works():
+    """`new Function` is exactly what `script-src 'self'` forbids.
+
+    D-093 claimed the CSP could drop 'unsafe-eval'; the first vendored Alpine
+    used `new Function` and would have been broken by that policy. Caught by
+    grepping the artifact rather than trusting the package name.
+    """
+    text = (VENDOR / "alpine-csp-3.17.6.min.js").read_text(errors="ignore")
+    assert "new Function" not in text
+    assert "eval(" not in text
 
 
 def test_csp_no_longer_needs_a_cdn_or_eval():

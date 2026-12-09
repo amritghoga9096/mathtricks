@@ -1970,3 +1970,61 @@ the CSP has neither a CDN nor `unsafe-eval` and `script-src` is exactly
 them.
 
 Backend 261 -> 268 passed, ruff clean.
+
+### D-094 — A STORED XSS IN THE CMS, AND A CSP CHANGE THAT WOULD HAVE BROKEN THE SITE
+Two things found by *checking* the previous decision instead of trusting it.
+
+**1. Stored XSS in CMS markdown (severity: high, public surface).**
+`D-093` tightened the CSP and I went looking for `|safe` to confirm the "no
+unsafe rendering" claim I had written in `SECURITY_REVIEW.md` §T4. There are
+three (`body_html`, `jsonld`, `jsonld_extra`). `jsonld` escapes `</`; `body_html`
+comes from `render_markdown`, whose docstring says raw HTML is escaped — which
+is true, and was not enough.
+
+Markdown's *own* link syntax produces a real `<a href>`, and `markdown` does not
+vet the scheme:
+
+| payload | before |
+|---------|--------|
+| `[x](javascript:alert(1))` | `<a href="javascript:alert(1)">` |
+| `[x](JaVaScRiPt:...)` | executed |
+| `[x](java\tscript:...)` | executed (browsers strip control chars) |
+| `[x](data:text/html;base64,...)` | executed |
+| `[x](vbscript:...)` | executed |
+| `![x](javascript:alert(1))` | `<img src="javascript:...">` |
+
+That is a stored XSS on the anonymous marketing site, delivered by a CMS body.
+Found by feeding payloads to the function rather than reading it — six of seven
+executed despite the code looking safe.
+
+**Fixed:** normalise the URL (strip `\x00-\x20\x7f`, lowercase — because
+`java\tscript:` is a valid scheme prefix to a browser), reject
+`javascript:/vbscript:/data:/file:/blob:`, and apply it to **both `href` and
+`src`**. The image vector was found by a second round after the first fix: my
+regex matched `<a ... href` only, and `![x](javascript:...)` sailed through.
+Rewrites to `#` rather than removing the element so the text survives.
+
+**2. My own CSP change would have broken the FAQ accordion.**
+`D-093` removed `'unsafe-eval'`. Then, checking the vendored Alpine file:
+**one `new Function`** — Alpine's expression evaluator. With
+`script-src 'self'` that throws, and the failure is silent to everyone except a
+visitor who clicks the accordion. Replaced with `@alpinejs/csp@3.17.6`, the
+build Alpine publishes for this exact constraint (zero `eval`/`new Function`),
+and removed the dead Alpine tag from the admin base template, which loaded
+55 KB for zero `x-data` attributes.
+
+Both are the same lesson as `D-081`: the claim "assets are vendored and the CSP
+is strict" was true, and the system was still broken. Grep the artifact, not the
+package name.
+
+**Tests: 25** (`tests/test_markdown_safety.py`) — 9 dangerous payloads × 2
+(neutralised, text preserved), 5 legitimate links that must keep working, raw
+HTML still escaped, excerpt has no markup. Reverting the sanitiser fails 7 of
+them. Plus **1** in `test_static_assets.py` asserting the Alpine file contains no
+`new Function`, so the wrong build cannot come back.
+
+One test in this suite was itself wrong and got fixed: `"onerror=" not in html`
+fails on *correctly escaped* output, because the escaped text contains the
+string. It asserts on tags now.
+
+Backend 268 -> 294 passed, ruff clean.

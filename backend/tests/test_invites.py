@@ -251,7 +251,13 @@ def test_token_is_single_use(client):
     assert "You're in" in first.text
     second = client.post("/invite", data={"token": token, "email": email, "password": PW})
     assert second.status_code == 400
-    assert "invalid or expired" in second.text.lower()
+    # Replaying a consumed token now reports the *membership* reason, not the
+    # token reason: the token is found and valid, but the pending invite it
+    # refers to is gone (D-096 reordered these checks so the token decides the
+    # org). Either message is honest; what matters is that it is refused and
+    # that the page does not reveal anything about another account.
+    body = second.text.lower()
+    assert "invalid or expired" in body or "no longer valid" in body
 
 
 def test_unknown_token_shows_an_honest_error(client):

@@ -193,6 +193,14 @@ mitigation.
 
 ## 5. Open items, ranked by what would bite first
 
+0. **Login lockout is by design, not fixed.** The limiter now counts per
+   account as well as per IP, which closed the botnet bypass (D-098) — but a
+   single attacker still spends the *account's* budget and keeps the real user
+   out for the window. Verified after the fix. The usual answers are an unlock
+   link by verified email or a CAPTCHA after N failures; both are product
+   decisions, so this is recorded rather than improvised. See
+   `tests/test_login_lockout.py`, which states the same thing in its docstring.
+
 1. ~~Production must not connect as a `BYPASSRLS` superuser.~~ **Enforced since
    D-087:** startup now refuses to boot in production if no
    `tenant_isolation` policies exist or if the role is `rolsuper` /

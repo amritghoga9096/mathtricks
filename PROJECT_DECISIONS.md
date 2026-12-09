@@ -2079,3 +2079,197 @@ amount of further work in this sandbox can close them:
 The honest summary of Phase 19: everything a repository can own is done and
 tested; everything that needs a machine this sandbox does not have is written
 down, marked, and waiting.
+
+### D-096 — AN INVITE TOKEN COULD JOIN THE WRONG ORGANIZATION
+First slice after Phase 19: the same treatment for the auth surface that Phase
+18 gave the tenant surface — write attacks, not confirmations. The first one
+landed.
+
+**The bug.** `accept_invite` validated the token, then asked "which org is this
+user invited to?" via `_member_awaiting_invite`, which returns the **most
+recent** pending membership. `auth_tokens` carried no organization at all, so
+the token was never consulted about what it was inviting someone to. With two
+live invitations (A older, B newer):
+
+```
+token for org A  ->  joined org B
+```
+
+Reproduced end to end through `invite_member` (token pulled out of the queued
+email, exactly as a user would get it). Consequences beyond confusion: A's token
+is **consumed**, so the seat the admin created is spent, and A's admin now has a
+roster row for someone who is not in their org. With three invitations it is a
+coin toss. It is also a plausible escalation primitive — control the newer
+invite and the victim's acceptance of the older one settles them somewhere they
+did not agree to.
+
+**Why Phase 18's attack suites missed it.** They answer *isolation* — can tenant
+A read tenant B's rows. This is *authenticity* — does this token mean what it
+says. Both are "security on a uuid from outside", and only one of them had
+tests. Worth remembering: I wrote 27 isolation attacks and zero authenticity
+attacks.
+
+**Fix.** Migration `0013` adds `auth_tokens.organization_id`, backfilled only
+where **exactly one** pending membership exists for that user (guessing is how
+the original bug happened). `invite_member` writes it; `accept_invite` reads it
+and looks up that membership specifically. The old "most recent" path survives
+only for tokens minted before the column, i.e. NULL.
+
+**The guard test from D-083 immediately caught my own change.** Adding an
+`organization_id` to `auth_tokens` made `tenant_tables()` report it, and
+`test_policy_list_matches_the_models` failed — a table with a tenant column and
+no RLS policy. The right answer is *not* a policy: invite tokens are looked up
+before the caller is authenticated, so there is no tenant GUC to bind, and the
+token hash is the capability. `RLS_EXEMPT` now records that with a reason, and
+the test still fails for a genuinely new table.
+
+**Tests: 4** (`tests/test_invite_binding.py`) — token joins the org it was
+issued for (the regression) · two invitations are two independent seats · a
+consumed token cannot be replayed · someone else's token is refused **and not
+consumed**, so the real invitee can still use it. Reverting the fix fails the
+first one.
+
+Also adjusted: `test_invites::test_token_is_single_use` now accepts either
+failure message, because the check order changed — the token is found and valid
+while the *membership* is gone. The refusal is what matters, not the wording.
+
+Backend 294 -> 298 passed, ruff clean.
+
+### D-097 — "ATOMICALLY SINGLE-USE" WAS A READ-THEN-WRITE
+`consume_auth_token`'s docstring said *"Atomically single-use: returns False if
+already consumed."* The body was:
+
+```python
+if token.used_at is not None:   # read
+    return False
+token.used_at = _now()          # write
+return True
+```
+
+That is not atomic, and nothing about reading it makes that obvious — the
+comment says atomic and the code is a two-step. Reproduced with two threads and
+one invite token:
+
+```
+RACE results: [('ok', '<org>'), ('ok', '<org>')]
+RACE accepted count: 2   (1 expected)
+```
+
+Both accepted. So a single-use invite was spent twice, an audit entry recorded
+one use, and the "single-use" guarantee applied to sequential requests only —
+which is not the case an attacker exercises.
+
+**Fixed:** the guard and the write became one statement.
+
+```sql
+UPDATE auth_tokens SET used_at = now()
+ WHERE id = :id AND used_at IS NULL AND expires_at > now()
+```
+The second session blocks on the row lock, re-evaluates the predicate after the
+first commits, and updates **zero rows**, which is what the caller is told. The
+Python pre-check stays only to skip a pointless round trip. Verified: same
+two-thread probe now returns `[('ok', ...), ('err', AppError)]`.
+
+**This affects every single-use token in the system**, not just invites:
+password reset, email verification, and MFA setup all call this function. A
+doubled password-reset consumption is not an escalation on its own, but it is
+the same class of defect and it was in one place, so one fix covers them.
+
+**The pattern worth keeping:** the two bugs this slice found (D-096, D-097) were
+both invisible to reading and both found by *doing the wrong thing on purpose* —
+accepting a token that belonged to another org, and firing one token twice at
+once. 300 tests passed before and after; only the new ones distinguish.
+
+**Tests: 2** — parallel consumption succeeds exactly once · a *refused* attempt
+leaves the token usable (the atomic path must not burn it). Reverting the fix
+fails the first.
+
+Backend 298 -> 300 passed, ruff clean.
+
+### D-098 — LOGIN LIMITER: ONE OF TWO PROBLEMS FIXED, AND SAYING WHICH
+The limiter counted hits per IP and nothing else:
+
+```python
+key = f"rl:{bucket}:{ip}"
+```
+
+Two different problems hide behind that line, and it matters that they are
+separate because only one is fixable here.
+
+**Fixed — the botnet bypass.** A distributed attempt (one address per request)
+never tripped any key, so the only defence against credential stuffing was that
+the attacker had to be polite. Now the same call also counts against the
+account being acted on, so the budget follows the target, not the source.
+
+**Fixed — the shared-address lockout.** Five wrong passwords from a school, an
+office or a NAT used to lock out *everyone* behind it, because the per-IP budget
+is what the tight limit was attached to. The tight limit is per account now and
+the IP keeps a loose backstop, so a noisy neighbour cannot spend a stranger's
+budget.
+
+**Not fixed — the lockout weapon.** One attacker address can still spend the
+victim's account budget and keep them out for the window. I verified this after
+the fix: locked out at 5–6 wrong attempts, correct password returns 429. It is
+inherent to any account-keyed throttle. The answers are an unlock link by
+verified email or a CAPTCHA after N failures, both of which are product
+decisions with email-flow implications — so they are recorded in
+`SECURITY_REVIEW.md` §5 item 0 instead of improvised at the end of a slice.
+
+**This is the part worth keeping.** My first version of the slice claimed the
+lockout was fixed. Reverting the fix failed only *one* of the four new tests,
+which is what exposed the overclaim: three of them passed under the old code, so
+they were not testing what I thought. The docstring in
+`tests/test_login_lockout.py` now states plainly which half is fixed, and the
+"not fixed" note sits next to the test that would prove it if it ever is.
+
+Backend 300 -> 305 passed, ruff clean.
+
+### D-099 — SAME RACE, ONE FUNCTION OVER: REFRESH ROTATION
+After D-097 I asked the obvious follow-up: *where else does a guard-free claim
+live?* `consume_refresh_token` was the next one —
+
+```python
+def consume_refresh_token(db, token) -> None:
+    token.used_at = _now()      # no guard at all
+    token.revoked_at = _now()
+```
+
+and `service.refresh` checked `used_at` in Python before calling it. Two
+barrier-synchronised DB sessions on one refresh token:
+
+```
+RR2 results: ['ok', 'ok']    (1 expected)
+```
+
+Both got a fresh token pair. So one stolen refresh token silently became **two
+independent live sessions**, and rotation — the thing that makes reuse detection
+meaningful — was not happening. Same class as D-097; this one is worse because
+refresh tokens are the long-lived credential.
+
+**Fixed** to a conditional UPDATE returning a row count. The loser of the race
+now also revokes the family and is told 401, which is the correct answer for a
+replayed refresh token.
+
+**A process note worth keeping.** My first attempt to prove the fix did
+something was to revert the function and re-run the test. It passed — which
+looked like the test was useless. It was not: my revert script used a regex that
+silently matched nothing, so I was tested the *fixed* code against itself twice.
+The check that actually works is to write the old body out explicitly and diff
+it, then re-run. Second attempt:
+
+```
+--- WITHOUT fix ---  1 failed
+--- WITH fix ---     1 passed
+```
+
+I nearly reported "the test does not discriminate" about a test that
+discriminates perfectly. The lesson is not "trust the tests"; it is **verify
+that the revert you did is the revert you think you did** — the same class of
+mistake as trusting a green suite that never exercised the code.
+
+**Checked and already safe:** ledger double-credit (`uq_xp_ledger_event` /
+`uq_coin_ledger_event` unique constraints) · sync ingest (`IntegrityError`
+handling) · email outbox (`FOR UPDATE SKIP LOCKED`). Not every guard-free write
+is a bug; most are covered by a constraint, which is the better place for it.
+
+Backend 305 -> 306 passed, ruff clean.

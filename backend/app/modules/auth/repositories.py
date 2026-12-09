@@ -286,10 +286,36 @@ def get_refresh_by_hash(db: Session, token_hash: str) -> RefreshToken | None:
     ).scalar_one_or_none()
 
 
-def consume_refresh_token(db: Session, token: RefreshToken) -> None:
-    """Mark single-use: used + revoked (rotation step 1)."""
+def consume_refresh_token(db: Session, token: RefreshToken) -> bool:
+    """Claim a refresh token for rotation. Returns False if already claimed.
+
+    Was `token.used_at = now(); token.revoked_at = now()` with no guard — the
+    same read-then-write shape as `consume_auth_token` had (D-097), and the
+    caller (`service.refresh`) checked `used_at` in Python beforehand, so two
+    concurrent requests both passed the check.
+
+    Reproduced with two barrier-synchronised DB sessions: **both** returned a
+    fresh token pair, so one stolen refresh token silently became two live
+    sessions. Rotation is only a defence if the old token dies exactly once.
+
+    The conditional UPDATE makes the database arbitrate: the second session
+    blocks, re-evaluates after the first commits, updates zero rows.
+    """
+    result = db.execute(
+        update(RefreshToken)
+        .where(
+            RefreshToken.id == token.id,
+            RefreshToken.used_at.is_(None),
+            RefreshToken.revoked_at.is_(None),
+        )
+        .values(used_at=_now(), revoked_at=_now())
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        return False
     token.used_at = _now()
-    token.revoked_at = _now()
+    token.revoked_at = token.used_at
+    return True
 
 
 def revoke_family(db: Session, family_id: uuid.UUID) -> None:
@@ -359,10 +385,12 @@ def create_auth_token(
     purpose: str,
     token_hash: str,
     expires_at: datetime,
+    organization_id: uuid.UUID | None = None,
 ) -> AuthToken:
     row = AuthToken(
         id=uuid7(), user_id=user_id, purpose=purpose,
         token_hash=token_hash, expires_at=expires_at,
+        organization_id=organization_id,
     )
     db.add(row)
     db.flush()
@@ -378,10 +406,34 @@ def get_auth_token(db: Session, token_hash: str, purpose: str) -> AuthToken | No
 
 
 def consume_auth_token(db: Session, token: AuthToken) -> bool:
-    """Atomically single-use: returns False if already consumed."""
+    """Atomically single-use: returns False if already consumed.
+
+    **This used to be a lie** (D-097). The old body checked `used_at` in Python
+    and then set it, which is a read-then-write: two concurrent requests both
+    saw NULL and both succeeded. Reproduced with two threads and one invite
+    token — both accepted, both joined the org.
+
+    Now the guard and the write are the same statement. A conditional UPDATE on
+    `used_at IS NULL` blocks the second session on the row lock, re-evaluates
+    the predicate after the first commits, and updates **zero rows** — which is
+    what the caller is told. The Python check is kept only to avoid a pointless
+    round trip for a token the caller already knows is spent.
+    """
     if token.used_at is not None:
         return False
     if token.expires_at <= _now():
+        return False
+    result = db.execute(
+        update(AuthToken)
+        .where(
+            AuthToken.id == token.id,
+            AuthToken.used_at.is_(None),
+            AuthToken.expires_at > _now(),
+        )
+        .values(used_at=_now())
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
         return False
     token.used_at = _now()
     return True

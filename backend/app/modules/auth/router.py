@@ -34,7 +34,12 @@ from app.modules.auth.schemas import (
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
 # Conservative defaults — per-IP, per-endpoint (Redis in prod, memory fallback)
-login_limiter = rate_limit_dependency("auth_login", limit=5, window_seconds=60)
+# Per IP *and* per account (D-098). The per-IP budget alone was a lockout
+# weapon: five wrong passwords for someone else's address and they could not
+# sign in with the right one.
+login_limiter = rate_limit_dependency(
+    "auth_login", limit=5, window_seconds=60, subject_field="email"
+)
 register_limiter = rate_limit_dependency("auth_register", limit=5, window_seconds=3600)
 forgot_limiter = rate_limit_dependency("auth_forgot", limit=3, window_seconds=300)
 mfa_limiter = rate_limit_dependency("auth_mfa", limit=5, window_seconds=60)

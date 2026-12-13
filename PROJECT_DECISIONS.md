@@ -4558,3 +4558,260 @@ person. This is a read that *changed state* — the query decided what to grant,
 so a missing tenant filter wrote cross-tenant data. The lesson from the whole
 series is not "add organization_id to queries" but "a query with a missing
 predicate is a write whenever its result is used to create something".
+
+---
+
+## D-137 — The level form's topic was never checked, and "not yours" means "everyone"
+
+**Where.** `app/modules/progress/service.py` — `create_level`, `update_level`.
+Reachable from `/admin/levels/new` and `POST /admin/levels/<id>` (both
+`content.manage`, which `org_admin`, `org_owner` and `teacher` hold).
+
+**Reproduced.** As `org_admin` of school A, straight through the admin UI:
+
+```
+POST /admin/levels/new  node_id=<a PLATFORM topic>     -> 303, saved
+level.organization_id == None                          # platform-wide
+
+POST /admin/levels/new  node_id=<school B's topic>     -> 303, saved
+level.organization_id == None                          # platform-wide
+
+school B's own /admin/levels page lists it:            True
+
+POST /admin/levels/<A's own level>  node_id=<B's topic> -> 303 saved
+level.node_id == school B's topic                      # moved cross-tenant
+
+POST /admin/levels/<A's own level>  node_id=<random>    -> 500 IntegrityError
+```
+
+**Why.** D-130 made a level inherit its owner from its node:
+
+```python
+owner_org = None
+node = get_node(db, node_id, writable_by=getattr(ctx, "organization_id", None))
+if node is not None:
+    owner_org = node.organization_id
+```
+
+Every word of that is right except the `if`. A node the caller may not write
+resolves to `None`, and the code then carries on with `owner_org = None`. In
+this schema `None` is not "unknown" and it is not "nobody" — it is **platform**,
+which is the *widest* bucket there is. The one value that means "no owner" is
+the one value that means "everybody".
+
+So a school admin could take any node id they could *see* — a platform topic is
+the normal case, since the shared curriculum is what a school edits levels
+against — and the level landed in the shared curriculum under a name they chose.
+That is not a disclosure bug or a permission bug; it is a **write into another
+tenant's catalogue**. School B's own levels page then listed it:
+
+```
+school B sees school A's minted level: True
+```
+
+and the level is not editable by the school that created it, because the write
+predicate correctly refuses a platform row. The school sees a level in its list,
+cannot open it for editing, cannot delete it, and cannot ask anyone to remove it
+except a platform admin. An unvalidated foreign key is a publish.
+
+`update_level` had the same value with none of the excuse: it did not resolve
+the topic *at all*.
+
+```python
+level.node_id = node_id      # straight from the form to the row
+```
+
+D-120 fixed exactly this for nodes, D-121 for questions, and nobody re-checked
+the module that hangs levels off those nodes. It is the fifth occurrence of the
+shape (D-120, D-121, D-130, D-131, D-137).
+
+**Fix.** Ask the ownership question before the write, and refuse — never fall
+through to a default:
+
+```python
+node = None
+if node_id is not None:
+    node = get_node(db, node_id, writable_by=getattr(ctx, "organization_id", None))
+    if node is None:
+        raise AppError(404, "not_found", "Topic not found")
+owner_org = node.organization_id if node is not None else None
+```
+
+and in `update_level`, the same resolution for the target topic. **404, not
+403**, for the reason used everywhere else here: a 403 would confirm that the id
+belongs to a real node.
+
+**Tests** (`tests/test_level_node_scope.py`, 10). The three create attacks
+(platform topic, another school's topic, a non-existent topic), the consequence
+stated directly (another school does not see the minted level), the two update
+defects (cross-tenant move refused; dangling id is a form error, not a 500), and
+four over-correction guards: the school's own topic still works, a level can
+still be moved between its own school's topics, platform staff still create on
+platform topics, and a coverage guard over every admin handler that reads a
+content-node id from the request — so a sixth call site fails here.
+
+**Discrimination** (reverted to `bc710f9`, the D-136 merge base):
+
+| test | before | after |
+|---|---|---|
+| a level cannot be created against a platform topic | FAIL (row created, `org=None`) | pass |
+| a level cannot be created against another school's topic | FAIL (row created) | pass |
+| a level cannot be created against a topic that does not exist | FAIL (row created) | pass |
+| a minted level is not visible to another school | FAIL (listed) | pass |
+| an existing level cannot be moved to another school's topic | FAIL (moved) | pass |
+| updating with a missing topic is a form error not a 500 | FAIL (500) | pass |
+| the 4 guards (own topic, own-topic move, platform create, coverage) | pass | pass |
+
+**A guard that was tried and thrown away.** The obvious sweep — "find functions
+that write a `node_id` without calling a resolver" — does not work, and it is
+worth recording why, because it is the same trap as the D-136 sweep. The broken
+`create_level` *does* call `get_node`; it just uses the answer for the *owner*
+and not for the *pointer*. So "does this function mention a resolver" is
+satisfied by the vulnerable code, and the sweep passes it. That was measured,
+not assumed: the first version reported zero offenders against the pre-fix
+source. A static check here can only answer "is a resolver nearby", which is
+exactly the question that was already true. What replaced it is behavioural: one
+test per input channel, plus a coverage assertion over the handler set so the
+table cannot silently fall behind the routes.
+
+**Verified:** 480 passed on both database shapes; `ruff check app tests` clean.
+
+**Pattern count: twenty-six.** What this one adds: the previous twenty-five were
+about *which rows a query returns*. This is about what a **NULL means**. The
+codebase uses `organization_id IS NULL` to mean platform, deliberately and
+consistently — that is why every read sweep works. The same convention makes
+"the lookup failed" and "this belongs to everyone" the same value, so any
+`if x is not None:` that guards an owner assignment is a privilege decision
+written as a null check. The rule to carry forward: when a missing owner is a
+*valid* value with the broadest meaning, a failed lookup must raise, never fall
+through.
+
+---
+
+## D-138 — the verification link redeemed itself on the first GET
+
+**Where.** `app/modules/site/auth_pages.py` — the `GET /verify-email` handler.
+
+**What the product already did.** All three links this system emails are
+single-use tokens. Two of them answer the first request without spending the
+token:
+
+```
+GET  /reset-password?token=...   renders a form;  POST /reset-password  spends it
+GET  /invite?token=...           renders "Join <school>?"; POST /invite spends it
+GET  /verify-email?token=...     spent the token and verified the account
+```
+
+**Why the third one matters.** Mail-security gateways, sandboxing engines and
+chat link previews fetch the URLs in an arriving message *before* the recipient
+opens it, to decide whether the destination is safe. Microsoft Defender for
+Office 365 Safe Links, Proofpoint, Mimecast and Gmail's link checks all do this.
+A single-use token redeemed by GET is therefore spent by the scanner, and the
+person's own click is told:
+
+```
+"This verification link is invalid or expired"
+```
+
+Support sees a working email and a broken link; the log shows two GETs, the first
+from an address nobody recognises.
+
+**Severity: low-to-medium, functional with a privacy side-effect — not an
+escalation.** The consequences are bounded:
+
+- `POST /api/v1/auth/resend-verification` exists and issues a fresh token;
+- login refuses an unverified account with a clear message rather than letting
+  it in, so nothing is *bypassed* by the account being marked verified;
+- but the verified state does transition on a request the account owner did not
+  make, delivery infrastructure observed control of the link, and the human who
+  was asked to confirm their address never gets to.
+
+Note who gets hit: only people behind a scanning gateway — company and school
+mailboxes, which is exactly this product's customer base.
+
+**Fix.** The GET renders a confirmation page and touches nothing; the POST
+redeems. A scanner that fetches URLs does not submit forms, so the token
+survives until a person presses the button. This is `/reset-password` and
+`/invite`'s shape, adopted rather than invented.
+
+**Tests** (`tests/test_email_link_prefetch.py`, 9): the GET does not spend the
+token; two GETs do not; the page offers a form carrying the token; the POST
+verifies exactly once; replay fails; a wrong token verifies nothing; a missing
+token is a 400 on both methods; and a sweep over all three emailed-link
+endpoints that fails any GET which *calls* a state-changing function.
+
+**Discrimination** (app file reverted to `33ef0d1`, tests kept): **8 failed, 1
+passed**. The one that passed is the over-correction guard.
+
+**A guard that was written twice.** The first sweep matched text
+(`"verify_email(" in body`), and it flagged the *fixed* handler because its
+docstring names the function it no longer calls. That is D-136's lesson a third
+time: a text search is not a detector. The replacement walks the AST for `Call`
+nodes whose function name is one of the state-changing four, so a docstring
+cannot be mistaken for a call — and the meta-test asserts *both* directions,
+that a real call is caught and that a mention is not.
+
+**Pattern count: twenty-seven.** This is the third finding where a control was
+correct and under-applied (D-098 → three credential routes, D-124 → four TOTP
+verifiers, D-126 → three credential routes, now three emailed links). The audit
+question is never "is this endpoint safe" but "which endpoints should obey this
+rule, and is the set complete".
+
+---
+
+## D-139 — a test that depended on which day of the week it ran
+
+**Where.** `backend/tests/test_gamification.py::test_streaks_update_on_session_completion`.
+
+**What happened.** After the D-138 work, a full-suite run went red on exactly one
+test — which no change of mine touched. The failing assertion:
+
+```python
+streak.last_activity_date = today - timedelta(days=10)
+...
+assert streak.current_weekly == 1
+```
+
+`current_weekly` is an ISO-week counter. `today - 10` crosses **two** week
+boundaries when `today` is Mon, Tue or Wed, and **one** when it is Thu–Sun. So
+the expected value is 3 on four days out of seven and 1 on the other three.
+
+**My first diagnosis was wrong, and the way it was wrong is the interesting
+part.** I assumed the production rule was buggy — comparing the last activity
+against the single day `today - 7` looked like it only matched one weekday —
+wrote a fix, and wrote tests asserting, among other things, that a 10-day gap
+must *reset*. Those tests then failed against my own fix, which is what forced
+me to check the premise instead of the implementation:
+
+```
+pairs where old expression and exact ISO-week comparison disagree: 0 of 64,605
+```
+
+Across three years and every gap from 1 to 59 days, the existing rule and the
+exact "are these consecutive ISO weeks" rule agree **everywhere**. `today - 7`
+is always in the previous ISO week — the only days that break it are the ones
+where this codebase's stored `last_activity_date` can never be. The production
+rule was correct; my fix was reverted.
+
+The real defect was in the test. Its assertion had been green because the suite
+last ran on a Wednesday, and it fails on **208 of 364 days** (Thu/Fri/Sat/Sun).
+It would have gone red on someone else's PR, on a Thursday, and looked like
+their fault.
+
+**Fixed** by deriving the expectation from the calendar instead of hardcoding it:
+
+```python
+weeks_crossed = _iso_weeks_between(gap_start, today)
+expected_weekly = 1 if weeks_crossed >= 2 else 3
+```
+
+**Verified:** 489 passed. Replaying the fixed assertion over all 364 days gives a
+consistent answer every day; the old assertion fails on 208 of them.
+
+**What to carry forward.** A test that depends on wall-clock date is not a test,
+it is a coin that comes up heads most weeks. Both tests and features should take
+"today" as a parameter or derive the expectation from the calendar. And the
+corollary, which cost an hour here: when a test fails and you think you have
+found the product bug, check that the *assertion* is right before checking the
+implementation — the fix that made my tests pass would have broken a correct
+streak rule for every user.

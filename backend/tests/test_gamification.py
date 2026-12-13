@@ -297,6 +297,15 @@ def test_award_service_idempotency_and_validation():
 # ---------------------------------------------------------------------------
 
 
+def _iso_weeks_between(start, end) -> int:
+    """ISO week boundaries crossed from [start] to [end] (Monday-anchored)."""
+    def week_start(day):
+        year, week, _ = day.isocalendar()
+        return datetime.fromisocalendar(year, week, 1).date()
+
+    return (week_start(end) - week_start(start)).days // 7
+
+
 def test_streaks_update_on_session_completion(client):
     _teacher_login(client)
     node_id, qids = _seed_node(client, "Strk", "strk-node", 1)
@@ -369,7 +378,8 @@ def test_streaks_update_on_session_completion(client):
             assert streak.current_weekly == 3
 
         # gap of 3+ days resets daily (weekly depends on week distance)
-        streak.last_activity_date = today - timedelta(days=10)
+        gap_start = today - timedelta(days=10)
+        streak.last_activity_date = gap_start
         streak.current_daily = 6
         streak.longest_daily = 6
         db.commit()
@@ -396,7 +406,18 @@ def test_streaks_update_on_session_completion(client):
         ).scalar_one()
         assert streak.current_daily == 1
         assert streak.longest_daily == 6  # history kept
-        assert streak.current_weekly == 1
+        # D-139: the weekly counter is ISO-week based, so whether a 10-day gap
+        # resets it or increments it depends on which day of the week the suite
+        # happens to run. `today - 10` crosses two week boundaries when `today`
+        # is Mon/Tue/Wed and one when it is Thu-Sun, so a hardcoded `== 1` was
+        # green eleven weeks in a row and red on the twelfth -- and the code was
+        # right every time. State the expected value from the calendar instead.
+        weeks_crossed = _iso_weeks_between(gap_start, today)
+        expected_weekly = 1 if weeks_crossed >= 2 else 3
+        assert streak.current_weekly == expected_weekly, (
+            f"{weeks_crossed} ISO week(s) crossed between {gap_start} and "
+            f"{today}; expected {expected_weekly}"
+        )
         # same-day repeat does not double count
         streak.last_activity_date = today
         streak.current_daily = 2

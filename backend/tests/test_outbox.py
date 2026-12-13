@@ -406,6 +406,13 @@ def test_bad_token_shows_honest_error(client):
 
 
 def test_verify_email_page_confirms_account(client):
+    """D-138: the link renders a button; the button redeems the token.
+
+    This test used to assert the opposite — that a plain GET verified the
+    account — which is precisely the behaviour that let a mail scanner spend
+    the token before the recipient clicked. The flow is now two steps, so the
+    test is three: the GET changes nothing, the POST verifies, a replay fails.
+    """
     email = f"outbox-verify-{uuid.uuid4().hex[:8]}@example.com"
     user_id = _make_user(email)
 
@@ -427,7 +434,20 @@ def test_verify_email_page_confirms_account(client):
     finally:
         db.close()
 
-    resp = client.get(f"/verify-email?token={raw}")
+    # 1. Fetching the link — what a mail scanner does — must not verify anyone.
+    landing = client.get(f"/verify-email?token={raw}")
+    assert landing.status_code == 200
+    assert "Confirm my email" in landing.text
+    db = SessionLocal()
+    try:
+        assert repo.get_user_by_id(db, user_id).email_verified_at is None, (
+            "a plain GET verified the account"
+        )
+    finally:
+        db.close()
+
+    # 2. The person presses the button.
+    resp = client.post("/verify-email", data={"token": raw})
     assert resp.status_code == 200
     assert "Email verified" in resp.text
 
@@ -438,8 +458,8 @@ def test_verify_email_page_confirms_account(client):
     finally:
         db.close()
 
-    # Second visit: consumed, honest message.
-    again = client.get(f"/verify-email?token={raw}")
+    # 3. Replay: consumed, honest message.
+    again = client.post("/verify-email", data={"token": raw})
     assert again.status_code == 400
     assert "invalid or expired" in again.text
     _cleanup(email=email)

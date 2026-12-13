@@ -4685,3 +4685,133 @@ consistently — that is why every read sweep works. The same convention makes
 written as a null check. The rule to carry forward: when a missing owner is a
 *valid* value with the broadest meaning, a failed lookup must raise, never fall
 through.
+
+---
+
+## D-138 — the verification link redeemed itself on the first GET
+
+**Where.** `app/modules/site/auth_pages.py` — the `GET /verify-email` handler.
+
+**What the product already did.** All three links this system emails are
+single-use tokens. Two of them answer the first request without spending the
+token:
+
+```
+GET  /reset-password?token=...   renders a form;  POST /reset-password  spends it
+GET  /invite?token=...           renders "Join <school>?"; POST /invite spends it
+GET  /verify-email?token=...     spent the token and verified the account
+```
+
+**Why the third one matters.** Mail-security gateways, sandboxing engines and
+chat link previews fetch the URLs in an arriving message *before* the recipient
+opens it, to decide whether the destination is safe. Microsoft Defender for
+Office 365 Safe Links, Proofpoint, Mimecast and Gmail's link checks all do this.
+A single-use token redeemed by GET is therefore spent by the scanner, and the
+person's own click is told:
+
+```
+"This verification link is invalid or expired"
+```
+
+Support sees a working email and a broken link; the log shows two GETs, the first
+from an address nobody recognises.
+
+**Severity: low-to-medium, functional with a privacy side-effect — not an
+escalation.** The consequences are bounded:
+
+- `POST /api/v1/auth/resend-verification` exists and issues a fresh token;
+- login refuses an unverified account with a clear message rather than letting
+  it in, so nothing is *bypassed* by the account being marked verified;
+- but the verified state does transition on a request the account owner did not
+  make, delivery infrastructure observed control of the link, and the human who
+  was asked to confirm their address never gets to.
+
+Note who gets hit: only people behind a scanning gateway — company and school
+mailboxes, which is exactly this product's customer base.
+
+**Fix.** The GET renders a confirmation page and touches nothing; the POST
+redeems. A scanner that fetches URLs does not submit forms, so the token
+survives until a person presses the button. This is `/reset-password` and
+`/invite`'s shape, adopted rather than invented.
+
+**Tests** (`tests/test_email_link_prefetch.py`, 9): the GET does not spend the
+token; two GETs do not; the page offers a form carrying the token; the POST
+verifies exactly once; replay fails; a wrong token verifies nothing; a missing
+token is a 400 on both methods; and a sweep over all three emailed-link
+endpoints that fails any GET which *calls* a state-changing function.
+
+**Discrimination** (app file reverted to `33ef0d1`, tests kept): **8 failed, 1
+passed**. The one that passed is the over-correction guard.
+
+**A guard that was written twice.** The first sweep matched text
+(`"verify_email(" in body`), and it flagged the *fixed* handler because its
+docstring names the function it no longer calls. That is D-136's lesson a third
+time: a text search is not a detector. The replacement walks the AST for `Call`
+nodes whose function name is one of the state-changing four, so a docstring
+cannot be mistaken for a call — and the meta-test asserts *both* directions,
+that a real call is caught and that a mention is not.
+
+**Pattern count: twenty-seven.** This is the third finding where a control was
+correct and under-applied (D-098 → three credential routes, D-124 → four TOTP
+verifiers, D-126 → three credential routes, now three emailed links). The audit
+question is never "is this endpoint safe" but "which endpoints should obey this
+rule, and is the set complete".
+
+---
+
+## D-139 — a test that depended on which day of the week it ran
+
+**Where.** `backend/tests/test_gamification.py::test_streaks_update_on_session_completion`.
+
+**What happened.** After the D-138 work, a full-suite run went red on exactly one
+test — which no change of mine touched. The failing assertion:
+
+```python
+streak.last_activity_date = today - timedelta(days=10)
+...
+assert streak.current_weekly == 1
+```
+
+`current_weekly` is an ISO-week counter. `today - 10` crosses **two** week
+boundaries when `today` is Mon, Tue or Wed, and **one** when it is Thu–Sun. So
+the expected value is 3 on four days out of seven and 1 on the other three.
+
+**My first diagnosis was wrong, and the way it was wrong is the interesting
+part.** I assumed the production rule was buggy — comparing the last activity
+against the single day `today - 7` looked like it only matched one weekday —
+wrote a fix, and wrote tests asserting, among other things, that a 10-day gap
+must *reset*. Those tests then failed against my own fix, which is what forced
+me to check the premise instead of the implementation:
+
+```
+pairs where old expression and exact ISO-week comparison disagree: 0 of 64,605
+```
+
+Across three years and every gap from 1 to 59 days, the existing rule and the
+exact "are these consecutive ISO weeks" rule agree **everywhere**. `today - 7`
+is always in the previous ISO week — the only days that break it are the ones
+where this codebase's stored `last_activity_date` can never be. The production
+rule was correct; my fix was reverted.
+
+The real defect was in the test. Its assertion had been green because the suite
+last ran on a Wednesday, and it fails on **208 of 364 days** (Thu/Fri/Sat/Sun).
+It would have gone red on someone else's PR, on a Thursday, and looked like
+their fault.
+
+**Fixed** by deriving the expectation from the calendar instead of hardcoding it:
+
+```python
+weeks_crossed = _iso_weeks_between(gap_start, today)
+expected_weekly = 1 if weeks_crossed >= 2 else 3
+```
+
+**Verified:** 489 passed. Replaying the fixed assertion over all 364 days gives a
+consistent answer every day; the old assertion fails on 208 of them.
+
+**What to carry forward.** A test that depends on wall-clock date is not a test,
+it is a coin that comes up heads most weeks. Both tests and features should take
+"today" as a parameter or derive the expectation from the calendar. And the
+corollary, which cost an hour here: when a test fails and you think you have
+found the product bug, check that the *assertion* is right before checking the
+implementation — the fix that made my tests pass would have broken a correct
+streak rule for every user.

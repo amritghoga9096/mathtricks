@@ -668,3 +668,61 @@ fail on the real instance (see D-123's name list, D-136's text search); the
 replacement is behavioural — one test per input channel, plus a coverage
 assertion over the handler set so a new route cannot be added without deciding
 its scope.
+
+---
+
+### D-138 — the verification link redeemed itself on the first GET (functional, privacy side-effect, **found and fixed**)
+
+Severity: **low-to-medium**. Not an escalation; a state transition on a request
+the account owner did not make, plus a reliably broken link for a whole class of
+customers.
+
+Two of the three links this product emails already keep the first request
+read-only — `/reset-password` renders a form, `/invite` renders a confirmation,
+and both spend the token on POST. `GET /verify-email` called
+`auth_service.verify_email(...)` directly.
+
+Mail-security gateways and link previews fetch every URL in an arriving message
+before the recipient opens it (Defender Safe Links, Proofpoint, Mimecast, Gmail's
+link checks). A single-use token redeemed by GET is spent by the scanner, and the
+person's own click is then told the link is invalid or expired.
+
+**Fixed:** the GET renders a confirm button and changes nothing; the POST
+redeems. A sweep test fails any emailed-link GET that *calls* a state-changing
+function.
+
+Verified: 489 passed; 8 of 9 new tests fail on revert.
+
+**The guard, written twice.** The first version matched text, and flagged the
+*fixed* handler because its docstring names the function it no longer calls.
+Third occurrence of the same lesson in this review (D-123, D-136, now D-138): a
+string search over source is not a detector. The replacement inspects `Call`
+nodes, and its meta-test asserts both directions — a call is caught, a mention is
+not.
+
+---
+
+### D-139 — a suite that went red because of the weekday (test defect, **found and fixed**)
+
+One test failed after a change that could not have affected it. The assertion was
+`current_weekly == 1` after a ten-day activity gap, but the counter is ISO-week
+based: ten days crosses two week boundaries when the suite runs Mon–Wed and one
+on Thu–Sun. The hardcoded expectation was right three days a week and wrong four,
+and had been green only because the suite last ran on a Wednesday.
+
+**The production rule was correct.** My first hypothesis was that it was not, and
+I wrote a fix plus tests asserting a ten-day gap must reset — the tests failed
+against my own fix, which is what prompted checking the premise:
+
+```
+old expression vs exact ISO-week comparison: 0 disagreements in 64,605 day-pairs
+```
+
+The fix was reverted; the assertion now derives its expectation from the calendar
+(`_iso_weeks_between`), and replaying it over all 364 days gives one consistent
+answer. The old form fails on 208 of them.
+
+**Why it belongs in a security review.** A suite with a calendar-dependent test
+is a suite whose failures cannot be trusted. This one would have surfaced on a
+Thursday, on someone else's PR, looking like their regression — and the fastest
+way to "fix" it is to loosen the assertion or the rule it guards.

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Confirm your email{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-md py-8">
+  <h1 class="text-2xl font-bold text-slate-900">Confirm your email</h1>
+  <p class="mt-2 text-sm text-slate-600">
+    Press the button below to confirm this address. Opening the link on its own
+    does nothing on purpose: mail systems scan links before you read the message,
+    and this link only works once.
+  </p>
+
+  <form class="mt-6" method="post" action="/verify-email">
+    {# The token travels in a hidden field, never in the page URL output. #}
+    <input type="hidden" name="token" value="{{ token }}">
+
+    <button class="w-full rounded bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700">
+      Confirm my email
+    </button>
+  </form>
+
+  <p class="mt-6 text-xs text-slate-500">
+    Not expecting this? You can ignore this page and close the tab — nothing has
+    changed yet.
+  </p>
+</div>
+{% endblock %}

@@ -160,6 +160,44 @@ def verify_email_page(
     token: str = "",
     db: Session = Depends(get_db),
 ) -> HTMLResponse:
+    """Show the confirm button. **Nothing is redeemed here** (D-138).
+
+    This handler used to call `auth_service.verify_email(...)` directly, so the
+    first HTTP GET spent the single-use token and flipped the account to
+    verified. Mail-security gateways and link previews fetch the URLs in an
+    arriving message before the recipient opens it, so a scanner consumed the
+    token and the person's own click was then told:
+
+        "This verification link is invalid or expired"
+
+    The token now survives until a human submits the form. `/reset-password`
+    and `/invite` already worked this way; this makes the third link follow the
+    same rule instead of its own.
+    """
+    if not token.strip():
+        return _render(
+            request,
+            "auth_message.html",
+            status_code=400,
+            state="invalid",
+            heading="This verification link is incomplete",
+            message=(
+                "The link is missing its token. Open the most recent "
+                "verification email, or request a new one from the app."
+            ),
+        )
+
+    _ = db  # the token is checked when the form is submitted, not before
+    return _render(request, "verify_email_confirm.html", token=token)
+
+
+@router.post("/verify-email", response_class=HTMLResponse, include_in_schema=False)
+def verify_email_submit(
+    request: Request,
+    token: str = Form(""),
+    db: Session = Depends(get_db),
+) -> HTMLResponse:
+    """Redeem the token — the only path that changes state (D-138)."""
     if not token.strip():
         return _render(
             request,

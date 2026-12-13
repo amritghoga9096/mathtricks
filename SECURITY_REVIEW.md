@@ -726,3 +726,41 @@ answer. The old form fails on 208 of them.
 is a suite whose failures cannot be trusted. This one would have surfaced on a
 Thursday, on someone else's PR, looking like their regression — and the fastest
 way to "fix" it is to loosen the assertion or the rule it guards.
+
+---
+
+### D-140 — the RLS-enforcing role cannot read the row it needs to log in (availability, **open**)
+
+Severity: **high**, availability not disclosure. Every login in production fails.
+
+`users` is RLS-protected with `organization_id IS NULL OR organization_id =
+<GUC>`. Before authentication there is no GUC, so the policy is "platform rows
+only", and every member of a school has an organization. Both login flows start
+with `get_user_by_email`, which therefore returns `None`.
+
+Measured through the real endpoints with the suite's `mathtricks_app`
+(`NOBYPASSRLS`) role:
+
+| request | superuser | `NOBYPASSRLS` |
+|---|---|---|
+| `POST /admin/login`, valid credentials | `303` | **`401`** |
+| `POST /api/v1/auth/login`, valid credentials | `200` | **`500`** |
+
+Invisible to the suite because it connects as `postgres`, which bypasses RLS —
+the false confidence D-079 and D-087 were written about. D-087's guard refuses to
+boot on that role, so the failing configuration is the only deployable one.
+
+**Why not fixed in this pass.** `app/db/rls.py` describes a design in which
+"the email outbox drain, migrations, audits and the admin login run under a role
+that bypasses RLS" — but no such role, engine or setting exists anywhere in
+`app/`. Building it, or replacing it, is a design choice (narrow `SECURITY
+DEFINER` lookup / marked bypass transaction for pre-auth endpoints / moving
+identity out of the tenant-owned table), and each has a different blast radius.
+Choosing one silently would be the same mistake as the bug. Recorded, measured,
+and pinned by `tests/test_login_under_rls.py` (2 passing facts, 2 strict xfails
+that flip to red when it is fixed).
+
+**§5 item 1 should be re-read in this light.** It is currently marked closed
+because the *schema posture* is enforced. It is closed for RLS; it is now known
+to have opened an availability defect, and the "dedicated role" was never
+accompanied by the un-scoped companion role the module's own docstring assumes.

@@ -47,7 +47,10 @@ def invite_landing(request: Request, token: str | None = None):
         return _render(request, "missing", "This invitation link is missing its token.")
     db = SessionLocal()
     try:
-        heading = service.invite_headline(db, token)
+        # D-140: no session, no tenant, three identity reads (token, membership,
+        # org). Without the window this said "invalid or expired" to a valid
+        # invitation, which is what a real invitee saw on the deployed role.
+        heading = service.invite_headline_unbound(db, token)
     finally:
         db.close()
     if heading is None:
@@ -71,11 +74,15 @@ def invite_accept(
     if not token:
         return _render(request, "missing", "This invitation link is missing its token.")
 
+    # D-140: the invitee has no session, so every read below is pre-tenant.
+    from app.db.rls import identity_scope
+
     db = SessionLocal()
     try:
         # Deliberately generic failure text: this page must not become an
         # account-existence oracle for a token someone else's mail carried.
-        user = auth_repo.get_user_by_email(db, (email or "").strip())
+        with identity_scope(db):
+            user = auth_repo.get_user_by_email(db, (email or "").strip())
         if user is None:
             # Burn the same Argon2 work before answering (Phase 21, D-102).
             # `verified` below is False either way, so the *response* was
@@ -89,7 +96,7 @@ def invite_accept(
         else:
             verified = verify_password(user.password_hash or "", password or "")
         if not verified:
-            heading = service.invite_headline(db, token) or {}
+            heading = service.acceptance_headline_unbound(db, token) or {}
             return _render(
                 request,
                 "confirm",
@@ -98,7 +105,7 @@ def invite_accept(
                 **heading,
             )
         try:
-            result = service.accept_invite(db, token=token, user_id=user.id)
+            result = service.accept_invite_unbound(db, token=token, user_id=user.id)
             db.commit()
         except AppError as exc:
             db.rollback()

@@ -796,11 +796,41 @@ customers actually use broken; and fixing login is not fixing sign-in, because
 session restoration resolves the same identity rows. Two implementations of one
 security decision is its own finding, and it is not closed by this fix.
 
-**Still open:** `app/db/rls.py` describes an un-scoped companion role for "the
-email outbox drain, migrations, audits and the admin login" that **does not
-exist** — one role, one `DATABASE_URL`, no second engine. The outbox drain runs
-with no tenant over every organization and is not identity resolution, so `identity_scope` is
-the wrong tool for it; it needs the companion role. **§5 item 1 stays
-qualified**: it is closed for the schema posture, and it is now known that
-enforcing that posture opened an availability defect the same module's docstring
-had already imagined a (non-existent) remedy for.
+**The invitation link was a fourth face of the same defect.** An invitee follows
+a link from their mail with no session, so the landing page's three reads —
+token, pending membership, organization — are all identity reads, and all three
+are tenant-scoped. Measured on `NOBYPASSRLS` before the fix:
+
+| request | before | after |
+|---|---|---|
+| `GET /invite?token=<valid>` | **`400` "This invitation link is invalid or has expired"** | `200`, names the org and role |
+| `POST /invite`, correct password | wrong-password message, blank org and role | `200` "You have joined the organization" |
+| `POST /invite`, replay of the same token | — | `400`, still single-use |
+
+The failure text is the damaging part: it told a real invitee their valid link
+had expired, and the retry form came back as *"You have been invited as ."* — a
+blank organization and a blank role, which is exactly D-103's consent defect
+(the page must state what is being agreed to) returning by a different route.
+Acceptance now runs inside the same window, in one transaction with the reads
+that justify it.
+
+**Correction — the "companion role" gap is not a gap.** Earlier revisions of
+this entry said the un-scoped companion role `app/db/rls.py` describes was
+"still open" and that the outbox drain needed it. Measured on the deployed role
+instead of inferred from the docstring:
+
+```
+outbox.drain()  on mathtricks_app -> {'sent': 1, 'failed': 0, 'skipped': 0, 'recovered': 0}
+write_audit()   on mathtricks_app -> OK
+```
+
+Both work, because `email_outbox` and `audit_log` are **not tenant-owned** — they
+carry no `organization_id` and are not in `TENANT_TABLES`, so no policy applies
+to them — and migrations run as the owner, which bypasses RLS by design. The
+docstring's mention of an un-scoped role for that work was describing redundancy
+that was never needed. No companion role is required; the one genuinely exposed
+population was identity resolution, which is what `identity_scope` covers.
+
+**§5 item 1 stays qualified**: it is closed for the schema posture, and it is now
+known that enforcing that posture opened an availability defect the same
+module's docstring had already imagined a (non-existent) remedy for.

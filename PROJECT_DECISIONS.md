@@ -4937,15 +4937,16 @@ must read before it knows which tenant it is acting in — and nothing else. Eve
 other tenant table keeps the original policy unchanged, and even these three are
 unchanged outside `preauth_scope`.
 
-**Thirteen call sites**, in five modules, all of them identity resolution:
+**Seventeen call sites**, in seven modules, all of them identity resolution:
 `login`, `admin_login`, `verify_email`, `resend_verification`,
 `forgot_password`, `reset_password`, `google_login`, `register` (an
 email-uniqueness check is a cross-tenant read by definition) and the admin **UI**
 login in `admin/router.py`; `get_current_user` and `resolve_organization` in
 `auth/deps.py`; `resolve_admin_session` and `resolve_admin_tenant` in the admin
-module. A static test
+module; and the invitation page plus the two `orgs/service` helpers it needs. A
+static test
 (`test_the_identity_exemption_is_confined_to_identity_resolution`) fails if that
-list grows or moves outside those five modules, so widening the exemption is a
+list grows or moves outside those seven modules, so widening the exemption is a
 decision someone makes on purpose rather than an import that looks convenient.
 
 ### The half the first report missed
@@ -4994,19 +4995,57 @@ customer actually uses answering `401` — found only because the test drives th
 form. Two implementations of one security decision is its own finding; they now
 have the same window and the same tests.
 
-**Not fixed here, deliberately:** `app/db/rls.py` still describes an un-scoped
-companion role for *"the email outbox drain, migrations, audits and the admin
-login"* that **does not exist** — one role, one `DATABASE_URL`, no second
-engine. The email-outbox drain genuinely needs it (it runs with no tenant over
-every organization, and is not a login, so `preauth_scope` is the wrong tool for
-it). That remains open and is the next thing to build.
+### A fourth face: the invitation link
 
-**Tests** (`tests/test_login_under_rls.py`, 8): two mechanism facts at the SQL
+Found while checking what else runs with no tenant, and confirmed on the role
+before the fix:
+
+| request | before | after |
+|---|---|---|
+| `GET /invite?token=<valid>` | **`400` "invalid or has expired"** | `200`, states org and role |
+| `POST /invite`, correct password | wrong-password message, `as .` | `200` "You have joined" |
+| `POST /invite`, replay | — | `400`, still single-use |
+
+The invitee follows the link from their mail with no session, so the landing
+page's reads (token, pending membership, org) are all identity reads, and all
+three are tenant-scoped rows. The failure text is the damaging part: it told a
+real invitee their valid link had expired, and the retry re-rendered as *"You
+have been invited as ."* — a blank org and role, which is D-103's consent defect
+(the page must say what you are agreeing to) arriving by a different route. Both
+now run inside the same window, acceptance in one transaction with the reads
+that justify it.
+
+### Correction: the "companion role" was never needed
+
+Earlier in this entry — and in the first version of the PR — I recorded the
+un-scoped companion role that `app/db/rls.py`'s docstring describes as *still
+open*, and said the email-outbox drain needed it. That was inferred from the
+docstring rather than measured. Measured, on the deployed role:
+
+```
+outbox.drain()  ->  {'sent': 1, 'failed': 0, 'skipped': 0, 'recovered': 0}
+write_audit()   ->  OK
+```
+
+Both work. `email_outbox` and `audit_log` are not tenant-owned — no
+`organization_id`, not in `TENANT_TABLES`, so no policy applies — and migrations
+run as the owner, which bypasses RLS by design. The docstring's claim described
+redundancy nobody needed. The only genuinely exposed population was identity
+resolution, which `identity_scope` now covers.
+
+This is the same lesson as the pattern below, one level down: I read prose about
+the system and treated it as a measurement of the system. The docstring was
+wrong in a way that made the *done* part look undone, and it cost a "still open"
+claim in a merged PR.
+
+**Tests** (`tests/test_login_under_rls.py`, 10): two mechanism facts at the SQL
 level, the admin UI login, the API admin login, a school student's login, the
 admin session surviving the next request, a student's token working on
-`/auth/me` **with** the tenant-scoped role visible, the same credentials
-succeeding with RLS bypassed (so a failure is a fixture bug, not a policy bug),
-and the static call-site guard.
+`/auth/me` **with** the tenant-scoped role visible, the invitation landing page,
+acceptance of the invitation (including that a wrong password still describes
+what is being accepted, and that the token stays single-use), the same
+credentials succeeding with RLS bypassed (so a failure is a fixture bug, not a
+policy bug), and the static call-site guard.
 
 **Four wrong turns worth recording,** because all were mine and each produced a
 confidently wrong measurement or a false "fixed":
@@ -5047,3 +5086,12 @@ and was missing from some call sites; here, the documentation asserted an
 architecture that was never built, and the assumption it created is what hid the
 defect. The check is cheap: any docstring that says a component "runs under X"
 should be greppable to an X.
+
+**And the same pattern bit me, in the other direction.** I read that sentence,
+concluded a companion role was needed, and wrote "still open" into a merged PR —
+without measuring whether the outbox drain was actually blocked. It was not: the
+drain and the audit writer both run fine on the RLS role, because their tables
+are not tenant-owned. So the docstring was wrong twice over — it described a
+component that did not exist, and it implied a failure mode that also did not
+exist. Two lessons, both cheap: prose about a system is not a measurement of it,
+and a "still open" claim needs the same evidence as a "fixed" one.

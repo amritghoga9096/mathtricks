@@ -5095,3 +5095,51 @@ are not tenant-owned. So the docstring was wrong twice over — it described a
 component that did not exist, and it implied a failure mode that also did not
 exist. Two lessons, both cheap: prose about a system is not a measurement of it,
 and a "still open" claim needs the same evidence as a "fixed" one.
+
+---
+
+## D-141 — `REQUIRE_ADMIN_MFA` guarded one of the two admin logins (fixed)
+
+**Severity: high (authentication).** With the setting on, a `platform_admin` who
+had never enrolled in MFA could still sign in through the admin UI.
+
+```
+POST /api/v1/auth/admin/login   ->  403 mfa_required     correct
+POST /admin/login              ->  303 -> /admin/       the hole
+GET  /admin/                   ->  200, cookie set
+```
+
+The admin UI reaches `settings.manage`, `secrets.manage` and
+`feature_flags.manage` — the reason the setting exists is to protect *that*
+surface — and because the two logins disagreed, an operator who flipped the flag
+and checked the API would have concluded it worked.
+
+**Cause: two expressions of one policy.** `auth.service.admin_login` asks
+"enrolled **or** required". `admin/router.login_submit` asked "enrolled" only. This
+is the third time in Phase 35 that a security decision had two implementations in
+the same module tree (the admin login appeared in D-140 for the same reason), and
+the pattern is worth naming: **a policy is not implemented until every entry point
+in the surface asks the same question.** The grep that finds them is the entry
+points, not the function names.
+
+**A second defect behind it.** Refusing an un-enrolled admin leaves nothing to
+challenge them with: a pending MFA token points at an account with no secret, so
+`verify_mfa_and_issue` would reject every code. The old page would have offered
+the box anyway — an offer that cannot complete. It now states the refusal, says
+how to enrol, and withholds the box.
+
+**Fixed** by making the UI gate the same expression as the service's, plus a
+template branch for "required but not enrolled".
+
+**Tests** (`tests/test_admin_mfa_gate.py`, 4): the UI refusal; the assertion that
+matters — *no session is issued*, measured by the dashboard answering `303`
+rather than by the login's status code, because a 200 with a `Set-Cookie` is
+exactly the bug; the API door pinned; and an over-correction guard that an
+enrolled admin still gets the box and can finish the second step. Removing the
+fix fails exactly the two defect tests.
+
+**Pattern count: twenty-nine.** Two implementations of one policy, discovered
+after D-140 had already fixed the *same* handler for a *different* reason. The
+lesson of D-140 was "name the window"; the lesson here is that fixing a shared
+symptom in one implementation does not fix the other, and the only way to know
+there is another one is to enumerate the entry points.

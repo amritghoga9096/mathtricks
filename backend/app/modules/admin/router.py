@@ -167,15 +167,31 @@ def login_submit(
                     PRIVILEGED_ROLES
                 ):
                     raise AppError(403, "forbidden", "Not an admin account")
-                if user.mfa_enabled:
+                # D-141: this branch used to be `if user.mfa_enabled:` alone, so
+                # an admin who had not enrolled went straight through to a
+                # cookie. `require_admin_mfa` was then enforced by the API login
+                # (`auth.service.admin_login`) and by nothing else -- toggling
+                # the setting closed the API door and left this one open, which
+                # is the check being config-dependent inside a single surface.
+                if user.mfa_enabled or get_settings().require_admin_mfa:
                     return _page(
                         request,
                         "login.html",
                         {
                             "error": None,
                             "mfa_required": True,
-                            "mfa_token": create_mfa_pending_token(str(user.id)),
+                            # A pending token for an account with no secret would
+                            # be a code box that can never succeed. The gate above
+                            # is "enrolled OR required", so this is exactly the
+                            # required-but-not-enrolled case: the sign-in is
+                            # refused and the operator is told why.
+                            "mfa_token": (
+                                create_mfa_pending_token(str(user.id))
+                                if user.mfa_enabled
+                                else None
+                            ),
                             "email": email,
+                            "mfa_not_enrolled": not user.mfa_enabled,
                         },
                         status=200,
                     )

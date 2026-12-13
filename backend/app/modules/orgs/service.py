@@ -336,6 +336,51 @@ def invite_member(
     return member
 
 
+def invite_headline_unbound(db: Session, token: str) -> dict | None:
+    """`invite_headline` for a visitor who has no session yet (D-140).
+
+    The landing page is reached from a link in an email, by someone who is not
+    signed in -- so there is no tenant to bind, and every read below is an
+    identity read: the token, the membership it points at, the org it names.
+    Under RLS all three are invisible, and the page told the visitor their
+    **valid** invitation had expired.
+
+    Same function, one narrow window, nothing else changed.
+    """
+    from app.db.rls import identity_scope
+
+    with identity_scope(db):
+        return invite_headline(db, token)
+
+
+def acceptance_headline_unbound(db: Session, token: str) -> dict | None:
+    """`invite_headline` for the failed-POST message on the same page.
+
+    Without it the re-render after a bad password showed "You have been invited
+    as ." -- a blank organization and a blank role, which is D-103's consent
+    defect (the page must describe what you are agreeing to) arriving by a
+    different route.
+    """
+    from app.db.rls import identity_scope
+
+    with identity_scope(db):
+        return invite_headline(db, token)
+
+
+def accept_invite_unbound(db: Session, *, token: str, user_id: uuid.UUID) -> dict:
+    """`accept_invite` for the invitee, who is by definition un-tenanted (D-140).
+
+    The membership being accepted is the row the policy hides: `org_members` and
+    `user_roles` are tenant-scoped, and the person accepting is not yet in the
+    tenant. Called inside one window so the join is atomic with the reads that
+    justify it; the caller commits outside.
+    """
+    from app.db.rls import identity_scope
+
+    with identity_scope(db):
+        return accept_invite(db, token=token, user_id=user_id)
+
+
 def invite_headline(db: Session, token: str) -> dict | None:
     """Who/what this invitation is for — for the landing page, nothing else.
 

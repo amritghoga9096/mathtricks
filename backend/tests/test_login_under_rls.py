@@ -62,6 +62,8 @@ from tests.conftest import requires_db
 
 pytestmark = requires_db
 
+INVITE_PW = "Invitee-Pass-1"
+
 @pytest.fixture
 def deployed_role():
     """Hand the test a callable that points every app session at the scoped role.
@@ -278,8 +280,10 @@ def test_the_identity_exemption_is_confined_to_identity_resolution():
     that adding one is a decision someone makes deliberately rather than an
     import that looks convenient. If this list grows, say why in SECURITY_REVIEW.
 
-    The four modules are exactly the four places that answer "who is calling,
-    and which tenants may they act in" before a tenant is bound.
+    These modules are exactly the places that answer "who is calling, and which
+    tenants may they act in" before a tenant is bound. `orgs/invite_pages.py`
+    is here for the same reason as the logins: the invitee follows a link from
+    an email and has no session at all.
     """
     import ast
     import pathlib
@@ -301,7 +305,7 @@ def test_the_identity_exemption_is_confined_to_identity_resolution():
                     sites.append(f"{path.relative_to(root)}:{node.lineno}")
 
     modules = sorted({site.rsplit(":", 1)[0] for site in sites})
-    assert len(sites) == 13, (
+    assert len(sites) == 17, (
         "identity_scope call sites changed -- the RLS exemption grew a new user:\n  "
         + "\n  ".join(sites)
     )
@@ -311,6 +315,8 @@ def test_the_identity_exemption_is_confined_to_identity_resolution():
         "modules/admin/sessions.py",
         "modules/auth/deps.py",
         "modules/auth/service.py",
+        "modules/orgs/invite_pages.py",
+        "modules/orgs/service.py",
     ], (
         "a pre-auth RLS exemption appeared outside the login modules: "
         + ", ".join(sites)
@@ -382,6 +388,124 @@ def test_a_students_access_token_works_on_the_next_request(deployed_role):
     # platform view. An empty list here is the subtler failure: it looks like a
     # student with no grants rather than a student whose grants are invisible.
     assert "student" in me.json()["roles"], me.json()["roles"]
+
+
+# ---------------------------------------------------------------------------
+# The link in the email: an invitee has no session, so the same window applies.
+# ---------------------------------------------------------------------------
+
+
+def _pending_invitation() -> tuple[str, str]:
+    """Invite an existing account; return (raw token, invited email).
+
+    Deliberately *not* pre-created as a member: `invite_member` wants an
+    account, and the membership row it writes is exactly the tenant-scoped row
+    the acceptance page has to find without a tenant.
+    """
+    import re
+
+    from app.core.security import hash_password
+    from app.db.models.email_outbox import EmailOutbox
+    from app.db.session import SessionLocal
+    from app.modules.auth import repositories as auth_repo
+    from app.modules.orgs import service as org_service
+    from tests.test_tenant_isolation import _make_org, _make_user
+
+    org = _make_org()
+    inviter_id, _ = _make_user()
+    user_id, email = _make_user()
+    db = SessionLocal()
+    try:
+        auth_repo.get_user_by_id(db, user_id).password_hash = hash_password(INVITE_PW)
+        db.commit()
+        org_service.invite_member(
+            db, org_id=org, email=email, role_key="student", invited_by=inviter_id
+        )
+        db.commit()
+        row = (
+            db.query(EmailOutbox)
+            .filter(EmailOutbox.template_key == "org_invite")
+            .order_by(EmailOutbox.created_at.desc())
+            .first()
+        )
+        return re.search(r"token=([A-Za-z0-9_\-]+)", row.body_text).group(1), email
+    finally:
+        db.close()
+
+
+def _text(response) -> str:
+    """Visible text of a page, whitespace collapsed."""
+    import re
+
+    stripped = re.sub(
+        r"<(script|style)[^>]*>.*?</\1>", " ", response.text, flags=re.S
+    )
+    return " ".join(re.sub(r"<[^>]+>", " ", stripped).split())
+
+
+def test_an_invitation_landing_page_loads_on_the_deployed_role(deployed_role):
+    """The link said "expired" to a valid invitation.
+
+    The invitee follows a link from their mail with no session at all, so every
+    read on that page -- token, membership, organization -- is an identity read.
+    All three are tenant-scoped rows, so the page 400'd on a perfect link and
+    told the person to ask for a new one.
+    """
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    token, email = _pending_invitation()
+    deployed_role()
+
+    with TestClient(create_app()) as deployed:
+        page = deployed.get(f"/invite?token={token}", follow_redirects=False)
+
+    assert page.status_code == 200, (
+        f"a valid invitation answered {page.status_code}: {_text(page)[:120]}"
+    )
+    # D-103's rule: the page has to name what is being agreed to. A blank
+    # organization and a blank role is the consent defect returning.
+    text = _text(page)
+    assert "Org-" in text, "the page did not name the organization it invites to"
+    assert "as student" in text, "the page did not name the role being granted"
+
+
+def test_the_invitation_can_be_accepted_on_the_deployed_role(deployed_role):
+    """And the acceptance itself: the membership row is the hidden row."""
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    token, email = _pending_invitation()
+    deployed_role()
+
+    with TestClient(create_app()) as deployed:
+        bad = deployed.post(
+            "/invite",
+            data={"token": token, "email": email, "password": "wrong-password"},
+            follow_redirects=False,
+        )
+        good = deployed.post(
+            "/invite",
+            data={"token": token, "email": email, "password": INVITE_PW},
+            follow_redirects=False,
+        )
+        replay = deployed.post(
+            "/invite",
+            data={"token": token, "email": email, "password": INVITE_PW},
+            follow_redirects=False,
+        )
+
+    # A rejected password must still describe the invitation, or the retry form
+    # is a blank "You have been invited as ." (the D-103 symptom again).
+    assert bad.status_code == 200
+    assert "Email or password is incorrect" in _text(bad)
+    assert "as student" in _text(bad), _text(bad)[:160]
+
+    assert good.status_code == 200, _text(good)[:160]
+    assert "You have joined the organization" in _text(good), _text(good)[:160]
+    assert replay.status_code == 400, "the token was reusable after acceptance"
 
 
 # ---------------------------------------------------------------------------

@@ -328,6 +328,51 @@ mitigation.
 5. **Third-party review** before production, as §8 asks. This document is a
    self-review; it cannot substitute for someone hostile reading the code.
 
+### D-141 — `REQUIRE_ADMIN_MFA` guarded one of the two admin logins (authentication, **found and fixed**)
+
+Severity: **high**. The setting exists so a deployment can refuse sign-in to any
+administrator who has not enrolled in MFA. Measured with it switched on, against
+a `platform_admin` with `mfa_enabled = False`:
+
+| request | result |
+|---|---|
+| `POST /api/v1/auth/admin/login` | `403 mfa_required` ✅ |
+| `POST /admin/login` | **`303` → `/admin/`** ❌ |
+| `GET /admin/` (same client) | **`200`**, session cookie set |
+
+The flag closed the API door and left the browser door open. The admin UI is the
+surface that reaches `settings.manage`, `secrets.manage` and
+`feature_flags.manage`, so it is the worse of the two to leave unguarded — and
+because the two logins answer differently, an operator who flipped the setting
+and spot-checked the API would have concluded it worked.
+
+**Cause**, and it is D-140's cause again: two implementations of one security
+decision in the same module tree. `auth.service.admin_login` asks *"enrolled OR
+required"*; `admin/router.login_submit` asked only *"enrolled"*. Fixing the API
+side in earlier phases could not have fixed this one, because the UI handler
+never consults the same expression.
+
+**A second defect sat behind it.** When the policy refuses an un-enrolled admin
+there is nothing to challenge them with: a pending MFA token points at an
+account with no secret, so `verify_mfa_and_issue` rejects every code. Showing the
+code box anyway would be an offer that cannot be completed. The page now names
+the refusal, says how to enrol, and withholds the box.
+
+**Fixed**: the UI gate is the same expression as the service's, and the
+not-enrolled case has its own template branch.
+
+**Tests** (`tests/test_admin_mfa_gate.py`, 4): the UI refusal, the assertion that
+matters — *no session is issued* (checked by the dashboard answering `303`, not by
+the login's status code) — the API door pinned so a fix here cannot open it, and
+an over-correction guard that an **enrolled** admin still gets the code box and
+can complete the second step. Removing the fix fails exactly the two defect
+tests.
+
+**Not fixed, deliberately**: the setting is `False` by default, so today this is
+a config-dependent hole rather than an open one. Whether admins *must* enrol
+before production is a product decision (open item #2 above); this finding is
+that the code no longer disagrees with itself about it.
+
 ---
 
 ## 6. How to re-run this review

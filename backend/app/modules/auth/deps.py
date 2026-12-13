@@ -87,7 +87,16 @@ def resolve_organization(request: Request, user: User, db: Session) -> uuid.UUID
     cached = getattr(request.state, "organization_id", None)
     if cached is not None:
         return cached
-    memberships = repo.get_user_organizations(db, user.id)
+    # D-140: "which tenants does this account belong to" is an identity read --
+    # it comes out of `user_roles`, which is tenant-scoped, and it happens before
+    # there is a tenant to bind. Outside the window it answered `[]`, so every
+    # member of a school resolved to the platform view and lost every permission
+    # their own role grants. The window is closed again before the handler runs;
+    # everything below `resolve_organization` still sees the bound tenant.
+    from app.db.rls import identity_scope
+
+    with identity_scope(db):
+        memberships = repo.get_user_organizations(db, user.id)
     chosen: uuid.UUID | None = None
     raw = request.headers.get(ORG_HEADER)
     if raw:
@@ -140,17 +149,26 @@ def get_current_user(
         user_id = uuid.UUID(claims["sub"])
     except (KeyError, ValueError):
         raise AppError(401, "unauthorized", "Invalid or expired token") from None
-    user = repo.get_user_by_id(db, user_id)
-    if user is None or user.status != "active" or user.deleted_at is not None:
-        raise AppError(401, "unauthorized", "Invalid or expired token")
-    family_id = claims.get("sid")
-    try:
-        fam = uuid.UUID(str(family_id))
-    except (TypeError, ValueError):
-        raise AppError(401, "unauthorized", "Invalid or expired token") from None
-    # Immediate revocation: access tokens die with their refresh family.
-    if not repo.family_has_active_token(db, fam, user.id):
-        raise AppError(401, "unauthorized", "Session revoked")
+    # D-140: this is the other half of identity resolution. The token names a
+    # user but says nothing about a tenant, and `resolve_organization` below
+    # cannot run until the user row is loaded -- so with the policy narrowed to
+    # platform rows, every authenticated request 401'd here even when the login
+    # itself had just succeeded. The window closes before the handler runs, so
+    # nothing below this dependency is exempt.
+    from app.db.rls import identity_scope
+
+    with identity_scope(db):
+        user = repo.get_user_by_id(db, user_id)
+        if user is None or user.status != "active" or user.deleted_at is not None:
+            raise AppError(401, "unauthorized", "Invalid or expired token")
+        family_id = claims.get("sid")
+        try:
+            fam = uuid.UUID(str(family_id))
+        except (TypeError, ValueError):
+            raise AppError(401, "unauthorized", "Invalid or expired token") from None
+        # Immediate revocation: access tokens die with their refresh family.
+        if not repo.family_has_active_token(db, fam, user.id):
+            raise AppError(401, "unauthorized", "Session revoked")
     # Tenant context for this request (D-068). Resolved once, cached on state.
     resolve_organization(request, user, db)
     return user

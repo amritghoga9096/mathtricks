@@ -729,38 +729,78 @@ way to "fix" it is to loosen the assertion or the rule it guards.
 
 ---
 
-### D-140 — the RLS-enforcing role cannot read the row it needs to log in (availability, **open**)
+### D-140 — the RLS-enforcing role cannot read the row it needs to log in (availability, **fixed**)
 
-Severity: **high**, availability not disclosure. Every login in production fails.
+Severity: **high**, availability not disclosure. Every login in production failed.
 
 `users` is RLS-protected with `organization_id IS NULL OR organization_id =
-<GUC>`. Before authentication there is no GUC, so the policy is "platform rows
+<GUC>`. Before authentication there is no GUC, so the policy was "platform rows
 only", and every member of a school has an organization. Both login flows start
-with `get_user_by_email`, which therefore returns `None`.
+with `get_user_by_email`, which therefore returned `None`.
 
 Measured through the real endpoints with the suite's `mathtricks_app`
 (`NOBYPASSRLS`) role:
 
-| request | superuser | `NOBYPASSRLS` |
-|---|---|---|
-| `POST /admin/login`, valid credentials | `303` | **`401`** |
-| `POST /api/v1/auth/login`, valid credentials | `200` | **`500`** |
+| request | superuser | `NOBYPASSRLS` (before) | `NOBYPASSRLS` (after 0016) |
+|---|---|---|---|
+| `POST /admin/login`, valid credentials | `303` | **`401`** | `303` |
+| `POST /api/v1/auth/login`, valid credentials | `200` | **`401`** | `200` |
+| `POST /api/v1/auth/admin/login`, valid credentials | `200` | **`401`** | `200` |
 
-Invisible to the suite because it connects as `postgres`, which bypasses RLS —
-the false confidence D-079 and D-087 were written about. D-087's guard refuses to
-boot on that role, so the failing configuration is the only deployable one.
+Everyone in *any* organization was locked out — admin and student alike; an
+account with `organization_id IS NULL` still signed in, which is what made the
+defect look selective. Invisible to the suite because it connects as `postgres`,
+which bypasses RLS — the false confidence D-079 and D-087 were written about.
+D-087's guard refuses to boot on that role, so the failing configuration was the
+only deployable one.
 
-**Why not fixed in this pass.** `app/db/rls.py` describes a design in which
-"the email outbox drain, migrations, audits and the admin login run under a role
-that bypasses RLS" — but no such role, engine or setting exists anywhere in
-`app/`. Building it, or replacing it, is a design choice (narrow `SECURITY
-DEFINER` lookup / marked bypass transaction for pre-auth endpoints / moving
-identity out of the tenant-owned table), and each has a different blast radius.
-Choosing one silently would be the same mistake as the bug. Recorded, measured,
-and pinned by `tests/test_login_under_rls.py` (2 passing facts, 2 strict xfails
-that flip to red when it is fixed).
+**The fix is a named window, not a wider role.** Migration `0016` adds
+`OR current_setting('app.identity_unbound', true) = 'on'` to the policy on the
+three tables that must be readable *before* a tenant can be bound — `users` (who
+is this), `user_roles` (may they act here, and in which tenants), `org_members`
+(their membership). `app/db/rls.identity_scope` sets that GUC with
+`is_local => true` for the thirteen identity-resolution call sites, so it dies
+with the transaction, cannot ride the pool into the next request, and is
+re-armed per transaction because a login commits mid-flow. Everything else keeps
+the original policy: the net is unchanged for any request that has resolved a
+tenant, and no other table was touched.
 
-**§5 item 1 should be re-read in this light.** It is currently marked closed
-because the *schema posture* is enforced. It is closed for RLS; it is now known
-to have opened an availability defect, and the "dedicated role" was never
-accompanied by the un-scoped companion role the module's own docstring assumes.
+**The name matters, and it changed.** It was `preauth_scope`, which described
+the login *moment*; the window is actually about the *state* of having no tenant
+yet, which every authenticated request passes through. Under the wrong name the
+first fix looked complete while every request after login still failed:
+
+| on `NOBYPASSRLS`, after fixing login only | result |
+|---|---|
+| `GET /admin/` with a valid admin cookie | `303` → back to `/admin/login` |
+| `GET /api/v1/auth/me` with a valid access token | `401` |
+| `/admin/` after also fixing session resolution | `403` "Insufficient permissions" |
+| `/admin/` after also binding the tenant in the gate | `200` |
+
+The third row is the one worth keeping: `get_user_organizations` answered `[]`,
+so a school admin resolved to the *platform* view and lost the grants their own
+role carries. That is a silent privilege **drop**, not an escalation — and it is
+the reason the admin gate now calls `set_tenant`, because it was checking the
+permission against a tenant it never bound while each page opened its own
+session.
+
+The exemption is the new risk surface, so it is pinned statically:
+`test_the_identity_exemption_is_confined_to_identity_resolution` fails if the
+call-site list grows or appears outside the five identity modules.
+
+**Three things the fix found, all worth keeping:** widening `users` alone still
+answered `401`, because "may this account sign in" is itself a tenant read;
+`POST /admin/login` is a **second implementation** in
+`app/modules/admin/router.py`, so fixing `auth.service.admin_login` left the form
+customers actually use broken; and fixing login is not fixing sign-in, because
+session restoration resolves the same identity rows. Two implementations of one
+security decision is its own finding, and it is not closed by this fix.
+
+**Still open:** `app/db/rls.py` describes an un-scoped companion role for "the
+email outbox drain, migrations, audits and the admin login" that **does not
+exist** — one role, one `DATABASE_URL`, no second engine. The outbox drain runs
+with no tenant over every organization and is not identity resolution, so `identity_scope` is
+the wrong tool for it; it needs the companion role. **§5 item 1 stays
+qualified**: it is closed for the schema posture, and it is now known that
+enforcing that posture opened an availability defect the same module's docstring
+had already imagined a (non-existent) remedy for.

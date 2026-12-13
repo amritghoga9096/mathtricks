@@ -46,6 +46,14 @@ def require_admin_permission(*permission_keys: str):
             org_id = getattr(request.state, "organization_id", None)
             if org_id is None:
                 org_id = resolve_admin_tenant(request, user, db)
+            # D-140: bind the same tenant the permission check is about. The
+            # admin surface never did, so on the RLS-enforcing role the pages
+            # that open their own session (`SessionLocal()`) read as "platform"
+            # while this check read as "the tenant" -- the grant was visible to
+            # the gate and invisible to the page behind it.
+            from app.db.rls import set_tenant
+
+            set_tenant(db, org_id)
             perms = set(repo.get_user_permission_keys(db, user.id, org_id))
             request.state.organization_id = org_id
             request.state.admin_user = user
@@ -94,7 +102,13 @@ def resolve_admin_tenant(request: Request, user: User, db) -> uuid.UUID | None:
     they genuinely belong to, so it can never widen access — and platform only
     when they belong to none, or asked for it explicitly.
     """
-    memberships = sorted(repo.get_user_organizations(db, user.id), key=str)
+    # D-140: identity read -- see the note in `auth.deps.resolve_organization`.
+    # Unwrapped, this returned `[]` on the RLS-enforcing role and the admin was
+    # scoped to "platform", which is the one tenant they are not a member of.
+    from app.db.rls import identity_scope
+
+    with identity_scope(db):
+        memberships = sorted(repo.get_user_organizations(db, user.id), key=str)
 
     raw = request.headers.get("X-Organization-Id") or request.cookies.get(
         ORG_COOKIE_NAME

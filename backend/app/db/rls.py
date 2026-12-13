@@ -8,9 +8,12 @@ of returning another tenant's data. Two things follow from "safety net":
    request that resolves no tenant sees platform rows (`organization_id IS
    NULL`), which is exactly what the repositories already do.
 2. **It must not silently break background work.** The email outbox drain,
-   migrations, audits and the admin login run with no tenant and legitimately
-   touch rows across organizations. Those run under a role that *bypasses*
-   RLS, instead of us sprinkling `SET` calls through Celery tasks.
+   migrations and audits run with no tenant and legitimately touch rows across
+   organizations. Those *should* run under a role that bypasses RLS instead of
+   us sprinkling `SET` calls through Celery tasks -- **but no such role exists**
+   (one role, one `DATABASE_URL`, no second engine): see D-140, which is what
+   that gap cost. The one gap that is closed is identity resolution, via
+   `identity_scope` below, because it cannot wait for that role.
 
 Mechanism: a per-request session GUC, `app.organization_id`, set with
 `set_config(..., is_local => true)` so it dies with the transaction and can
@@ -20,7 +23,7 @@ never leak into the next request that borrows the pooled connection.
 import uuid
 from contextlib import contextmanager
 
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
 GUC = "app.organization_id"
@@ -82,6 +85,75 @@ def tenant_scope(db: Session, organization_id: uuid.UUID | None):
         yield
     finally:
         set_tenant(db, previous)
+
+
+# ---------------------------------------------------------------------------
+# The pre-authentication window (D-140)
+# ---------------------------------------------------------------------------
+#
+# The RLS policy is `organization_id IS NULL OR organization_id = <GUC>`. Before
+# a request is authenticated there is no GUC, so the policy reduces to *platform
+# rows only* -- and every real account has an organization. Both login flows
+# begin with `get_user_by_email`, which therefore returned `None` for everyone,
+# answering `401` to a correct password on any deployment that uses the
+# NOBYPASSRLS role D-087 requires.
+#
+# The net was right and the application was genuinely unscoped. What was missing
+# was an *explicit* statement of the one thing that legitimately has to read
+# across tenants before a tenant is known: "which account is this?". So it is
+# named here, it expires with the transaction, and it is limited to a SELECT on
+# the identity table.
+#
+# `app.is_preauth` is checked by a small addition to the `users` policy (see
+# migration 0016). Nothing else changes: every other table, and every query that
+# has already resolved a tenant, still sees exactly what it did before.
+
+IDENTITY_GUC = "app.identity_unbound"
+
+
+@contextmanager
+def identity_scope(db: Session):
+    """Widen the identity reads to all tenants while the caller is unnamed.
+
+    `users`, `user_roles` and `org_members` are tenant-scoped, but *resolving
+    who is calling* happens strictly before a tenant can be bound: the row that
+    says which tenant to bind is one of the rows the policy hides. Login is the
+    obvious case; restoring a session is the same case, and the one that made
+    this a two-part bug (D-140). So the window is defined by what it is for --
+    identity resolution -- not by when it runs.
+
+    Use it for nothing else: never around a tenant's own data, never around a
+    write that is not itself the point of the credential, and never after
+    `resolve_organization` has bound a tenant. The call sites are pinned by a
+    static test.
+
+    `is_local => true` means the setting dies with the transaction, so a pooled
+    connection cannot carry it into the next request. It is re-armed on
+    `after_begin` because a flow can commit half-way through (`login` issues the
+    refresh token and commits, then serialises the user); a transaction-scoped
+    setting that is not reinstalled leaves the next read -- the one that
+    re-validates the loaded `User` -- under the narrowed policy, which answers
+    `ObjectDeletedError` instead of a login.
+    """
+    statement = text("SELECT set_config(:name, 'on', true)")
+
+    def _rearm(_session, _transaction, connection) -> None:
+        connection.execute(statement, {"name": IDENTITY_GUC})
+
+    db.execute(statement, {"name": IDENTITY_GUC})
+    event.listen(db, "after_begin", _rearm)
+    try:
+        yield
+    finally:
+        event.remove(db, "after_begin", _rearm)
+        # Not optional: the scope closes while the *same* transaction keeps
+        # serving the request, so leaving the widen on would exempt everything
+        # the handler does next. Guarded by `in_transaction` so the reset never
+        # opens a transaction of its own.
+        if db.in_transaction():
+            db.execute(
+                text("SELECT set_config(:name, 'off', true)"), {"name": IDENTITY_GUC}
+            )
 
 
 def assert_rls_is_effective(connection) -> None:

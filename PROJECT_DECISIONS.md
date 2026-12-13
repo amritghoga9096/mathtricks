@@ -4815,3 +4815,103 @@ corollary, which cost an hour here: when a test fails and you think you have
 found the product bug, check that the *assertion* is right before checking the
 implementation — the fix that made my tests pass would have broken a correct
 streak rule for every user.
+
+---
+
+## D-140 — on the role production is configured to use, nobody can sign in (open)
+
+**Severity: high (availability).** Not a leak, and not a bypass — an outage that
+no test in the suite can see, in the one configuration the deployment guard
+requires.
+
+**The mechanism.** `users` is one of the twelve tables under RLS:
+
+```sql
+USING (
+    organization_id IS NULL
+    OR organization_id = NULLIF(current_setting('app.organization_id', true), '')::uuid
+)
+```
+
+Before authentication there is no tenant, so the GUC is unset, so the policy
+reduces to `organization_id IS NULL` — platform rows only. Every member of every
+school has an `organization_id`. Both login flows begin with:
+
+```python
+user = repo.get_user_by_email(db, data["email"])     # service.login
+user = repo.get_user_by_email(db, data["email"])     # service.admin_login
+```
+
+which returns `None` for every real user.
+
+**Measured** with the suite's own harness (`mathtricks_app`, `NOSUPERUSER
+NOBYPASSRLS` — the role D-087's startup guard demands and
+`scripts/grant-app-role.sql` creates), rebinding every `SessionLocal` and going
+through the real endpoints:
+
+| request | superuser connection | NOBYPASSRLS connection |
+|---|---|---|
+| `POST /admin/login`, valid email + password | `303` → dashboard | **`401`** |
+| `POST /api/v1/auth/login`, valid email + password | `200` | **`500`** |
+| `select count(*) from users where email = :e`, no GUC | `1` | **`0`** |
+| same, with `app.organization_id` bound | `1` | `1` |
+
+The row exists and is visible the moment a tenant is bound, so nothing but the
+missing GUC stands between login and the row.
+
+**Why it has never been seen.** The suite connects as `postgres`, which is
+superuser and bypasses RLS — the exact false confidence D-079 and D-087 were
+written about. `assert_rls_is_effective` refuses to boot in production on that
+role, so production runs as `mathtricks_app`, and production is where the first
+request would fail.
+
+**Why this is not simply "add a bypass".** It is the mirror image of the defect
+RLS exists for. The net is working: the application is *unscoped* before a tenant
+is known, which is the state the net was built to make fail closed. The missing
+ingredient is explicitness about the handful of reads that legitimately span
+tenants before authentication:
+
+- the identity lookup by email (both logins, plus `forgot_password`,
+  `resend_verification`, `accept_invite`'s password check);
+- the email-outbox drain, which runs with no tenant over every organization;
+- the audit writer, which must not be tenant-scoped at all.
+
+`app/db/rls.py` already describes this design — *"the email outbox drain,
+migrations, audits and the admin login run with no tenant and legitimately touch
+rows across organizations … those run under a role that bypasses RLS"* — but no
+such role exists: `grant-app-role.sql` grants one role, production compose sets
+one `DATABASE_URL`, and there is no second engine anywhere in `app/`. The
+comment describes an architecture that was never built.
+
+**Not fixed here, deliberately.** The remedy has at least three defensible shapes
+and choosing wrong silently weakens the net that just proved it works:
+
+1. a narrow `SECURITY DEFINER` function for the identity lookup (smallest
+   surface, but a new trusted code path in the database);
+2. a marked, tightly-scoped bypass transaction used only by the pre-auth
+   endpoints (visible in code review, but easy to copy somewhere it does not
+   belong);
+3. moving the identity columns onto a table that is not tenant-owned (correct
+   modelling — a user's *identity* is not owned by a school — but a migration
+   over the table everything else references).
+
+That is a design decision for the owner of this codebase, not a patch to slip
+into a hardening branch. What this entry adds is that the decision is now
+visible, measured, and has a regression test.
+
+**Tests** (`tests/test_login_under_rls.py`, 4): the two facts that establish the
+mechanism (blocked without a GUC, visible with one) pass today; the two desired
+outcomes (a valid login succeeds on the deployed role) are `xfail(strict=True)`
+and turn red — "delete me, this is now a pass" — the moment it is fixed.
+
+**Two wrong turns worth recording,** because both were mine and both produced
+confidently wrong measurements:
+
+- rebinding `app.db.session.SessionLocal` changed nothing: ten modules import it
+  *by name*, so the probe "proved" the admin pages worked under RLS while the app
+  was still using the superuser session. Rebind every loaded module, or the
+  measurement is of the wrong object.
+- a `pytest.mark.xfail` test that asserts the *broken* behaviour XPASSes (and
+  strict mode turns that into a failure), because the assertion passes. An xfail
+  test has to assert the **desired** behaviour; then it fails today and passes
+  when fixed, which is the signal you want.

@@ -288,90 +288,48 @@ mitigation.
 
 ## 5. Open items, ranked by what would bite first
 
-0. ~~**Login lockout has no way out.**~~ **Half closed by D-127.** The limiter
-   counts per account as well as per IP (D-098), so a single attacker still
-   spends the *account's* budget — that part is inherent to any account-keyed
-   throttle. What was broken is that the remedy this item named ("unlock via
-   verified email") **did not exist**: a user could complete a verified password
-   reset and still get 429, which made the lockout a free, renewable denial of
-   service with no exit for the owner. A completed reset now clears that
-   account's counters (`ratelimit.clear`), because proving the mailbox is
-   stronger evidence than the password it replaced.
-   Still product decisions, still open: an unlock link that does *not* force a
-   password change, a CAPTCHA after N failures, exponential backoff, and telling
-   the user their account is under attack. `tests/test_lockout_recovery.py` and
-   `tests/test_login_lockout.py` together state exactly what is and is not
-   covered.
+**This section was re-verified by measurement (Phase 35), not by reading.** Six of
+its ten entries described work that had already been done — three of them by
+phases that were recorded as closing them, which makes the list actively harmful:
+a reader planning a launch budgets for work that is finished and cannot tell
+which part of the list is real. Every remaining item names the artefact that
+would close it, so the next person can check rather than trust.
 
-1. ~~Production must not connect as a `BYPASSRLS` superuser.~~ **Enforced since
-   D-087:** startup now refuses to boot in production if no
-   `tenant_isolation` policies exist or if the role is `rolsuper` /
-   `rolbypassrls`, naming the fix in the error. What remains is deployment
-   work: creating that dedicated role and granting it. The code now fails
-   loudly instead of silently.
-2. **Enforce MFA for platform-admin roles** (T8), or state explicitly that it is
-   optional. (Code replay within MFA was fixed in D-101; this item is about
-   requiring enrolment at all.)
-2b. ~~**MFA setup/enable/disable codes are not single-use**~~ (closed by D-124).
-   The D-101 scope note reasoned that a replay "repeats an action the account
-   owner already took — a no-op, not an escalation". That was wrong, and only
-   for one of the three: `mfa_disable`. Replaying *enable* is indeed a no-op.
-   Replaying *disable* is the escalation — one glimpsed enrolment code turns MFA
-   off. The note was correct about the pair it was thinking of and did not
-   consider that the pair has a direction.
-   rather than merged into a security review of "grants a session".
-3. **Drop `unsafe-eval`** by building Tailwind instead of using the CDN build
-   (T4).
-4. **Restore rehearsal** — `SYSTEM_ARCHITECTURE.md` §10 asks for it in Phase
-   18/19. `pg_dump` exists in the deployment plan; a *rehearsed restore* has not
-   been performed.
-5. **Third-party review** before production, as §8 asks. This document is a
-   self-review; it cannot substitute for someone hostile reading the code.
+### Closed — verified, not assumed
 
-### D-141 — `REQUIRE_ADMIN_MFA` guarded one of the two admin logins (authentication, **found and fixed**)
+| Item | Closed by | How it was verified |
+|---|---|---|
+| 0. Lockout has no way out | D-127 (verified reset clears the counters) | `tests/test_lockout_recovery.py`; the *product* decisions below are separate |
+| 1. Production must not connect as `BYPASSRLS` | D-087 | `assert_rls_is_effective` refuses to boot; `tests/test_rls.py::test_startup_guard_refuses_a_bypassrls_role` fails if the guard is removed |
+| 2. `unsafe-eval` / CDN `script-src` | D-093 (vendored assets) + the CSP-build Alpine | `tests/test_static_assets.py` asserts `'unsafe-eval' not in CSP`, `script-src == [" script-src 'self'"]` and no CDN origin; the vendored Alpine is the CSP build, so `new Function` is never needed |
+| 3. Restore rehearsal | D-086 | `scripts/restore_rehearsal.sh`, **run end to end** on a migrated database: `rc=0`, row counts match, `RLS policies: 12, partial indexes: 3` travel inside the dump |
 
-Severity: **high**. The setting exists so a deployment can refuse sign-in to any
-administrator who has not enrolled in MFA. Measured with it switched on, against
-a `platform_admin` with `mfa_enabled = False`:
+### Still open — each with its closing artefact
 
-| request | result |
-|---|---|
-| `POST /api/v1/auth/admin/login` | `403 mfa_required` ✅ |
-| `POST /admin/login` | **`303` → `/admin/`** ❌ |
-| `GET /admin/` (same client) | **`200`**, session cookie set |
+1. **Requiring admin MFA is a product decision.** The *code* no longer disagrees
+   with itself (D-141 closed the half that ignored the setting), but
+   `require_admin_mfa` still defaults to `False`, so today MFA for platform
+   admins is optional in practice. Closing it is a deployment decision plus an
+   enrolment plan: flipping the default locks out every admin who has not
+   enrolled, which is why it is not a code change to make on someone's behalf.
+2. **Lockout *policy*** (per-account budget, CAPTCHA, backoff, notifying the
+   account owner). D-127 gave the owner an exit; a determined attacker can still
+   spend an account's budget. `tests/test_login_lockout.py` states what is and is
+   not covered.
+3. **Confirm restore runs on a schedule.** The rehearsal proves the script works
+   against a database someone chose; `BACKUP_AND_RECOVERY.md` §"what is not
+   covered" is explicit that a *nightly* rehearsal is not wired up. Closing it is
+   a CI/cron artefact, not code.
+4. **Third-party review before production.** This document is a self-review and
+   cannot substitute for someone hostile reading the code. Worth stating plainly:
+   six stale entries in this very section is evidence for why.
 
-The flag closed the API door and left the browser door open. The admin UI is the
-surface that reaches `settings.manage`, `secrets.manage` and
-`feature_flags.manage`, so it is the worse of the two to leave unguarded — and
-because the two logins answer differently, an operator who flipped the setting
-and spot-checked the API would have concluded it worked.
+### What this section is for
 
-**Cause**, and it is D-140's cause again: two implementations of one security
-decision in the same module tree. `auth.service.admin_login` asks *"enrolled OR
-required"*; `admin/router.login_submit` asked only *"enrolled"*. Fixing the API
-side in earlier phases could not have fixed this one, because the UI handler
-never consults the same expression.
+Not a wish list. An entry that stays here without a date and a verification
+method is indistinguishable from a rumour — which is exactly how half of this
+list survived to be re-discovered by measurement.
 
-**A second defect sat behind it.** When the policy refuses an un-enrolled admin
-there is nothing to challenge them with: a pending MFA token points at an
-account with no secret, so `verify_mfa_and_issue` rejects every code. Showing the
-code box anyway would be an offer that cannot be completed. The page now names
-the refusal, says how to enrol, and withholds the box.
-
-**Fixed**: the UI gate is the same expression as the service's, and the
-not-enrolled case has its own template branch.
-
-**Tests** (`tests/test_admin_mfa_gate.py`, 4): the UI refusal, the assertion that
-matters — *no session is issued* (checked by the dashboard answering `303`, not by
-the login's status code) — the API door pinned so a fix here cannot open it, and
-an over-correction guard that an **enrolled** admin still gets the code box and
-can complete the second step. Removing the fix fails exactly the two defect
-tests.
-
-**Not fixed, deliberately**: the setting is `False` by default, so today this is
-a config-dependent hole rather than an open one. Whether admins *must* enrol
-before production is a product decision (open item #2 above); this finding is
-that the code no longer disagrees with itself about it.
 
 ---
 

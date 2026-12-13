@@ -631,6 +631,17 @@ def mfa_setup(db: Session, user, ctx: RequestContext) -> dict:
     roles = _load_role_keys(db, user)
     if not roles.intersection(PRIVILEGED_ROLES):
         raise AppError(403, "forbidden", "Insufficient permissions")
+    # D-142: refuse to mint a secret over a live one. `set_mfa_pending` writes
+    # the new secret and sets `mfa_enabled = False`, so calling setup again on an
+    # enrolled account silently downgraded it to unenrolled -- and with
+    # REQUIRE_ADMIN_MFA on, that is a lockout the account owner can trigger with
+    # one request. Re-enrolling has to cost the current factor first.
+    if user.mfa_enabled and user.mfa_secret_ciphertext is not None:
+        raise AppError(
+            409,
+            "mfa_already_enabled",
+            "Multi-factor authentication is already enabled; disable it first",
+        )
     secret = pyotp.random_base32()
     ciphertext, nonce = encrypt_secret(secret)
     repo.set_mfa_pending(db, user, ciphertext, nonce)

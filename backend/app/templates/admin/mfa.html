@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Two-factor authentication{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-semibold mb-2">Two-factor authentication</h1>
+<p class="text-sm text-slate-500 mb-6">
+  A second factor for this admin account. Without one, a password alone opens
+  the surface that can change settings, rotate secrets and flip feature flags.
+</p>
+
+{% if error %}
+  <div class="mb-4 rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{{ error }}</div>
+{% endif %}
+
+{% if required and not enabled %}
+  <div class="mb-4 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+    This deployment requires multi-factor authentication for administrators.
+    You are signed in now, but enabling it here is what keeps it that way.
+  </div>
+{% endif %}
+
+{% if enabled %}
+  {# Enrolled: the only actions are "re-enrol" (which costs the current code)
+     and "turn off" (which also costs a code). Neither is a single click. #}
+  <section class="rounded-lg bg-white shadow p-4 mb-6">
+    <div class="font-medium mb-1">Enabled</div>
+    <p class="text-sm text-slate-500 mb-3">
+      Sign-in asks for a code from your authenticator app.
+    </p>
+    <form method="post" action="/admin/mfa/disable" class="flex gap-2 items-end">
+      <div>
+        <label class="block text-xs text-slate-500">Current code</label>
+        <input name="code" required maxlength="6" inputmode="numeric" autocomplete="one-time-code"
+               class="mt-1 rounded border border-slate-300 px-3 py-2 text-sm tracking-widest text-center w-32">
+      </div>
+      <button class="rounded border border-red-300 px-4 py-2 text-sm text-red-700 hover:bg-red-50">
+        Turn off
+      </button>
+    </form>
+  </section>
+
+{% elif secret %}
+  {# A pending secret exists but is not active yet: show it once, confirm. #}
+  <section class="rounded-lg bg-white shadow p-4 mb-6">
+    <div class="font-medium mb-3">Scan this, then confirm</div>
+    <ol class="text-sm text-slate-600 list-decimal ml-5 space-y-2 mb-4">
+      <li>Add it to your authenticator app — either scan the URI below or type the key.</li>
+      <li>Enter the six-digit code the app shows to switch it on.</li>
+    </ol>
+    <div class="text-xs text-slate-500">Setup key</div>
+    <div class="font-mono text-sm break-all bg-slate-50 border border-slate-200 rounded px-3 py-2 mb-3">{{ secret }}</div>
+    <div class="text-xs text-slate-500">otpauth URI</div>
+    <div class="font-mono text-xs break-all bg-slate-50 border border-slate-200 rounded px-3 py-2 mb-4">{{ provisioning_uri }}</div>
+    <form method="post" action="/admin/mfa/enable" class="flex gap-2 items-end">
+      <div>
+        <label class="block text-xs text-slate-500">Code from the app</label>
+        <input name="code" required maxlength="6" inputmode="numeric" autocomplete="one-time-code"
+               class="mt-1 rounded border border-slate-300 px-3 py-2 text-sm tracking-widest text-center w-32">
+      </div>
+      <button class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">
+        Enable
+      </button>
+    </form>
+    <p class="mt-3 text-xs text-slate-500">
+      This key is shown once. If you lose it before enabling, start over.
+    </p>
+  </section>
+
+{% elif pending %}
+  <section class="rounded-lg bg-white shadow p-4 mb-6">
+    <div class="font-medium mb-1">Setup started, not confirmed</div>
+    <p class="text-sm text-slate-500 mb-3">
+      A setup key was generated for this account but no code has been confirmed
+      yet, so two-factor is still off. The key is only shown once — generate a
+      new one and confirm it. The previous key stops working at that point.
+    </p>
+    <form method="post" action="/admin/mfa/setup">
+      <button class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">
+        Show a new setup key
+      </button>
+    </form>
+  </section>
+
+{% else %}
+  <section class="rounded-lg bg-white shadow p-4 mb-6">
+    <div class="font-medium mb-1">Not enabled</div>
+    <p class="text-sm text-slate-500 mb-3">
+      Generate a setup key for this account. Nothing changes until you confirm a
+      code from your app.
+    </p>
+    <form method="post" action="/admin/mfa/setup">
+      <button class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">
+        Set up two-factor authentication
+      </button>
+    </form>
+  </section>
+{% endif %}
+{% endblock %}

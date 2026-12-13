@@ -5143,3 +5143,63 @@ after D-140 had already fixed the *same* handler for a *different* reason. The
 lesson of D-140 was "name the window"; the lesson here is that fixing a shared
 symptom in one implementation does not fix the other, and the only way to know
 there is another one is to enumerate the entry points.
+
+---
+
+## D-142 — the MFA endpoints existed and nothing could reach them (fixed)
+
+**Severity: medium-high (functional).** Not a bypass — a dead end that made a
+security control unusable.
+
+D-141 made the admin UI honour `REQUIRE_ADMIN_MFA`. That exposed the next
+problem: the setting refuses unenrolled admins, and there was no page to enrol
+on. The refusal told them to enable MFA; `/admin/mfa` did not exist:
+
+```
+REQUIRE_ADMIN_MFA=true, admin without MFA
+  POST /admin/login   ->  "you must enable multi-factor authentication first"
+  GET  /admin/mfa     ->  404
+  /api/v1/auth/admin/mfa/{setup,enable,disable}   routes exist since Phase 4,
+                                                  no template has ever called them
+```
+
+So the deployment item could not be carried out **from the product at all**. An
+operator who flipped the setting locked every admin out of the surface that
+changes settings, rotates secrets and flips flags.
+
+**Fixed** with `/admin/mfa` in the sidebar: enrol (setup key + `otpauth` URI,
+shown once), confirm with a real code, turn off. Every dangerous transition is
+behind a code — including a *fresh* one, because D-101/D-124 make codes
+single-use.
+
+**A defect inside the fix.** `mfa_setup` overwrote any existing secret and set
+`mfa_enabled = False`. On an enrolled account that is a silent downgrade: one
+request from the account owner turns the second factor off, and with
+`REQUIRE_ADMIN_MFA` on it is a self-inflicted lockout. It now answers `409`
+while a factor is live; re-enrolling goes through `disable` first, which costs a
+code. The rule is the same one D-124 established for enable/disable, arriving at
+a third operation: **every transition of the second factor costs the second
+factor.**
+
+**A second one, found by the test rather than by reading.** A wrong code
+re-rendered as *"Not enabled"* while the pending secret was still stored. The
+user was told nothing was in progress and offered to start over — the half-done
+attempt looked like it had never happened. It now says *"Setup started, not
+confirmed"* and explains that a new key replaces the old one.
+
+**Tests** (`tests/test_admin_mfa_page.py`, 5), and two of them were wrong before
+the code was:
+
+- the disable test assumed the code that *enabled* the factor would also turn it
+  off. It does not, and that is correct — D-124 spent it. The test now uses a
+  fresh step of the window, and asserts the replay is refused.
+- the "wrong code" test asserted over **every** row in `users`, so it failed on
+  an earlier test's legitimately enrolled account. Scoped to its own admin. Same
+  class of error as measuring the harness: an assertion has to be about the
+  subject, not about whatever else is in the database.
+
+Removing the `409` guard fails exactly one test. Full suite 517.
+
+**Left to the deployment:** flipping `require_admin_mfa` to `True`. The code now
+supports it; someone has to enrol the existing admins first. That ordering is the
+whole reason this was a code gap and not a one-line change.

@@ -306,12 +306,12 @@ would close it, so the next person can check rather than trust.
 
 ### Still open — each with its closing artefact
 
-1. **Requiring admin MFA is a product decision.** The *code* no longer disagrees
-   with itself (D-141 closed the half that ignored the setting), but
-   `require_admin_mfa` still defaults to `False`, so today MFA for platform
-   admins is optional in practice. Closing it is a deployment decision plus an
-   enrolment plan: flipping the default locks out every admin who has not
-   enrolled, which is why it is not a code change to make on someone's behalf.
+1. **Requiring admin MFA is now a deployment decision, not a code one.**
+   D-141 made both logins honour the setting, and D-142 gave admins a page to
+   enrol on (`/admin/mfa`), which was the missing piece. What remains is
+   switching `require_admin_mfa` on *after* enrolling the existing admins —
+   flipping the default without that locks them out, which is why it is not a
+   change to make on someone's behalf.
 2. **Lockout *policy*** (per-account budget, CAPTCHA, backoff, notifying the
    account owner). D-127 gave the owner an exit; a determined attacker can still
    spend an account's budget. `tests/test_login_lockout.py` states what is and is
@@ -330,6 +330,51 @@ Not a wish list. An entry that stays here without a date and a verification
 method is indistinguishable from a rumour — which is exactly how half of this
 list survived to be re-discovered by measurement.
 
+
+### D-142 — the MFA endpoints existed and nothing could reach them (functional, **found and fixed**)
+
+D-141 made the admin UI honour `REQUIRE_ADMIN_MFA`. That exposed the next
+problem, which is not a bypass but a dead end:
+
+```
+REQUIRE_ADMIN_MFA=true, admin without MFA
+  -> POST /admin/login      403/200 "you must enable multi-factor first"
+  -> GET  /admin/mfa        404, no such page
+  -> /api/v1/auth/admin/mfa/{setup,enable,disable}   routes exist, no UI
+```
+
+So the deployment item "require MFA for admins" could not be carried out from
+the product at all. An operator who turned it on locked every admin out, and the
+refusal message sent them to a surface that did not exist. The three API routes
+have existed since Phase 4; no template has ever called them.
+
+**Fixed** with `/admin/mfa`: enrol (setup key + otpauth URI, shown once), confirm
+with a real TOTP code, and turn off — every dangerous transition behind a code.
+Added to the sidebar as *Two-factor*.
+
+**A defect inside the fix.** `mfa_setup` wrote a new pending secret over whatever
+was there and set `mfa_enabled = False`. On an enrolled account that is a silent
+**downgrade**: one request from the account owner turns the second factor off,
+and with `REQUIRE_ADMIN_MFA` on it is a self-inflicted lockout. `mfa_setup` now
+answers `409` while a factor is live; re-enrolling has to go through `disable`
+first, which costs a code.
+
+**A second one, found by the test rather than by reading.** A wrong code
+re-rendered the page as *"Not enabled"* while the pending secret was still
+stored, so the user was told nothing was in progress and offered to start over —
+losing the half-done attempt. The page now says *"Setup started, not
+confirmed"* and explains that a new key replaces the old one.
+
+**Tests** (`tests/test_admin_mfa_page.py`, 5): the page is reachable; enrolment
+completes end to end with a **real** `pyotp` code and sets the flag in the
+database; a wrong code leaves the account unenrolled *and* keeps the pending
+state visible; setup is refused while a factor is live; turning it off requires a
+code and the one that enabled it is spent. Removing the `409` guard fails exactly
+one test. Full suite 517.
+
+**Not done here:** flipping `require_admin_mfa` to `True` by default. That is the
+deployment decision §5 item 4 still names — the code can now support it, but
+somebody has to enrol the existing admins first.
 
 ---
 

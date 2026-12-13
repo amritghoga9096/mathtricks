@@ -4818,10 +4818,16 @@ streak rule for every user.
 
 ---
 
-## D-140 — on the role production is configured to use, nobody can sign in (open)
+## D-140 — on the role production is configured to use, nobody could sign in (fixed)
+
+> **This entry was rewritten after the first fix shipped.** The original report
+> stopped at "login does not work". Measurement after the fix showed login was
+> only half of it: the request *after* the login failed too, so the defect is
+> corrected here rather than appended to. `e2ca176` (PR #28) contains the
+> narrower version of this entry; extend that PR, do not open a second one.
 
 **Severity: high (availability).** Not a leak, and not a bypass — an outage that
-no test in the suite can see, in the one configuration the deployment guard
+no test in the suite could see, in the one configuration the deployment guard
 requires.
 
 **The mechanism.** `users` is one of the twelve tables under RLS:
@@ -4842,17 +4848,20 @@ user = repo.get_user_by_email(db, data["email"])     # service.login
 user = repo.get_user_by_email(db, data["email"])     # service.admin_login
 ```
 
-which returns `None` for every real user.
+which returned `None` for every real user.
 
 **Measured** with the suite's own harness (`mathtricks_app`, `NOSUPERUSER
 NOBYPASSRLS` — the role D-087's startup guard demands and
-`scripts/grant-app-role.sql` creates), rebinding every `SessionLocal` and going
-through the real endpoints:
+`scripts/grant-app-role.sql` creates), rebinding every `SessionLocal`, granting
+DML on **all** tables the way `grant-app-role.sql` does, and going through the
+real endpoints. The population locked out is everyone in *any* organization —
+admins and school students alike. An account with `organization_id IS NULL` still
+signed in, which is what made the defect look selective at first.
 
 | request | superuser connection | NOBYPASSRLS connection |
 |---|---|---|
 | `POST /admin/login`, valid email + password | `303` → dashboard | **`401`** |
-| `POST /api/v1/auth/login`, valid email + password | `200` | **`500`** |
+| `POST /api/v1/auth/login`, valid email + password | `200` | **`401`** |
 | `select count(*) from users where email = :e`, no GUC | `1` | **`0`** |
 | same, with `app.organization_id` bound | `1` | `1` |
 
@@ -4865,47 +4874,142 @@ written about. `assert_rls_is_effective` refuses to boot in production on that
 role, so production runs as `mathtricks_app`, and production is where the first
 request would fail.
 
-**Why this is not simply "add a bypass".** It is the mirror image of the defect
-RLS exists for. The net is working: the application is *unscoped* before a tenant
-is known, which is the state the net was built to make fail closed. The missing
-ingredient is explicitness about the handful of reads that legitimately span
-tenants before authentication:
+### The decision: option 2, a marked pre-authentication window
 
-- the identity lookup by email (both logins, plus `forgot_password`,
-  `resend_verification`, `accept_invite`'s password check);
-- the email-outbox drain, which runs with no tenant over every organization;
-- the audit writer, which must not be tenant-scoped at all.
+Three shapes were on the table:
 
-`app/db/rls.py` already describes this design — *"the email outbox drain,
-migrations, audits and the admin login run with no tenant and legitimately touch
-rows across organizations … those run under a role that bypasses RLS"* — but no
-such role exists: `grant-app-role.sql` grants one role, production compose sets
-one `DATABASE_URL`, and there is no second engine anywhere in `app/`. The
-comment describes an architecture that was never built.
+1. a narrow `SECURITY DEFINER` function for the identity lookup;
+2. a marked, tightly-scoped bypass window used only by the pre-auth paths;
+3. moving the identity columns onto a table that is not tenant-owned.
 
-**Not fixed here, deliberately.** The remedy has at least three defensible shapes
-and choosing wrong silently weakens the net that just proved it works:
+**Chosen: (2).** (1) adds a trusted code path inside the database — a function
+with more privilege than the caller is a new security surface that has to be
+reviewed as carefully as the policy itself, and it hides the widening from the
+Python that a reviewer reads. (3) is the better *model* — a user's identity is
+not owned by a school — but it is a migration over the table everything else
+references, which is not a change to make in a hardening pass on the same week
+the thing is on fire. (2) keeps the widening in one named Python construct, in
+the schema the policies already live in, and can be seen by grep.
 
-1. a narrow `SECURITY DEFINER` function for the identity lookup (smallest
-   surface, but a new trusted code path in the database);
-2. a marked, tightly-scoped bypass transaction used only by the pre-auth
-   endpoints (visible in code review, but easy to copy somewhere it does not
-   belong);
-3. moving the identity columns onto a table that is not tenant-owned (correct
-   modelling — a user's *identity* is not owned by a school — but a migration
-   over the table everything else references).
+```python
+# app/db/rls.py
+IDENTITY_GUC = "app.identity_unbound"
 
-That is a design decision for the owner of this codebase, not a patch to slip
-into a hardening branch. What this entry adds is that the decision is now
-visible, measured, and has a regression test.
+@contextmanager
+def identity_scope(db: Session): ...
+```
 
-**Tests** (`tests/test_login_under_rls.py`, 4): the two facts that establish the
-mechanism (blocked without a GUC, visible with one) pass today; the two desired
-outcomes (a valid login succeeds on the deployed role) are `xfail(strict=True)`
-and turn red — "delete me, this is now a pass" — the moment it is fixed.
+```sql
+-- migration 0016
+organization_id IS NULL
+OR organization_id = <GUC>
+OR current_setting('app.identity_unbound', true) = 'on'
+```
 
-**Two wrong turns worth recording,** because both were mine and both produced
-confidently wrong measurements:
+The name changed during the fix, and the rename is the finding. It was
+`preauth_scope` / `app.is_preauth` while the concept was "the login form". It is
+not: **resolving who is calling happens strictly before a tenant can be bound,
+for every request, not only for the first one.** The row that says which tenant
+to bind is one of the rows the policy hides, so `get_current_user`,
+`resolve_admin_session` and `resolve_organization` are all inside the same
+window. `preauth` described a moment; `identity_unbound` describes a state, and
+the wrong name is what let the first fix look complete.
+
+`is_local => true` means the setting dies with the transaction, so a pooled
+connection cannot carry it into the next request. The scope re-arms itself on
+`after_begin` because **login commits half-way through** (`_issue_tokens` writes
+the refresh token and commits, then serialises the user), and a
+transaction-scoped setting that is not reinstalled on the new transaction leaves
+the next read — the one that re-validates the loaded `User` — back under the
+narrowed policy, which answers `ObjectDeletedError` rather than a login.
+
+**Scope: three tables, not one.** Widening `users` alone fixed the lookup and
+still answered `401`. A login has to answer two more questions before it can
+issue a token, and both are tenant reads:
+
+```python
+repo.get_admin_role_keys(db, user.id)    # -> user_roles   "may this account sign in here?"
+repo.get_user_organizations(db, user.id) # -> org_members  "which tenants may it open?"
+```
+
+So `0016` widens `users`, `user_roles` and `org_members` — the minimum a login
+must read before it knows which tenant it is acting in — and nothing else. Every
+other tenant table keeps the original policy unchanged, and even these three are
+unchanged outside `preauth_scope`.
+
+**Thirteen call sites**, in five modules, all of them identity resolution:
+`login`, `admin_login`, `verify_email`, `resend_verification`,
+`forgot_password`, `reset_password`, `google_login`, `register` (an
+email-uniqueness check is a cross-tenant read by definition) and the admin **UI**
+login in `admin/router.py`; `get_current_user` and `resolve_organization` in
+`auth/deps.py`; `resolve_admin_session` and `resolve_admin_tenant` in the admin
+module. A static test
+(`test_the_identity_exemption_is_confined_to_identity_resolution`) fails if that
+list grows or moves outside those five modules, so widening the exemption is a
+decision someone makes on purpose rather than an import that looks convenient.
+
+### The half the first report missed
+
+With login fixed and nothing else, on the `NOBYPASSRLS` role:
+
+```
+POST /admin/login                      303   (fixed)
+GET  /admin/                           303   -> back to /admin/login
+POST /api/v1/auth/login                200   (fixed)
+GET  /api/v1/auth/me                   401   "Invalid or expired token"
+```
+
+Login succeeded and the product was still unusable — worse than before, because
+it looked fixed. Three separate causes, found one at a time:
+
+1. `get_current_user` / `resolve_admin_session` load the `User` **before** any
+   tenant is known, so they 401'd every authenticated request.
+2. `get_user_organizations` ("which tenants may this account open") is a
+   `user_roles` read that happens **before** the tenant is bound, so it answered
+   `[]` and every school member resolved to the *platform* view — the one tenant
+   they are not a member of. The symptom is a silent permission drop, not an
+   error: `/admin/` answered 403 "Insufficient permissions" to an `org_admin`
+   who holds `content.manage`.
+3. The admin dependency checked the permission with the tenant in hand but never
+   **bound** it (`set_tenant`), while every admin page opens its own
+   `SessionLocal()`. So the gate read the tenant's grant and the page read
+   platform rows — a 200 with an empty list instead of an error, which is the
+   failure mode RLS's docstring claims cannot happen.
+
+After all four: the whole admin surface answers 200 for a school admin
+(`/admin/`, `/admin/users`, `/admin/content`, `/admin/questions`, `/admin/levels`,
+`/admin/badges`), with 403 only on the pages whose permission is genuinely
+platform-only (`/admin/roles`, `/admin/audit`, `/admin/settings`,
+`/admin/orgs`, `/admin/pages`), and a student's `/api/v1/auth/me` returns their
+`student` role rather than an empty list.
+
+**Discrimination.** Reverting `app/` to `e2ca176` with the tests kept: **6 of 8
+failed**. The two that passed are login itself, which 401s at the earlier step.
+
+**The second defect hiding behind the first.** `POST /admin/login` is *not*
+`auth.service.admin_login`. It is a separate handler in
+`app/modules/admin/router.py`, with its own lookup, its own role check and its
+own session issuing. Patching the service fixed the API and left the form that a
+customer actually uses answering `401` — found only because the test drives the
+form. Two implementations of one security decision is its own finding; they now
+have the same window and the same tests.
+
+**Not fixed here, deliberately:** `app/db/rls.py` still describes an un-scoped
+companion role for *"the email outbox drain, migrations, audits and the admin
+login"* that **does not exist** — one role, one `DATABASE_URL`, no second
+engine. The email-outbox drain genuinely needs it (it runs with no tenant over
+every organization, and is not a login, so `preauth_scope` is the wrong tool for
+it). That remains open and is the next thing to build.
+
+**Tests** (`tests/test_login_under_rls.py`, 8): two mechanism facts at the SQL
+level, the admin UI login, the API admin login, a school student's login, the
+admin session surviving the next request, a student's token working on
+`/auth/me` **with** the tenant-scoped role visible, the same credentials
+succeeding with RLS bypassed (so a failure is a fixture bug, not a policy bug),
+and the static call-site guard.
+
+**Four wrong turns worth recording,** because all were mine and each produced a
+confidently wrong measurement or a false "fixed":
 
 - rebinding `app.db.session.SessionLocal` changed nothing: ten modules import it
   *by name*, so the probe "proved" the admin pages worked under RLS while the app
@@ -4915,3 +5019,31 @@ confidently wrong measurements:
   strict mode turns that into a failure), because the assertion passes. An xfail
   test has to assert the **desired** behaviour; then it fails today and passes
   when fixed, which is the signal you want.
+- `mathtricks_app` in `tests/test_rls.py` is granted DML on the **twelve tenant
+  tables only** (correct for RLS tests), while production grants it on **all**
+  tables. Running login through the narrower harness produced `permission denied
+  for table roles` — a **500 that was the harness, not the product** — and it was
+  reported before being checked. With production-matching grants the student case
+  is a `401`. Lesson: when the thing under test is "does this role have the
+  access it needs", the harness's own grants are part of the measurement.
+- **`ObjectDeletedError` looked like a policy problem and was a transaction
+  one.** After the lookup started working, login raised "Instance has been
+  deleted" on a row that demonstrably existed. The first two fixes — wrapping
+  the whole login body, then snapshotting fields — were guesses. The traceback
+  was in `deps.user_out` *after* `_issue_tokens` had committed: the commit ended
+  the transaction, `is_local` therefore dropped the GUC, and the attribute
+  reload that `user_out` triggers ran under the narrowed policy and found
+  nothing. Read where the stack says the reload happens before theorising about
+  the policy; and remember that a transaction-scoped setting is re-armed per
+  transaction, not "held" by the `with` block.
+
+**Pattern count: twenty-eight.** `app/db/rls.py`'s docstring described, in the
+present tense, a companion role for "the email outbox drain, migrations, audits
+and the admin login" — and no such role, engine or setting existed anywhere in
+`app/`. The prose was written when the design was decided and read afterwards as
+if it described the deployment. That is a distinct pattern from the
+correct-and-under-applied one (D-138, twenty-seven): there, the control worked
+and was missing from some call sites; here, the documentation asserted an
+architecture that was never built, and the assumption it created is what hid the
+defect. The check is cheap: any docstring that says a component "runs under X"
+should be greppable to an X.

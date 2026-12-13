@@ -28,6 +28,7 @@ from app.core.security import (
 from app.db.models.admin import FeatureFlag, IntegrationSecret, SystemSetting
 from app.db.models.auth import AuditLog, Permission, Role, RolePermission
 from app.db.models.user import User
+from app.db.rls import identity_scope
 from app.db.session import SessionLocal, get_db
 from app.modules.admin.deps import (
     admin_scope,
@@ -133,45 +134,52 @@ def login_submit(
     ctx = get_request_context(request)
     password = password or ""
     try:
-        if mfa_token:
-            claims = decode_token(mfa_token, expected_type="mfa_pending")
-            user = repo.get_user_by_id(db, uuid.UUID(claims["sub"]))
-            if user is None or user.status != "active":
-                raise AppError(401, "unauthorized", "Invalid email or password")
-            if not set(repo.get_admin_role_keys(db, user.id)).intersection(
-                PRIVILEGED_ROLES
-            ):
-                raise AppError(403, "forbidden", "Not an admin account")
-            from app.modules.admin.sessions import verify_mfa_and_issue
+        # D-140: this handler is the admin *UI* login, and it is a separate
+        # implementation from `auth.service.admin_login` -- so it needs its own
+        # pre-auth window. Before a tenant is known the `users`, `user_roles`
+        # and `org_members` policies reduce to platform rows, which made a valid
+        # org admin answer 401 here while the API login worked. No commit
+        # happens inside the scope; the session cookie is issued after it.
+        with identity_scope(db):
+            if mfa_token:
+                claims = decode_token(mfa_token, expected_type="mfa_pending")
+                user = repo.get_user_by_id(db, uuid.UUID(claims["sub"]))
+                if user is None or user.status != "active":
+                    raise AppError(401, "unauthorized", "Invalid email or password")
+                if not set(repo.get_admin_role_keys(db, user.id)).intersection(
+                    PRIVILEGED_ROLES
+                ):
+                    raise AppError(403, "forbidden", "Not an admin account")
+                from app.modules.admin.sessions import verify_mfa_and_issue
 
-            cookie_value, family_id = verify_mfa_and_issue(db, user, code or "")
-        else:
-            user = repo.get_user_by_email(db, email)
-            if user is None:
-                _dummy = hash_password("timing-equalizer-dummy-pw")
-                verify_password(_dummy, password)
-                raise AppError(401, "unauthorized", "Invalid email or password")
-            if not verify_password(user.password_hash or "", password):
-                raise AppError(401, "unauthorized", "Invalid email or password")
-            if user.status != "active" or user.deleted_at is not None:
-                raise AppError(403, "account_disabled", "This account is not active")
-            if not set(repo.get_admin_role_keys(db, user.id)).intersection(
-                PRIVILEGED_ROLES
-            ):
-                raise AppError(403, "forbidden", "Not an admin account")
-            if user.mfa_enabled:
-                return _page(
-                    request,
-                    "login.html",
-                    {
-                        "error": None,
-                        "mfa_required": True,
-                        "mfa_token": create_mfa_pending_token(str(user.id)),
-                        "email": email,
-                    },
-                    status=200,
-                )
-            cookie_value, family_id = issue_admin_session(user)
+                cookie_value, family_id = verify_mfa_and_issue(db, user, code or "")
+            else:
+                user = repo.get_user_by_email(db, email)
+                if user is None:
+                    _dummy = hash_password("timing-equalizer-dummy-pw")
+                    verify_password(_dummy, password)
+                    raise AppError(401, "unauthorized", "Invalid email or password")
+                if not verify_password(user.password_hash or "", password):
+                    raise AppError(401, "unauthorized", "Invalid email or password")
+                if user.status != "active" or user.deleted_at is not None:
+                    raise AppError(403, "account_disabled", "This account is not active")
+                if not set(repo.get_admin_role_keys(db, user.id)).intersection(
+                    PRIVILEGED_ROLES
+                ):
+                    raise AppError(403, "forbidden", "Not an admin account")
+                if user.mfa_enabled:
+                    return _page(
+                        request,
+                        "login.html",
+                        {
+                            "error": None,
+                            "mfa_required": True,
+                            "mfa_token": create_mfa_pending_token(str(user.id)),
+                            "email": email,
+                        },
+                        status=200,
+                    )
+                cookie_value, family_id = issue_admin_session(user)
 
         write_audit(
             action="admin_ui_login",

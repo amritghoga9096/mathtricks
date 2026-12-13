@@ -29,6 +29,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
+from app.db.rls import identity_scope
 from app.modules.audit.service import write_audit
 from app.modules.auth import mfa as mfa_guard
 from app.modules.auth import repositories as repo
@@ -98,7 +99,11 @@ def _issue_tokens(db: Session, user, ctx: RequestContext) -> dict:
 
 
 def register(db: Session, data: dict, ctx: RequestContext) -> dict:
-    if repo.get_user_by_email(db, data["email"]) is not None:
+    # D-140: an email-uniqueness check is a cross-tenant read by definition --
+    # an address already used in any school is still taken for the new signup.
+    with identity_scope(db):
+        existing = repo.get_user_by_email(db, data["email"])
+    if existing is not None:
         raise AppError(409, "email_exists", "An account with this email already exists")
     user = repo.create_user(
         db,
@@ -138,6 +143,15 @@ def register(db: Session, data: dict, ctx: RequestContext) -> dict:
 
 
 def verify_email(db: Session, token: str, ctx: RequestContext) -> dict:
+    # D-140: the token names the user; no tenant is known yet (the visitor may
+    # be confirming from a phone with no session at all), so these reads are
+    # pre-authentication by construction. No transaction is committed inside the
+    # scope, so the widen cannot survive it.
+    with identity_scope(db):
+        return _verify_email(db, token, ctx)
+
+
+def _verify_email(db: Session, token: str, ctx: RequestContext) -> dict:
     row = repo.get_auth_token(db, hash_opaque_token(token), "email_verify")
     if row is None or not repo.consume_auth_token(db, row):
         raise AppError(400, "invalid_token", "This verification link is invalid or expired")
@@ -159,6 +173,11 @@ def verify_email(db: Session, token: str, ctx: RequestContext) -> dict:
 
 
 def resend_verification(db: Session, email: str, ctx: RequestContext) -> dict:
+    with identity_scope(db):
+        return _resend_verification(db, email, ctx)
+
+
+def _resend_verification(db: Session, email: str, ctx: RequestContext) -> dict:
     user = repo.get_user_by_email(db, email)
     if user is not None and user.email_verified_at is None and user.status == "active":
         settings = get_settings()
@@ -196,6 +215,20 @@ def _load_role_keys(db: Session, user) -> set[str]:
 
 
 def login(db: Session, data: dict, ctx: RequestContext) -> dict:
+    """Authenticate an app user.
+
+    D-140: the body runs inside `identity_scope`, not just the identity lookup.
+    The scope has to outlive the lookup because the row it returns is *expired*
+    by the next query otherwise -- the GUC is gone, the policy narrows again, and
+    the loaded `User` fails re-validation with `ObjectDeletedError`. Covering the
+    whole flow keeps the exemption in one named place with one entry and one
+    exit, instead of a window that closes halfway through the work.
+    """
+    with identity_scope(db):
+        return _login(db, data, ctx)
+
+
+def _login(db: Session, data: dict, ctx: RequestContext) -> dict:
     user = repo.get_user_by_email(db, data["email"])
     if user is None:
         _timing_dummy_verify(data["password"])
@@ -235,6 +268,17 @@ def login(db: Session, data: dict, ctx: RequestContext) -> dict:
 
 
 def admin_login(db: Session, data: dict, ctx: RequestContext) -> dict:
+    """Administrator sign-in.
+
+    D-140: same pre-authentication window as `login` above -- the scope covers
+    the whole flow, not just the lookup, or the row is expired out from under the
+    rest of the body.
+    """
+    with identity_scope(db):
+        return _admin_login(db, data, ctx)
+
+
+def _admin_login(db: Session, data: dict, ctx: RequestContext) -> dict:
     user = repo.get_user_by_email(db, data["email"])
     if user is None:
         _timing_dummy_verify(data["password"])
@@ -442,6 +486,11 @@ def revoke_session(db: Session, user, family_id: str, ctx: RequestContext) -> di
 
 
 def forgot_password(db: Session, email: str, ctx: RequestContext) -> dict:
+    with identity_scope(db):
+        return _forgot_password(db, email, ctx)
+
+
+def _forgot_password(db: Session, email: str, ctx: RequestContext) -> dict:
     user = repo.get_user_by_email(db, email)
     if user is not None and user.status == "active" and user.deleted_at is None:
         settings = get_settings()
@@ -471,6 +520,12 @@ def forgot_password(db: Session, email: str, ctx: RequestContext) -> dict:
 
 
 def reset_password(db: Session, token: str, new_password: str, ctx: RequestContext) -> dict:
+    # D-140: same shape as `verify_email` -- token in, user out, no session yet.
+    with identity_scope(db):
+        return _reset_password(db, token, new_password, ctx)
+
+
+def _reset_password(db: Session, token: str, new_password: str, ctx: RequestContext) -> dict:
     row = repo.get_auth_token(db, hash_opaque_token(token), "password_reset")
     if row is None or not repo.consume_auth_token(db, row):
         raise AppError(400, "invalid_token", "This reset link is invalid or expired")
@@ -507,6 +562,12 @@ def reset_password(db: Session, token: str, new_password: str, ctx: RequestConte
 
 
 def google_login(db: Session, id_token: str, ctx: RequestContext) -> dict:
+    # D-140: identity + email lookup run before any tenant is known.
+    with identity_scope(db):
+        return _google_login(db, id_token, ctx)
+
+
+def _google_login(db: Session, id_token: str, ctx: RequestContext) -> dict:
     claims = verify_google_id_token(id_token)
     subject = claims["sub"]
     email = claims["email"].lower()

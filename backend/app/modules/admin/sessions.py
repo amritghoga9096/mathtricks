@@ -87,26 +87,35 @@ def resolve_admin_session(cookie_value: str) -> User:
 
     db = SessionLocal()
     try:
-        user = repo.get_user_by_id(db, user_id)
-        if user is None or user.status != "active" or user.deleted_at is not None:
-            raise AppError(401, "unauthorized", "Invalid session")
-        if not repo.family_has_active_token(db, family_id, user.id):
-            raise AppError(401, "unauthorized", "Session revoked")
-        # Admin-aware set: platform rows plus org-scoped privileged roles
-        # (D-068). Enforcement of *what* they may do stays tenant-scoped in
-        # `require_admin_permission`; this only decides who holds a session.
-        roles = set(repo.get_admin_role_keys(db, user.id))
-        if not roles.intersection(
-            {
-                "platform_super_admin",
-                "platform_admin",
-                "org_owner",
-                "org_admin",
-                "teacher",
-                "manager",
-            }
-        ):
-            raise AppError(403, "forbidden", "Not an admin account")
+        # D-140: the admin cookie is resolved before any tenant exists, for the
+        # same reason as `get_current_user`. Without this the admin UI bounced
+        # a freshly logged-in admin straight back to the login form.
+        from app.db.rls import identity_scope
+
+        with identity_scope(db):
+            user = repo.get_user_by_id(db, user_id)
+            if user is None or user.status != "active" or user.deleted_at is not None:
+                raise AppError(401, "unauthorized", "Invalid session")
+            if not repo.family_has_active_token(db, family_id, user.id):
+                raise AppError(401, "unauthorized", "Session revoked")
+            # Admin-aware set: platform rows plus org-scoped privileged roles
+            # (D-068). Enforcement of *what* they may do stays tenant-scoped in
+            # `require_admin_permission`; this only decides who holds a session
+            # -- and it reads `user_roles`, so it belongs inside this window for
+            # the same reason the lookup above does. Outside it the role set
+            # came back empty and every admin was answered 403.
+            roles = set(repo.get_admin_role_keys(db, user.id))
+            if not roles.intersection(
+                {
+                    "platform_super_admin",
+                    "platform_admin",
+                    "org_owner",
+                    "org_admin",
+                    "teacher",
+                    "manager",
+                }
+            ):
+                raise AppError(403, "forbidden", "Not an admin account")
         # Detach: load plain attribute state before closing session
         db.expunge(user)
         return user

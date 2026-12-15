@@ -38,6 +38,15 @@ backend and `/readyz` reports `redis=error` (shape tests accept both).
 **pg_trgm** is unavailable in the embedded PG bundle — text-search tests
 (Phase 6+) are marked/skipped accordingly and run on the Docker PG 18.
 
+**Rate limits are pinned to the in-memory backend in tests (D-143).** The
+per-test reset forces `memory`, so a Redis running on your machine — the
+`docker compose` stack publishes one on `localhost:6379` — is neither used nor
+disturbed. Before D-143 the fixture cleared the memory store while the counters
+actually lived in Redis: the suite collapsed into hundreds of 429s on exactly
+the machines that follow the local-setup guide, while CI (no Redis) stayed
+green. If you ever see mass `rate_limited` failures locally, check
+`redis-cli ping` first.
+
 ### Running one area
 
 ```bash

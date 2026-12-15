@@ -5203,3 +5203,45 @@ Removing the `409` guard fails exactly one test. Full suite 517.
 **Left to the deployment:** flipping `require_admin_mfa` to `True`. The code now
 supports it; someone has to enrol the existing admins first. That ordering is the
 whole reason this was a code gap and not a one-line change.
+
+---
+
+## D-143 — the suite cleared the wrong store when a local Redis was reachable (test infrastructure, fixed)
+
+**Symptom.** A developer ran the suite on a Mac: **251 failed, 257 passed, 9
+errors** — every failure a `429 rate_limited` on login/register/contact routes,
+plus their cascades (`no email token found in the outbox`,
+`KeyError: 'access_token'`, `303` where a `400`/`403` was expected). CI and the
+sandbox stayed green at 517. Nothing in the report pointed at Redis; nothing in
+the code obviously did either.
+
+**Cause.** `ratelimit._resolve_backend()` prefers Redis whenever one answers
+its ping, and the autouse `_reset_rate_limits` fixture called
+`reset_backend_cache()` and cleared `._memory._hits` — the **wrong store** once
+Redis was the backend. The counters lived in Redis, survived between tests and
+between runs (the register bucket's window is an hour), and the shared
+`testserver` IP budget burned after a handful of logins; everything downstream
+429'd. A machine running `docker compose up` *always* has that Redis: compose
+publishes `redis:8-alpine` on `localhost:6379`. So the suite was green in CI
+(no Redis) and broken on exactly the machines that follow the documented local
+setup.
+
+**Reproduced, not assumed.** Stood up a minimal RESP server on 6379. The first
+version failed *silently and invisibly*: redis-py 8 opens with `HELLO 3` and
+parses the reply as a map, a flat array reads as `AttributeError`, the app
+treats that as "redis unreachable" and falls back to memory — the harness hid
+the very condition it existed to create. With a correct handshake, the second
+run of a two-file subset failed **15/20**, with signatures identical to the
+report (`assert 429 == 201`, `assert 303 == 400`, `assert 429 == 403`).
+
+**Fix.** The fixture pins `_backend = "memory"` after each reset: tests never
+probe a developer's real Redis, and never clear a store they are not counting
+in. Guard: `test_the_suite_runs_on_the_pinned_memory_backend`; discrimination —
+revert the pin and the guard fails exactly when Redis is reachable. Full suite
+**518 passed with Redis up, and 518 with it down.**
+
+**Lesson.** A reset hook must target the store the code will actually read.
+`reset_backend_cache()` looked like a reset and was only half one — it
+re-resolved the backend, and the next resolution found the same reachable
+Redis. Extends TESTING_GUIDE principle 4: proving the detector sees is not
+enough; prove it is looking at the right object.

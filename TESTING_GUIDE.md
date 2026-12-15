@@ -1,6 +1,6 @@
 # TESTING GUIDE
 
-**Status:** Phase 3 (base setup) — last updated 2026-12-08
+**Status:** Phase 35 (security hardening) — last updated 2026-12-08
 
 ## Principles
 
@@ -9,19 +9,22 @@
 2. Critical business logic (rewards, unlocks, sync idempotency) requires
    automated tests before a phase is declared complete.
 3. Lint (`ruff`) must be clean on every phase completion.
+4. **An assertion must be about the subject, not about whatever else is in the
+   database or the harness** — several test bugs this phase were caused by
+   asserting over shared state (see `tests/test_admin_mfa_page.py`).
 
 ## Running tests
 
 ```bash
 cd backend
-../.venv/bin/ruff check .          # lint
-../.venv/bin/python -m pytest      # full suite
+../.venv/bin/ruff check app tests     # lint
+../.venv/bin/python -m pytest         # full suite (~2 min, 517 tests)
 ```
 
 **Database strategy (D-022):**
 - No setup needed — tests start an **embedded real PostgreSQL** via the
-  `pgserver` package (dev dependency), run Alembic migrations, and execute
-  the full integration suite. Teardown is automatic.
+  `pgserver` package (dev dependency), run Alembic migrations, and execute the
+  full integration suite. Teardown is automatic.
 - To test against your own PostgreSQL (e.g. the Docker stack):
 
 ```bash
@@ -35,13 +38,38 @@ backend and `/readyz` reports `redis=error` (shape tests accept both).
 **pg_trgm** is unavailable in the embedded PG bundle — text-search tests
 (Phase 6+) are marked/skipped accordingly and run on the Docker PG 18.
 
-## Test layout (grows per phase)
+### Running one area
+
+```bash
+../.venv/bin/python -m pytest tests/test_admin_mfa_page.py -v
+../.venv/bin/python -m pytest tests/test_rls.py tests/test_login_under_rls.py
+```
+
+Discrimination check when you change a guard: **remove the guard, confirm the
+new test fails, restore it.** A test that never fails proves nothing.
+
+## Test layout (64 files)
 
 | File | Covers |
 |---|---|
 | `tests/test_health.py` | `/healthz`, `/readyz` contract, request-id propagation |
 | `tests/test_errors.py` | error envelope for 404/422/500; no internal leakage |
 | `tests/test_ids_and_config.py` | UUIDv7 correctness, settings parsing |
+| `tests/test_mfa_rbac.py` / `test_mfa_replay.py` | MFA RBAC + single-use codes (D-101/D-124) |
+| `tests/test_mfa_primitive_discipline.py` / `test_mfa_operation_replay.py` | MFA primitives stay internal; operation replay (D-125) |
+| `tests/test_admin_mfa_gate.py` | admin login gate honours `REQUIRE_ADMIN_MFA` (D-141) |
+| `tests/test_admin_mfa_page.py` | `/admin/mfa` enrolment UI (D-142) |
+| `tests/test_lockout_recovery.py` | lockout has an exit (D-127) |
+| `tests/test_static_assets.py` | vendored assets, no CDN, no `unsafe-eval` (D-093) |
+| `tests/test_csp_posture.py` | CSP posture pinned: script-src, inline rules (D-142 follow-up) |
+| `tests/test_rls.py` | RLS + startup `BYPASSRLS` guard (D-087) |
+| `tests/test_login_under_rls.py` | login path is role-correct under RLS (D-140) |
+| `tests/test_rls_route_sweep.py` | route sweep: every surface re-checks RLS (D-140) |
+| `tests/test_tenant_isolation.py` | cross-org isolation, org management (Phase 17/18) |
+
+The security review that produced the D-1xx series is in
+`SECURITY_REVIEW.md`; its §5 lists what is closed (with the test that proves
+it) and what remains open.
 
 ## Markers
 
@@ -49,15 +77,68 @@ backend and `/readyz` reports `redis=error` (shape tests accept both).
 
 ## Phase gates (what must pass before approval)
 
-- Phase 3: ruff clean, unit suite green, alembic history + offline SQL OK.
-- Later phases add: service-layer tests, sync/idempotency tests (Phase 9/12),
-  auth flows (Phase 4), unlock-bypass attempts (Phase 7), duplicate-reward
-  tests (Phase 8), tenant isolation (Phase 17/18).
+- ruff clean, full suite green, alembic history + offline SQL OK.
+- Any new guard ships with a test that fails when the guard is removed.
+- CI: ruff → pytest → alembic upgrade on scratch Postgres → build
+  (`.github/workflows/backend.yml`), Flutter test job (`.github/workflows/app.yml`).
 
-## CI (Phase 19 wiring)
+---
 
-GitHub Actions: ruff → pytest → alembic upgrade on scratch Postgres →
-build. Flutter test job added in Phase 10.
+## Manual / local end-to-end testing
+
+Automated tests cover behaviour; this walkthrough covers what a human clicking
+through the product sees.
+
+### Start the stack
+
+```bash
+cp .env.example .env
+docker compose up --build
+docker compose exec api alembic upgrade head
+# API: http://localhost:8000 · docs: http://localhost:8000/docs · nginx: :8080
+```
+
+### Create an admin account (no seed script exists)
+
+```bash
+# 1. Register
+curl -X POST localhost:8000/api/v1/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"me@test.com","password":"YourStr0ng!Pass","display_name":"Me"}'
+
+# 2. Promote to platform_admin
+docker compose exec postgres psql -U mathtricks -d mathtricks \
+  -c "INSERT INTO user_roles (id, user_id, role_id)
+      SELECT gen_random_uuid(), u.id, '0a000000-0000-7000-8000-000000000002'
+      FROM users u WHERE u.email='me@test.com'
+      AND NOT EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id=u.id);"
+```
+
+Then sign in at `http://localhost:8000/admin/login`.
+
+### Two-factor enrolment walkthrough (D-141/D-142)
+
+1. Sidebar **Two-factor** → *Set up two-factor authentication*.
+2. Add the setup key to Google Authenticator / Authy (or paste the `otpauth`
+   URI), enter the six-digit code → **Enable**.
+3. A wrong code must show *"Setup started, not confirmed"* — not "Not enabled"
+   (the pending key is still there).
+4. Log out, sign in again → the code challenge appears.
+5. With `.env` set to `REQUIRE_ADMIN_MFA=true` and `docker compose restart
+   api`, an admin **without** MFA is refused with a message that points back at
+   `/admin/mfa`.
+6. On an enrolled account, *Set up* again answers **409 already enabled**;
+   turning it off requires a **fresh** code (the enabling one is spent).
+
+### Restore rehearsal (D-086)
+
+```bash
+./scripts/restore_rehearsal.sh
+# dumps, restores into a fresh database, compares row counts,
+# verifies RLS policies (12) and partial indexes (3). Exit 0 = OK.
+```
+
+Needs the Docker stack (it takes a dump from the live database).
 
 ---
 

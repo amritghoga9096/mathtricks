@@ -22,7 +22,9 @@
        it. A code box here could never succeed, so it is not shown. #}
     <div class="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800">
       This account must enable multi-factor authentication before it can sign in.
-      Sign in to the app, enable MFA under account settings, then return here.
+      Sign in to the app with your usual password, open
+      <span class="font-medium">Two-factor</span> in the admin sidebar, and enrol
+      this account &mdash; this page will then ask for a code.
     </div>
     <a href="/admin/login" class="mt-4 block w-full rounded border border-slate-300 px-4 py-2 text-center font-medium text-slate-700">Back</a>
     {% elif mfa_required %}

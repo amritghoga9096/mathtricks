@@ -44,6 +44,7 @@ from app.modules.admin.sessions import (
 )
 from app.modules.audit.service import write_audit
 from app.modules.auth import repositories as repo
+from app.modules.auth import service as auth_service
 from app.modules.auth.deps import PRIVILEGED_ROLES, get_request_context
 
 router = APIRouter(tags=["admin"])
@@ -73,6 +74,7 @@ NAV = [
     ("settings", "/admin/settings", "Settings"),
     ("secrets", "/admin/secrets", "Secrets vault"),
     ("flags", "/admin/flags", "Feature flags"),
+    ("mfa", "/admin/mfa", "Two-factor"),
 ]
 
 
@@ -228,6 +230,154 @@ def logout(request: Request):
     resp = _redirect("/admin/login")
     resp.delete_cookie(ADMIN_COOKIE_NAME, path="/admin")
     return resp
+
+
+# --------------------------------------------------------------------------
+# Own MFA enrolment (D-141 / D-142)
+# --------------------------------------------------------------------------
+
+# Service responses with a JSON body (setup, enable) and dicts; the page only
+# needs the fields it shows, so it reads them defensively rather than binding to
+# the API shape.
+MFA_TEMPLATE = "mfa.html"
+
+
+@router.get("/admin/mfa")
+def mfa_page(request: Request, user: User = Depends(get_admin_user)):
+    """Enrol *this* account's second factor.
+
+    The API has had `/admin/mfa/{setup,enable,disable}` since Phase 4 and the UI
+    has never exposed them. That made the deployment item "require MFA for admins"
+    impossible to carry out from the product: an operator could turn the setting
+    on, but every admin would then be locked out with no page to enrol on --
+    which is exactly what D-141's new refusal message tells them to go and find.
+    """
+    return _page(
+        request,
+        MFA_TEMPLATE,
+        {
+            "error": None,
+            "secret": None,
+            "provisioning_uri": None,
+            "enabled": bool(user.mfa_enabled),
+            "pending": user.mfa_secret_ciphertext is not None and not user.mfa_enabled,
+            "required": get_settings().require_admin_mfa,
+        },
+    )
+
+
+@router.post("/admin/mfa/setup", dependencies=[Depends(csrf_origin_check)])
+def mfa_page_setup(request: Request, user: User = Depends(get_admin_user)):
+    """Mint a pending secret and show it once, with the otpauth URI."""
+    db = SessionLocal()
+    try:
+        # The session user came from another Session; reload it here so the
+        # write lands on a row this session owns.
+        fresh = repo.get_user_by_id(db, user.id)
+        if fresh is None:
+            raise AppError(401, "unauthorized", "Session no longer valid")
+        details = auth_service.mfa_setup(db, fresh, _ctx(request))
+    except AppError as exc:
+        db.rollback()
+        return _page(
+            request,
+            MFA_TEMPLATE,
+            {
+                "error": exc.message,
+                "secret": None,
+                "provisioning_uri": None,
+                "enabled": bool(user.mfa_enabled),
+                "pending": True,
+                "required": get_settings().require_admin_mfa,
+            },
+            status=exc.status_code,
+        )
+    finally:
+        db.close()
+    return _page(
+        request,
+        MFA_TEMPLATE,
+        {
+            "error": None,
+            "secret": details["secret"],
+            "provisioning_uri": details["provisioning_uri"],
+            "enabled": False,
+            "pending": True,
+            "required": get_settings().require_admin_mfa,
+        },
+    )
+
+
+def _mfa_render(request: Request, user: User, error: str | None, status: int):
+    """Re-render after a failed code, without stranding the user.
+
+    A pending secret survives a wrong code (it is only cleared by `disable`), so
+    reporting "Not enabled" would send them back to a page that implies nothing
+    is in progress and offers to start over -- when the half-done attempt is
+    exactly what they need to finish. `pending` lets the template say so.
+    """
+    pending = user.mfa_secret_ciphertext is not None and not user.mfa_enabled
+    return _page(
+        request,
+        MFA_TEMPLATE,
+        {
+            "error": error,
+            "secret": None,
+            "provisioning_uri": None,
+            "enabled": bool(user.mfa_enabled),
+            "pending": pending,
+            "required": get_settings().require_admin_mfa,
+        },
+        status=status,
+    )
+
+
+@router.post("/admin/mfa/enable", dependencies=[Depends(csrf_origin_check)])
+def mfa_page_enable(
+    request: Request,
+    code: str = Form(default=""),
+    user: User = Depends(get_admin_user),
+):
+    db = SessionLocal()
+    try:
+        fresh = repo.get_user_by_id(db, user.id)
+        if fresh is None:
+            raise AppError(401, "unauthorized", "Session no longer valid")
+        auth_service.mfa_enable(db, fresh, (code or "").strip(), _ctx(request))
+    except AppError as exc:
+        db.rollback()
+        # The pending secret survives a wrong code (it is only cleared on
+        # disable), so the page can just ask again.
+        return _mfa_render(request, user, exc.message, 400)
+    finally:
+        db.close()
+    return _redirect("/admin/mfa")
+
+
+@router.post("/admin/mfa/disable", dependencies=[Depends(csrf_origin_check)])
+def mfa_page_disable(
+    request: Request,
+    code: str = Form(default=""),
+    user: User = Depends(get_admin_user),
+):
+    db = SessionLocal()
+    try:
+        fresh = repo.get_user_by_id(db, user.id)
+        if fresh is None:
+            raise AppError(401, "unauthorized", "Session no longer valid")
+        auth_service.mfa_disable(db, fresh, (code or "").strip(), _ctx(request))
+    except AppError as exc:
+        db.rollback()
+        return _mfa_render(request, user, exc.message, 400)
+    finally:
+        db.close()
+    return _redirect("/admin/mfa")
+
+
+def _ctx(request: Request):
+    from app.modules.auth.deps import get_request_context
+
+    return get_request_context(request)
 
 
 # --------------------------------------------------------------------------

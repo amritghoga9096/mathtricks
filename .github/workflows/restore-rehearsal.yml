@@ -64,9 +64,26 @@ jobs:
         # image ships a matching client and is already pulled by the service
         # above, so this costs no extra download. `--network host` reaches the
         # service on the runner's localhost.
+        #
+        # All three modes run (D-149): self-dump (D-086), an explicit artifact
+        # (--from-dump), and the newest file in a backup directory
+        # (--from-latest) — the exact path the on-host cron takes. An edit to
+        # a mode nobody exercises cannot hide behind this badge.
         run: |
           docker run --rm --network host \
             -e PGHOST=localhost -e PGUSER=postgres -e PGPASSWORD=postgres \
             -v "$PWD:/work" -w /work \
-            postgres:18 bash scripts/restore_rehearsal.sh \
-              mathtricks mathtricks_restore_rehearsal
+            postgres:18 bash -c '
+              set -euo pipefail
+              echo "== mode: self =="
+              bash scripts/restore_rehearsal.sh mathtricks mathtricks_restore_rehearsal
+              echo "== mode: --from-dump =="
+              pg_dump -Fc -f /work/.ci-artifact.dump mathtricks
+              bash scripts/restore_rehearsal.sh --from-dump /work/.ci-artifact.dump mathtricks_artifact_rehearsal
+              echo "== mode: --from-latest =="
+              mkdir -p /work/.ci-backups
+              cp /work/.ci-artifact.dump /work/.ci-backups/mathtricks-ci.dump
+              BACKUP_DIR=/work/.ci-backups \
+                bash scripts/restore_rehearsal.sh --from-latest mathtricks_latest_rehearsal
+              rm -rf /work/.ci-artifact.dump /work/.ci-backups
+            '

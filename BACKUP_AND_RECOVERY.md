@@ -10,6 +10,7 @@ Both halves now exist and both were **run**, not just written:
 | Producing backups | `scripts/backup.sh` | run: success, failure, rotation |
 | Proving a backup restores | `scripts/restore_rehearsal.sh` | run end to end (D-086) |
 | Running that proof on a schedule | `.github/workflows/restore-rehearsal.yml` | nightly cron + on-demand + on change to the scripts (D-146) |
+| Rehearsing the backup job's **own artifact** | `scripts/restore_rehearsal.sh --from-latest` / `--from-dump` (D-149) | run in the sandbox: 9/9 scenarios — fresh, corrupt, missing, stale, override, newest-picked, empty dir, unset `BACKUP_DIR` — twice; CI runs all three script modes on every change |
 | The application role | `scripts/init-db.sql`, `scripts/grant-app-role.sql` | run (D-089) |
 
 A backup schedule nobody restores is unverified. A restore script with no
@@ -72,6 +73,21 @@ What it does, in order, and why each step is not optional:
 
 Not `@daily`: pinning the hour means you know when to look.
 
+`/etc/cron.d/mathtricks-rehearsal` (D-149) — this one rehearses **last
+night's dump**, the artifact the line above just produced:
+
+```cron
+# Nightly at 03:40 UTC: restore the newest production backup into a scratch
+# database. BACKUP_DIR comes from backup.env. Fails loudly when backup.sh
+# stopped: no dump at all, or one older than 26h (REHEARSAL_MAX_AGE_HOURS).
+40 3 * * *  root  . /etc/mathtricks/backup.env; /opt/mathtricks/scripts/restore_rehearsal.sh --from-latest mathtricks_artifact_rehearsal 2>&1 | logger -t mathtricks-rehearsal
+```
+
+03:40 sits after the 02:15 backup and after CI's 03:17 rehearsal, so a
+failure points at exactly one of the two jobs. The 26-hour freshness gate is
+the point of this line: rehearsing a stale dump proves last week's backup,
+so a backup cron that died must fail here rather than pass quietly.
+
 **The cron job is not enough on its own.** A backup that has been failing for
 a month looks identical to one that works, from the outside. The check that
 matters is §4.
@@ -83,7 +99,9 @@ table:
 
 ```bash
 export PGHOST=... PGUSER=...
-./scripts/restore_rehearsal.sh mathtricks mathtricks_restore_rehearsal
+./scripts/restore_rehearsal.sh mathtricks mathtricks_restore_rehearsal        # dump the live DB, rehearse it (D-086)
+BACKUP_DIR=/var/backups/mathtricks ./scripts/restore_rehearsal.sh --from-latest  # rehearse last night's artifact (D-149)
+./scripts/restore_rehearsal.sh --from-dump /path/to/some.dump                 # rehearse one specific file
 ```
 
 It restores into a **fresh** database and fails unless:
@@ -141,10 +159,12 @@ surprised people during incidents.
   fresh database, then runs the script inside `postgres:18` — the runner's
   bundled `pg_dump` is 16 and refuses to dump from an 18 server, which is the
   kind of detail that turns a "simple cron" into a workflow that has never
-  actually passed. Still worth noting: the rehearsal proves dump → restore →
-  schema against a database *the workflow* created; it is not yet a restore of
-  last night's production dump (that needs the backup job's artifact wired in
-  next — a schedule, not a gap in the script).
+  actually passed. ~~Not yet a restore of last night's production dump.~~
+  **Closed by D-149:** the same script now rehearses the backup job's own
+  artifact (`--from-latest` picks the newest `$BACKUP_DIR` dump; `--from-dump`
+  takes an explicit file), with a 26-hour freshness gate so a stopped backup
+  cron fails the rehearsal instead of passing it, and CI runs **all three**
+  script modes — self, artifact, newest-in-dir — on every change.
 - **No measured RTO.** The numbers in §5 come from the size of the database
   today, not from a timed drill.
 - **Offsite copy is unverified here** — this sandbox has no object storage

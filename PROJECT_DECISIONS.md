@@ -5420,3 +5420,46 @@ next reader does not rediscover it as a surprise.
 Tests: `tests/test_site_account_pages.py` (4) — form renders; known and
 unknown answer identically; bad syntax 400; page and API share one budget.
 
+## D-149 — the rehearsal now restores the backup job's own artifact (reliability, Phase 36)
+
+BACKUP_AND_RECOVERY §7's last precise note: the D-146 workflow proves dump →
+restore → schema against a database *the workflow* created, which is not the
+same as restoring **last night's production dump**. "That needs the backup
+job's artifact wired in — a schedule, not a gap in the script." This is the
+wiring.
+
+`restore_rehearsal.sh` grows two modes alongside the original self-dump:
+
+- `--from-dump FILE` — rehearse a specific artifact. Verifies the file first
+  (`pg_restore --list` must succeed and the TOC must contain the
+  `organizations` table data — a wrong or empty file fails before any
+  database is touched), restores into a fresh scratch DB, and runs the same
+  RLS/partial-index checks. Row counts are **skipped and said out loud**: the
+  source has moved on since the dump was taken, so comparing them would
+  either fail always or be edited away — the artifact's claim is that it
+  restores and carries the schema controls, not that it is current.
+- `--from-latest` — picks the newest `$BACKUP_DIR/mathtricks-*.dump` (the
+  file `backup.sh` produced), so the on-host cron needs no shell gymnastics.
+- **Freshness gate**: artifacts older than `REHEARSAL_MAX_AGE_HOURS`
+  (default 26, `0` disables) fail. Rehearsing a stale dump proves last
+  week's backup; a `backup.sh` cron that died must fail this rehearsal, not
+  pass it. This is the difference between a green badge and a working alarm.
+
+Schedules: `.github/workflows/restore-rehearsal.yml` now runs **all three**
+modes (the new ones inside the same `postgres:18` container, artifact
+written to the mounted workspace and removed after), and §3 documents
+`/etc/cron.d/mathtricks-rehearsal` at 03:40 UTC — after the 02:15 backup
+and after CI's 03:17 run, so a failure names one job.
+
+**Found while testing, and the reason this was run and not just written:**
+`set -o pipefail` + `pg_restore --list | grep -q` is a race — `grep -q`
+exits at the first match, `pg_restore` then dies of SIGPIPE, and the healthy
+dump fails intermittently (observed: one pass, one fail, one pass on
+identical input). The TOC is now captured into a variable and matched with
+a shell `case`; the same treatment went to `ls | head -n 1` in
+`--from-latest`. Neither pipe survives review; both were caught by running
+the modes repeatedly, not once.
+
+Verification: 9/9 scenarios in the sandbox, run three times consecutively
+(self, fresh artifact, corrupt, missing, stale + override, newest-picked,
+empty dir, unset `BACKUP_DIR`); CI exercises all three modes on this PR.

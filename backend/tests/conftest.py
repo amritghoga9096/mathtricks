@@ -18,6 +18,11 @@ os.environ.setdefault("ENVIRONMENT", "local")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-for-local-tests-only")
 os.environ.setdefault("EMAIL_BACKEND", "log")
 os.environ.setdefault("GOOGLE_CLIENT_IDS", "")
+# D-145: the field default is True (pinned in test_admin_mfa_gate). The suite
+# runs with it off so the ordinary fixtures are not all forced through MFA;
+# the tests that care about the policy turn it on explicitly, which is the
+# only way to tell "the policy holds" from "the suite happens to allow it".
+os.environ.setdefault("REQUIRE_ADMIN_MFA", "false")
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -83,14 +88,30 @@ def client(app):
 
 @pytest.fixture(autouse=True)
 def _reset_rate_limits():
-    """Each test gets a clean rate-limit window (memory backend)."""
+    """Each test gets a clean rate-limit window, on the memory backend.
+
+    The backend is **pinned**, not merely reset. `_resolve_backend` prefers
+    Redis whenever one answers its ping, and a developer machine running
+    `docker compose up` always has one (redis:8-alpine is published on
+    localhost:6379). Clearing only `._memory._hits` then clears the wrong
+    store: the counters live in Redis, survive between tests and between
+    runs, and the shared `testserver` IP budget burns after a handful of
+    logins. The symptom is a suite that collapses into hundreds of 429s on
+    that machine while CI (no Redis) stays green -- reproduced exactly, and
+    the developer's own run failed identically.
+
+    `reset_backend_cache()` alone is not enough: it re-resolves, and the next
+    resolution finds the same reachable Redis.
+    """
     from app.core import ratelimit
 
     ratelimit.reset_backend_cache()
+    ratelimit._backend = "memory"  # never probe a dev machine's real Redis
     ratelimit._memory._hits.clear()
     yield
     ratelimit._memory._hits.clear()
     ratelimit.reset_backend_cache()
+    ratelimit._backend = "memory"
 
 
 @pytest.fixture()

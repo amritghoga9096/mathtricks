@@ -302,25 +302,18 @@ would close it, so the next person can check rather than trust.
 | 0. Lockout has no way out | D-127 (verified reset clears the counters) | `tests/test_lockout_recovery.py`; the *product* decisions below are separate |
 | 1. Production must not connect as `BYPASSRLS` | D-087 | `assert_rls_is_effective` refuses to boot; `tests/test_rls.py::test_startup_guard_refuses_a_bypassrls_role` fails if the guard is removed |
 | 2. `unsafe-eval` / CDN `script-src` | D-093 (vendored assets) + the CSP-build Alpine | `tests/test_static_assets.py` asserts `'unsafe-eval' not in CSP`, `script-src == [" script-src 'self'"]` and no CDN origin; the vendored Alpine is the CSP build, so `new Function` is never needed |
-| 3. Restore rehearsal | D-086 | `scripts/restore_rehearsal.sh`, **run end to end** on a migrated database: `rc=0`, row counts match, `RLS policies: 12, partial indexes: 3` travel inside the dump |
+| 4. Require admin MFA (the code half) | D-141 (both doors) + D-142 (page) + D-144 (bootstrap) + D-145 (default) | field default is `True` (pinned by `test_the_setting_defaults_to_on`); with it on, a correct password routes to `/admin/mfa` on a pass that opens nothing else and dies on enrolment (`tests/test_admin_mfa_gate.py`, 6); API still `403` |
+| 3. Restore rehearsal | D-086 (script) + D-146 (schedule) | `scripts/restore_rehearsal.sh` **run end to end**: `rc=0`, row counts match, `RLS policies: 12, partial indexes: 3` travel inside the dump; `.github/workflows/restore-rehearsal.yml` runs it nightly, on demand, and on any change to `scripts/**` |
 
 ### Still open — each with its closing artefact
 
-1. **Requiring admin MFA is now a deployment decision, not a code one.**
-   D-141 made both logins honour the setting, and D-142 gave admins a page to
-   enrol on (`/admin/mfa`), which was the missing piece. What remains is
-   switching `require_admin_mfa` on *after* enrolling the existing admins —
-   flipping the default without that locks them out, which is why it is not a
-   change to make on someone's behalf.
-2. **Lockout *policy*** (per-account budget, CAPTCHA, backoff, notifying the
-   account owner). D-127 gave the owner an exit; a determined attacker can still
-   spend an account's budget. `tests/test_login_lockout.py` states what is and is
-   not covered.
-3. **Confirm restore runs on a schedule.** The rehearsal proves the script works
-   against a database someone chose; `BACKUP_AND_RECOVERY.md` §"what is not
-   covered" is explicit that a *nightly* rehearsal is not wired up. Closing it is
-   a CI/cron artefact, not code.
-4. **Third-party review before production.** This document is a self-review and
+1. **Lockout *policy*** (per-account budget exists — D-098/D-126; CAPTCHA,
+   backoff, notifying the account owner do not). D-127 gave the owner an exit; a
+   determined attacker can still spend an account's budget. `CAPTCHA` is
+   additionally constrained by the no-third-party/CDN posture (D-093), so any
+   answer has to be self-hosted. `tests/test_login_lockout.py` states what is
+   and is not covered.
+2. **Third-party review before production.** This document is a self-review and
    cannot substitute for someone hostile reading the code. Worth stating plainly:
    six stale entries in this very section is evidence for why.
 
@@ -372,9 +365,10 @@ state visible; setup is refused while a factor is live; turning it off requires 
 code and the one that enabled it is spent. Removing the `409` guard fails exactly
 one test. Full suite 517.
 
-**Not done here:** flipping `require_admin_mfa` to `True` by default. That is the
-deployment decision §5 item 4 still names — the code can now support it, but
-somebody has to enrol the existing admins first.
+**Not done here:** flipping `require_admin_mfa` to `True` by default — later
+closed by D-145, once D-144 made the bootstrap (correct password → enrolment
+pass → `/admin/mfa`) possible; without that flip, a fresh install with the
+default on could never enrol anyone.
 
 ---
 

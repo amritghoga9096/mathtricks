@@ -44,3 +44,23 @@ def test_rate_limit_window_resets(monkeypatch):
         ratelimit.rate_limit(req, "unit", limit=3, window_seconds=0)  # window already elapsed
     # window_seconds=0 → every call starts a new window → never blocks
     ratelimit.rate_limit(req, "unit", limit=3, window_seconds=0)
+
+
+def test_the_suite_runs_on_the_pinned_memory_backend():
+    """The per-test reset must pin the backend, not merely clear one store.
+
+    Regression guard (D-143). `_resolve_backend` prefers Redis whenever one
+    answers its ping, and a developer machine running `docker compose up`
+    always has one (redis:8-alpine is published on localhost:6379). The old
+    fixture cleared only `._memory._hits`, so with Redis reachable the
+    counters lived in Redis: they survived between tests and between runs,
+    the shared `testserver` IP budget burned after a handful of logins, and
+    the suite collapsed into hundreds of 429s while CI -- no Redis there --
+    stayed green. Reproduced with a reachable Redis before the fix: the
+    second run of a two-file subset failed 15/20, with failure signatures
+    identical to the developer's report.
+    """
+    assert ratelimit._backend == "memory", (
+        "the per-test reset left the backend unresolved or pointed at Redis; "
+        "on a machine with Redis running that contaminates every later test"
+    )

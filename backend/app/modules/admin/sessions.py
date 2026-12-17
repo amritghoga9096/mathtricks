@@ -3,6 +3,15 @@
 Credential = signed JWT (typ=admin_web, 12h) in a cookie scoped to /admin.
 The session family row enables instant revocation (logout, suspend) — the
 same mechanism as API refresh families.
+
+Second credential (D-144): typ=admin_enrol, 30 minutes. With
+`REQUIRE_ADMIN_MFA` on and nobody enrolled yet, a correct password cannot
+produce a full session — but it has to produce *something*, or the operator
+of a fresh install can never reach `/admin/mfa` to enrol and the setting is a
+deadlock rather than a control. The enrolment pass is that something: same
+family machinery, strictly narrower — accepted only by the enrolment routes,
+and it dies the moment the account becomes enrolled (so it can never outlive
+the condition it exists for).
 """
 
 import uuid
@@ -30,10 +39,16 @@ ADMIN_COOKIE_NAME = "admin_session"
 ADMIN_SESSION_HOURS = 12
 
 
-def issue_admin_session(user: User) -> tuple[str, str]:
-    """Create session family + cookie value. Returns (cookie_value, family_id)."""
+ADMIN_ENROL_MINUTES = 30
+
+
+def _issue_session(
+    user: User, *, typ: str, channel: str, lifetime: timedelta
+) -> tuple[str, str]:
+    """Create session family + signed cookie of the requested type."""
     settings = get_settings()
     family_id = uuid7()
+    expires_at = datetime.now(timezone.utc) + lifetime
     db = SessionLocal()
     try:
         # Marker row: never issued to the client; enables revocation/active check.
@@ -42,8 +57,8 @@ def issue_admin_session(user: User) -> tuple[str, str]:
             user_id=user.id,
             family_id=family_id,
             token_hash=hash_opaque_token("admin-marker:" + generate_opaque_token()),
-            expires_at=datetime.now(timezone.utc) + timedelta(hours=ADMIN_SESSION_HOURS),
-            device_info={"channel": "admin_web"},
+            expires_at=expires_at,
+            device_info={"channel": channel},
         )
         db.commit()
     finally:
@@ -53,14 +68,40 @@ def issue_admin_session(user: User) -> tuple[str, str]:
     claims = {
         "sub": str(user.id),
         "sid": str(family_id),
-        "typ": "admin_web",
+        "typ": typ,
         "iss": ISSUER,
         "aud": AUDIENCE,
         "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(hours=ADMIN_SESSION_HOURS)).timestamp()),
+        "exp": int(expires_at.timestamp()),
     }
     cookie_value = jwt.encode(claims, settings.secret_key, algorithm="HS256")
     return cookie_value, str(family_id)
+
+
+def issue_admin_session(user: User) -> tuple[str, str]:
+    """Full admin session (typ=admin_web, 12h). Returns (cookie, family_id)."""
+    return _issue_session(
+        user,
+        typ="admin_web",
+        channel="admin_web",
+        lifetime=timedelta(hours=ADMIN_SESSION_HOURS),
+    )
+
+
+def issue_admin_enrol_session(user: User) -> tuple[str, str]:
+    """Enrolment-only pass (typ=admin_enrol, 30min) — D-144.
+
+    Issued by the admin login when `REQUIRE_ADMIN_MFA` refuses a correct
+    password because the account has not enrolled. It exists so the first
+    enrolment of a fresh install is possible at all; everything else on the
+    admin surface keeps refusing it.
+    """
+    return _issue_session(
+        user,
+        typ="admin_enrol",
+        channel="admin_enrol",
+        lifetime=timedelta(minutes=ADMIN_ENROL_MINUTES),
+    )
 
 
 def revoke_admin_session(family_id: str) -> None:
@@ -77,8 +118,33 @@ def revoke_admin_session(family_id: str) -> None:
 
 
 def resolve_admin_session(cookie_value: str) -> User:
+    """Validate a full admin cookie → user (active, privileged, live family)."""
+    return _resolve_session(cookie_value, expected_type="admin_web")
+
+
+def resolve_enrol_session(cookie_value: str) -> User:
+    """Validate an enrolment pass → user, or refuse.
+
+    Two checks beyond `_resolve_session`, both load-bearing:
+
+    - **The type.** `get_admin_user` decodes `admin_web` only, so an enrolment
+      pass presented anywhere else on the admin surface is not a session at
+      all — default-deny by construction rather than by a path allowlist.
+    - **The condition.** The pass exists because the account was *not*
+      enrolled. The moment it is, the reason is gone: keeping the pass valid
+      would hand a 30-minute password-only credential to an account that has
+      since proven the second factor, which is exactly the window D-144 was
+      opened to close.
+    """
+    user = _resolve_session(cookie_value, expected_type="admin_enrol")
+    if user.mfa_enabled:
+        raise AppError(401, "unauthorized", "Enrolment pass no longer valid")
+    return user
+
+
+def _resolve_session(cookie_value: str, *, expected_type: str) -> User:
     """Validate cookie → user (active, privileged, live family)."""
-    claims = decode_token(cookie_value, expected_type="admin_web")
+    claims = decode_token(cookie_value, expected_type=expected_type)
     try:
         user_id = uuid.UUID(claims["sub"])
         family_id = uuid.UUID(str(claims.get("sid")))
@@ -155,8 +221,10 @@ __all__ = [
     "ADMIN_COOKIE_NAME",
     "create_mfa_pending_token",
     "decode_token",
+    "issue_admin_enrol_session",
     "issue_admin_session",
     "revoke_admin_session",
     "resolve_admin_session",
+    "resolve_enrol_session",
     "verify_mfa_and_issue",
 ]

@@ -1,0 +1,72 @@
+# Restore rehearsal on a schedule (D-146) — BACKUP_AND_RECOVERY.md §7.
+#
+# The script (D-086) proves a dump restores; this proves it keeps being run.
+# A restore nobody rehearses is a hope, and a rehearsed restore that only runs
+# when someone remembers is nearly as bad: the failure it exists to catch (a
+# migration that breaks pg_restore, a policy that does not travel) shows up on
+# the day the dump is needed, not the day it was written.
+#
+# Triggers: nightly, on demand, and on any change to the scripts or to this
+# file — the last one is what keeps a green badge from going stale after an
+# edit nobody exercised.
+name: restore-rehearsal
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # nightly; off the hour, so a queued run cannot pile onto :00
+  workflow_dispatch:
+  push:
+    branches: [main, signup-page, "arena/**"]
+    paths: ["scripts/**", ".github/workflows/restore-rehearsal.yml"]
+  pull_request:
+    paths: ["scripts/**", ".github/workflows/restore-rehearsal.yml"]
+
+concurrency:
+  group: restore-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          # The script dumps this database, so it must exist and be migrated —
+          # an empty server would rehearse nothing.
+          POSTGRES_DB: mathtricks
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/mathtricks
+      ENVIRONMENT: local
+      SECRET_KEY: ci-secret-key-not-used-outside-ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r backend/requirements.txt
+      - name: migrate the source database
+        working-directory: backend
+        run: alembic upgrade head
+      - name: rehearse the restore
+        # pg_dump must be at least the server's major version: the runner's
+        # bundled client is 16 and refuses to dump from 18. The postgres:18
+        # image ships a matching client and is already pulled by the service
+        # above, so this costs no extra download. `--network host` reaches the
+        # service on the runner's localhost.
+        run: |
+          docker run --rm --network host \
+            -e PGHOST=localhost -e PGUSER=postgres -e PGPASSWORD=postgres \
+            -v "$PWD:/work" -w /work \
+            postgres:18 bash scripts/restore_rehearsal.sh \
+              mathtricks mathtricks_restore_rehearsal

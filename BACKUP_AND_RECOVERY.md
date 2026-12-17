@@ -9,10 +9,14 @@ Both halves now exist and both were **run**, not just written:
 |---------|----------|--------|
 | Producing backups | `scripts/backup.sh` | run: success, failure, rotation |
 | Proving a backup restores | `scripts/restore_rehearsal.sh` | run end to end (D-086) |
+| Running that proof on a schedule | `.github/workflows/restore-rehearsal.yml` | nightly cron + on-demand + on change to the scripts (D-146) |
 | The application role | `scripts/init-db.sql`, `scripts/grant-app-role.sql` | run (D-089) |
 
 A backup schedule nobody restores is unverified. A restore script with no
-schedule never runs. They are deliberately separate jobs.
+schedule never runs. They are deliberately separate jobs — and since D-146 the
+second job runs itself: nightly at 03:17 UTC, on `workflow_dispatch`, and on
+any push or PR that touches `scripts/**` or the workflow, so an edit nobody
+exercised cannot sit behind a green badge.
 
 ---
 
@@ -131,9 +135,16 @@ surprised people during incidents.
 
 ## 7. What is still missing
 
-- **No automated restore verification in CI.** The rehearsal is a script a
-  human runs. A nightly `restore_rehearsal.sh` against the latest dump in a
-  scratch database would turn this from a ritual into a guarantee.
+- ~~**No automated restore verification in CI.**~~ **Closed by D-146:**
+  `.github/workflows/restore-rehearsal.yml` runs the rehearsal nightly
+  (03:17 UTC), on demand, and whenever `scripts/**` changes. It migrates a
+  fresh database, then runs the script inside `postgres:18` — the runner's
+  bundled `pg_dump` is 16 and refuses to dump from an 18 server, which is the
+  kind of detail that turns a "simple cron" into a workflow that has never
+  actually passed. Still worth noting: the rehearsal proves dump → restore →
+  schema against a database *the workflow* created; it is not yet a restore of
+  last night's production dump (that needs the backup job's artifact wired in
+  next — a schedule, not a gap in the script).
 - **No measured RTO.** The numbers in §5 come from the size of the database
   today, not from a timed drill.
 - **Offsite copy is unverified here** — this sandbox has no object storage

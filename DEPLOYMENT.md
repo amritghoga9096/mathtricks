@@ -128,6 +128,7 @@ days later, in production, at night.
 
 ```bash
 /etc/cron.d/mathtricks-backup     # see BACKUP_AND_RECOVERY.md §3
+/etc/cron.d/mathtricks-rehearsal  # rehearse last night's dump (D-149), same §3
 ./scripts/backup.sh               # run once by hand first
 ```
 

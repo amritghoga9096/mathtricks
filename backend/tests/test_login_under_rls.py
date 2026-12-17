@@ -283,7 +283,12 @@ def test_the_identity_exemption_is_confined_to_identity_resolution():
     These modules are exactly the places that answer "who is calling, and which
     tenants may they act in" before a tenant is bound. `orgs/invite_pages.py`
     is here for the same reason as the logins: the invitee follows a link from
-    an email and has no session at all.
+    an email and has no session at all. `auth/lockout_notify.py` (D-147) is
+    the twelfth site for the same reason: it resolves the account owner from
+    the login address *before* any tenant is bound, and outside the scope the
+    tenant policies would hide the row — the notification would silently stop
+    sending in production while every test stayed green. The reason is written
+    up in SECURITY_REVIEW's D-147 section, as this docstring asks.
     """
     import ast
     import pathlib
@@ -305,7 +310,7 @@ def test_the_identity_exemption_is_confined_to_identity_resolution():
                     sites.append(f"{path.relative_to(root)}:{node.lineno}")
 
     modules = sorted({site.rsplit(":", 1)[0] for site in sites})
-    assert len(sites) == 17, (
+    assert len(sites) == 18, (
         "identity_scope call sites changed -- the RLS exemption grew a new user:\n  "
         + "\n  ".join(sites)
     )
@@ -314,6 +319,7 @@ def test_the_identity_exemption_is_confined_to_identity_resolution():
         "modules/admin/router.py",
         "modules/admin/sessions.py",
         "modules/auth/deps.py",
+        "modules/auth/lockout_notify.py",
         "modules/auth/service.py",
         "modules/orgs/invite_pages.py",
         "modules/orgs/service.py",

@@ -5345,3 +5345,78 @@ possible moment.
 Still open and now stated precisely in the doc: this reheases dump → restore →
 schema against a database *the workflow* created; wiring last night's
 production dump in next is a schedule, not a gap in the script.
+
+## D-147 — a lockout with an escalating cost, and an owner who hears about it (security control, Phase 35)
+
+SECURITY_REVIEW §5's "lockout policy" item, built in the only shape the
+no-third-party posture (D-093) allows:
+
+**Backoff (`app/core/ratelimit.py`).** Every window that trips doubles the
+account's next window — 60s → 120 → 240 → 480, clamped at 900s — remembered
+for a day (sliding). Before this the cost of hammering an account was flat:
+5 attempts every minute, forever — a throttle with no escalating cost. The
+read half is a new `_MemoryStore.peek`, because `hit` would have bumped the
+lock counter on every request: the window would then escalate because the
+*victim* kept trying rather than because the attacker kept failing. The 429
+carries the tripped key's window as `Retry-After`, so the client is told the
+truth about when to come back.
+
+**Notification (`app/modules/auth/lockout_notify.py`).** First trip of a
+window → one email to the account owner through the outbox (D-063), at most
+one per account per 4 hours. Three policies live inside it: only *existing,
+active* accounts are emailed — a ghost account is throttled on purpose
+(D-098: no account-existence oracle) but must never be emailed, or the
+throttle becomes a relay that sends one message per window to any address an
+attacker names; the lookup runs inside `identity_scope` (D-140's lesson —
+outside it the tenant policies hide the row and the feature is silently dead
+in production while every test stays green); and the hook is injected as
+`on_account_lockout=...`, so `app.core.ratelimit` never imports the email
+modules and a failing notifier costs an email, never the 429 (the raise
+happens either way).
+
+The D-127 exit covers the new keys: the memory path matches the `:acct:`
+suffix, and `_redis_subject_keys` now yields the lock and notification-cooldown
+shapes too — D-143's rule that a reset hook must target the stores the code
+actually reads.
+
+Not built: CAPTCHA — still blocked by D-093 (self-hosted only), stated as
+such in §5. The MFA bucket is deliberately excluded (its subject is an MFA
+token, not an account).
+
+Guard growth, as its own docstring demands: the `identity_scope` allowlist
+goes to 18 sites / 8 modules with `auth/lockout_notify.py`, reason recorded
+in SECURITY_REVIEW's D-147 section. Discrimination: escalation disabled →
+3 tests fail; wiring removed → the email test fails; route removed → the
+page test fails (all probes restored from file copies).
+
+## D-148 — the browser had no way to ask for a reset link (functional gap, found and fixed)
+
+Found while writing D-147's email: the lockout notification tells the owner
+to reset their password, and the reset *form* only completes a link that was
+already emailed — asking for that link was API-only
+(`POST /api/v1/auth/password/forgot`). A browser user, including one who had
+just been locked out, had no page to start from, so D-127's exit was
+reachable only through `curl`.
+
+`GET/POST /forgot-password` (`app/modules/site/auth_pages.py` +
+`templates/site/forgot_form.html`): request form →
+`auth_service.forgot_password` → "check your email". It shares the
+`auth_forgot` bucket with the API route (same name, same 3/300s limit), so
+the page does not open a second lane of attempts against the same IP. The
+response is byte-identical for known and unknown addresses — the test
+compares `r.text` — and only the outbox row differs. Syntax is validated
+with the API's own `ForgotPasswordIn`: a typo is a 400 the user can see,
+existence is never revealed.
+
+**Found, deliberately not fixed here — the site's `Sign in` / `Get started`
+nav links (`/login`, `/register`) 404.** Those routes exist in the Flutter
+app (`app/lib/app/router/app_router.dart`), which is where accounts live;
+the server-rendered site has no session for a login page to establish and no
+route that would read one, and the web build is not served by nginx yet. The
+honest fix is a deployment/product decision (serve the app build, or design
+a site session), not a page improvised in a security pass. Recorded so the
+next reader does not rediscover it as a surprise.
+
+Tests: `tests/test_site_account_pages.py` (4) — form renders; known and
+unknown answer identically; bad syntax 400; page and API share one budget.
+

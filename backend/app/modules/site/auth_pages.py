@@ -17,6 +17,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 from starlette.templating import Jinja2Templates
 
@@ -25,7 +26,11 @@ from app.core.ratelimit import rate_limit
 from app.db.session import get_db
 from app.modules.auth import service as auth_service
 from app.modules.auth.deps import get_request_context
-from app.modules.auth.schemas import password_problem, password_rules_text
+from app.modules.auth.schemas import (
+    ForgotPasswordIn,
+    password_problem,
+    password_rules_text,
+)
 
 logger = logging.getLogger("app.site.auth_pages")
 
@@ -146,6 +151,62 @@ def reset_submit(
             "signed out every device."
         ),
         show_signin=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Password reset *request* (D-148)
+# ---------------------------------------------------------------------------
+#
+# The reset form above only completes a link that was already emailed. Asking
+# for that link was API-only (`POST /api/v1/auth/password/forgot`), so a
+# browser user who forgot a password — including one the D-147 lockout
+# notification just wrote to — had no page to act on. This closes the loop
+# the other half of this module already implements: request -> email ->
+# `/reset-password` -> done.
+#
+# It shares the `auth_forgot` bucket with the API route (same name, same
+# limit), so the page and the API draw on one budget rather than two.
+
+
+@router.get("/forgot-password", response_class=HTMLResponse, include_in_schema=False)
+def forgot_form(request: Request) -> HTMLResponse:
+    return _render(request, "forgot_form.html", error=None)
+
+
+@router.post(
+    "/forgot-password",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+def forgot_submit(
+    request: Request,
+    email: str = Form(""),
+    db: Session = Depends(get_db),
+) -> HTMLResponse:
+    rate_limit(request, "auth_forgot", limit=3, window_seconds=300)
+    try:
+        # Syntax only, same rule as the API's EmailStr. The service itself
+        # never reveals whether the account exists, and neither does this
+        # page — a bad *address* is a typo the user can see, not an oracle.
+        ForgotPasswordIn(email=email.strip())
+    except ValidationError:
+        return _render(
+            request,
+            "forgot_form.html",
+            status_code=400,
+            error="Email address is not valid.",
+        )
+    auth_service.forgot_password(db, email.strip(), get_request_context(request))
+    return _render(
+        request,
+        "auth_message.html",
+        state="success",
+        heading="Check your email",
+        message=(
+            "If that address has an account, a reset link is on its way. "
+            "It expires in an hour. Nothing to do here until it arrives."
+        ),
     )
 
 

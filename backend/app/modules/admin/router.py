@@ -48,6 +48,7 @@ from app.modules.audit.service import write_audit
 from app.modules.auth import repositories as repo
 from app.modules.auth import service as auth_service
 from app.modules.auth.deps import PRIVILEGED_ROLES, get_request_context
+from app.modules.auth.lockout_notify import queue_lockout_email
 
 router = APIRouter(tags=["admin"])
 
@@ -60,7 +61,11 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 # shared address spends the budget and the real admin's correct password 429s --
 # the exact scenario D-098 fixed for the API and left open here.
 admin_login_limiter = rate_limit_dependency(
-    "admin_ui_login", limit=5, window_seconds=60, subject_field="email"
+    "admin_ui_login",
+    limit=5,
+    window_seconds=60,
+    subject_field="email",
+    on_account_lockout=queue_lockout_email,  # D-147
 )
 
 NAV = [

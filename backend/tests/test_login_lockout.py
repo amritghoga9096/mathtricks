@@ -11,10 +11,12 @@ that an attacker had to be polite.
 **NOT fixed: the lockout weapon.** Counting per account too means one *attacker*
 address can still spend the account's budget and keep the real user out for the
 window. Verified: the victim is still locked out after 5-6 wrong attempts from
-one address. This is inherent to any account-keyed throttle and the usual
-answers are "unlock via verified email" or a CAPTCHA after N failures. Both are
-product/email-flow decisions that need the user, so they are recorded in
-`SECURITY_REVIEW.md` §5 rather than improvised here.
+one address. That part is inherent to any account-keyed throttle and is stated
+rather than papered over. The two usual answers have since split: the
+email-flow half is built (D-127's verified-reset exit; D-147 makes every
+tripped window cost double and tells the owner), while CAPTCHA stays a product
+decision in `SECURITY_REVIEW.md` §5 — blocked by D-093's no-third-party
+posture.
 
 What is fixed for the *legitimate* user is the case where they share an address
 with the attacker — a school, an office, a NAT — which used to be enough for

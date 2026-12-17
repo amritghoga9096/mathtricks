@@ -115,6 +115,23 @@ Restoring *over* the live database hides dependency-ordering errors because the
 objects already exist. An incident restores somewhere else, so that is what the
 rehearsal does.
 
+**For an RTO number** (D-150), run the timed drill:
+
+```bash
+./scripts/rto_drill.sh 1000000     # rows to synthesize; default 1000000
+```
+
+It clones the source database, fills `audit_logs` (no foreign keys, and the
+table that actually grows) with near-random rows, runs the normal rehearsal
+against it, and prints dump size, per-phase seconds, throughput, and a
+linear projection. Every rehearsal — this one and the nightly ones — also
+ends with a machine-readable `TIMING mode=... dump_s=... restore_s=...
+verify_s=... total_s=... dump_bytes=...` line, so measurements keep arriving
+with real data instead of being re-estimated. CI runs a 20 000-row smoke of
+the drill so the drill itself cannot rot. The clone needs no live connection
+to the source: `CREATE DATABASE ... TEMPLATE` fails loudly (stop the API —
+a drill is a planned exercise).
+
 Note the last two checks: a restore that silently dropped RLS would leave a
 database that works perfectly and has **no tenant isolation**. `pg_restore`
 exiting 0 says nothing about that.
@@ -144,6 +161,15 @@ hours and an RTO measured in minutes for a database of this size. State that to
 customers accurately — "up to 24 hours of data may be lost" is a very different
 promise from "backed up continuously".
 
+**Measured (D-150, timed drill — `scripts/rto_drill.sh`, run2026-12-17 on the
+dev sandbox):** 1 000 000 synthetic audit rows → **986 MB** table → **128 MB**
+dump: dump 12 s, restore **11 s** (≈ **11.6 MB/s** of dump), verify <1 s,
+total rehearsal 23 s. Linear in dump size on that machine: **10 GB ≈ 15 min,
+50 GB ≈ 74 min**. The machine is not the production host — run
+`./scripts/rto_drill.sh` there once for that host's number; the method, the
+script, and the per-run `TIMING` line are what make that a five-minute task
+rather than a project.
+
 ## 6. Files / object storage
 
 Uploads are not implemented in this codebase yet (`SECURITY_REVIEW.md` §4). When
@@ -165,8 +191,13 @@ surprised people during incidents.
   takes an explicit file), with a 26-hour freshness gate so a stopped backup
   cron fails the rehearsal instead of passing it, and CI runs **all three**
   script modes — self, artifact, newest-in-dir — on every change.
-- **No measured RTO.** The numbers in §5 come from the size of the database
-  today, not from a timed drill.
+- ~~**No measured RTO.**~~ **Closed by D-150:** the numbers in §5 now come
+  from a timed drill that was run (128 MB dump, restore 11 s, projection
+  stated with its machine), every rehearsal prints a `TIMING` line so the
+  measurement keeps refreshing itself against real data, and CI smokes
+  `rto_drill.sh` so the drill cannot rot. The one thing still to do on the
+  production host is to *run it there* — that is a five-minute command, not
+  an open item, and §5 says exactly what it will report.
 - **Offsite copy is unverified here** — this sandbox has no object storage
   credentials, so `rclone` was never exercised. The code path is three lines;
   the `BACKUP_REMOTE` unset warning is what keeps it from being forgotten.

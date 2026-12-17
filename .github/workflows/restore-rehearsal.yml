@@ -85,5 +85,9 @@ jobs:
               cp /work/.ci-artifact.dump /work/.ci-backups/mathtricks-ci.dump
               BACKUP_DIR=/work/.ci-backups \
                 bash scripts/restore_rehearsal.sh --from-latest mathtricks_latest_rehearsal
+              echo "== mode: rto drill (smoke) =="
+              # Small rows: the point is that the drill script runs and
+              # parses its TIMING line, not that CI measures an RTO.
+              bash scripts/rto_drill.sh 20000
               rm -rf /work/.ci-artifact.dump /work/.ci-backups
             '

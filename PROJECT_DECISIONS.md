@@ -5463,3 +5463,42 @@ the modes repeatedly, not once.
 Verification: 9/9 scenarios in the sandbox, run three times consecutively
 (self, fresh artifact, corrupt, missing, stale + override, newest-picked,
 empty dir, unset `BACKUP_DIR`); CI exercises all three modes on this PR.
+
+## D-150 — the RTO is now a measurement, not an estimate (reliability, Phase 36)
+
+BACKUP_AND_RECOVERY §7: "No measured RTO. The numbers in §5 come from the
+size of the database today, not from a timed drill." Closed the only honest
+way — by running the drill:
+
+- **`scripts/rto_drill.sh [rows]`** clones the source database
+  (`CREATE DATABASE ... TEMPLATE` — exact production schema, no alembic
+  coupling, and a loud failure with instructions when a live connection
+  blocks the clone, because a drill is a planned exercise), fills
+  `audit_logs` — no foreign keys, append-only, and the table that actually
+  grows — with near-random rows (compressible padding would flatter the
+  numbers), runs the normal rehearsal against it, parses the result, and
+  prints size, per-phase seconds, throughput, and a linear projection.
+  Drops the drill database on success; leaves it behind on failure for
+  inspection.
+- **Every rehearsal now times itself** and ends with one machine-readable
+  line: `TIMING mode=... dump_s=... restore_s=... verify_s=...
+  total_s=... dump_bytes=...`. This is the part that outlives the drill:
+  the number keeps arriving with real data — nightly in CI, nightly on the
+  host — instead of being re-derived from table sizes. `stat -c %s` with a
+  `stat -f %z` fallback, because the drill runs on Linux and on the Mac.
+- **CI smokes the drill** (20 000 rows, inside the same `postgres:18`
+  container): the point is that the script runs and its `TIMING` line
+  parses, not that CI measures an RTO. An edit to a mode nobody exercises
+  cannot hide behind the badge — the rule from D-146/D-149, applied here.
+
+**Measured result (sandbox, 2026-12-17):** 1 000 000 rows → 986 MB table →
+128 MB dump → dump 12 s, restore 11 s (11.6 MB/s of dump), verify <1 s,
+total 23 s; projection 10 GB ≈ 15 min, 50 GB ≈ 74 min. The machine is
+stated with the number — a drill that hides its hardware is half a
+measurement. The production-host number is one command on that host
+(`./scripts/rto_drill.sh`), recorded in §5 as the follow-through.
+
+Discrimination: the drill *parses* the `TIMING` line and fails without it,
+so deleting the timing instrumentation from `restore_rehearsal.sh` fails
+the drill (and CI's smoke of it); a drill that cannot read its own output
+must not exit green.

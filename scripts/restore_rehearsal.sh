@@ -28,6 +28,17 @@
 #         the rehearsal, not pass it.
 set -euo pipefail
 
+# D-150: every run measures itself, so the RTO number arrives with real data
+# instead of being estimated from table sizes. One machine-readable line at
+# the end (parsed by scripts/rto_drill.sh); the phases are timed because
+# "restore took 4 minutes" is only actionable if you know where they went.
+now_s() { date +%s; }
+T0="$(now_s)"
+file_bytes() {
+  # GNU stat first, BSD/macOS second — the drill runs on both.
+  stat -c %s "$1" 2>/dev/null || stat -f %z "$1" 2>/dev/null || echo 0
+}
+
 MODE="self"
 ARTIFACT=""
 case "${1:-}" in
@@ -50,6 +61,8 @@ if [ "$MODE" = "self" ]; then
   trap cleanup EXIT
   echo "==> dumping $SRC"
   pg_dump -Fc -f "$DUMP" "$SRC"
+  T_DUMPED="$(now_s)"
+  DUMP_BYTES="$(file_bytes "$DUMP")"
 else
   SCRATCH="${1:-mathtricks_restore_rehearsal}"
   if [ "$MODE" = "latest" ]; then
@@ -91,6 +104,8 @@ else
       ;;
   esac
   DUMP="$ARTIFACT"
+  DUMP_BYTES="$(file_bytes "$ARTIFACT")"
+  T_DUMPED="$T0"  # nothing to dump: the artifact already exists
   echo "==> rehearsing existing dump $ARTIFACT"
 fi
 
@@ -100,6 +115,7 @@ psql -d postgres -qc "CREATE DATABASE \"$SCRATCH\""
 
 echo "==> restoring"
 pg_restore --no-owner --no-privileges -d "$SCRATCH" "$DUMP"
+T_RESTORED="$(now_s)"
 
 echo "==> verifying"
 psql -d "$SCRATCH" -v ON_ERROR_STOP=1 <<'SQL'
@@ -141,6 +157,10 @@ else
   echo "==> row counts skipped (artifact mode: the source has moved on since the dump)"
 fi
 
+T_VERIFIED="$(now_s)"
 echo "==> dropping scratch db"
 psql -d postgres -qc "DROP DATABASE \"$SCRATCH\""
 echo "OK: restore rehearsal passed ($MODE mode)"
+# Machine-readable summary (D-150). dump_s is 0 in artifact modes — the dump
+# already exists; what those modes measure is restore + verify.
+echo "TIMING mode=$MODE dump_s=$((T_DUMPED - T0)) restore_s=$((T_RESTORED - T_DUMPED)) verify_s=$((T_VERIFIED - T_RESTORED)) total_s=$((T_VERIFIED - T0)) dump_bytes=$DUMP_BYTES"

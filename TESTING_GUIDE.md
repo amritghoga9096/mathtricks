@@ -69,6 +69,8 @@ new test fails, restore it.** A test that never fails proves nothing.
 | `tests/test_admin_mfa_gate.py` | admin login gate honours `REQUIRE_ADMIN_MFA` (D-141) |
 | `tests/test_admin_mfa_page.py` | `/admin/mfa` enrolment UI (D-142) |
 | `tests/test_lockout_recovery.py` | lockout has an exit (D-127) |
+| `tests/test_lockout_backoff.py` | lockout escalates and the owner is notified once (D-147) |
+| `tests/test_site_account_pages.py` | browser reset-request loop, no existence oracle (D-148) |
 | `tests/test_static_assets.py` | vendored assets, no CDN, no `unsafe-eval` (D-093) |
 | `tests/test_csp_posture.py` | CSP posture pinned: script-src, inline rules (D-142 follow-up) |
 | `tests/test_rls.py` | RLS + startup `BYPASSRLS` guard (D-087) |

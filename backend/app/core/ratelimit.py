@@ -7,6 +7,7 @@ SECURITY_GUIDELINES.md, Phase 18)."""
 import logging
 import threading
 import time
+from collections.abc import Callable
 
 from fastapi import HTTPException, Request
 
@@ -16,6 +17,16 @@ logger = logging.getLogger("app.ratelimit")
 
 _backend: str | None = None
 _lock = threading.Lock()
+
+# D-147: account-keyed backoff + owner notification.
+# The account budget (D-098) is a fixed window, so before this a determined
+# attacker could spend 5 attempts every minute on a victim's account forever —
+# a throttle with no escalating cost. Two additions, both keyed to the account:
+# each window that trips doubles the next one (capped), and the owner is told.
+LOCKOUT_LOCK_SECONDS = 86400  # escalation memory: one day, sliding on each trip
+BACKOFF_MAX_SHIFT = 3         # 60s -> 120 -> 240 -> 480, then the cap holds
+BACKOFF_MAX_WINDOW = 900      # never longer than 15 minutes, exit stays cheap
+NOTIFY_COOLDOWN_SECONDS = 14400  # at most one email per account per 4 hours
 
 
 class _MemoryStore:
@@ -36,6 +47,21 @@ class _MemoryStore:
             # opportunistic cleanup
             if len(self._hits) > 10_000:
                 self._hits = {k: v for k, v in self._hits.items() if now - v[1] < window_seconds}
+            return count
+
+    def peek(self, key: str, ttl_seconds: int) -> int:
+        """Count without writing — escalation state must not bump on a read.
+
+        `hit` is the wrong tool for the read half of backoff: it would
+        increment the lock counter on every request, so the window would
+        escalate because the *victim* kept trying rather than because the
+        attacker kept failing.
+        """
+        now = time.monotonic()
+        with self._lock:
+            count, start = self._hits.get(key, (0, now))
+            if now - start >= ttl_seconds:
+                return 0
             return count
 
 
@@ -83,6 +109,29 @@ def _hit(key: str, window_seconds: int) -> int:
     return _memory.hit(key, window_seconds)
 
 
+def _get_locks(key: str, ttl_seconds: int) -> int:
+    """How many windows this account has tripped recently (0 if none)."""
+    if _resolve_backend() == "redis":
+        try:
+            raw = redis_client.get(key)
+            return int(raw) if raw else 0
+        except Exception:  # noqa: BLE001 — a blip costs the escalation, not the throttle
+            return 0
+    return _memory.peek(key, ttl_seconds)
+
+
+def _bump_locks(key: str, ttl_seconds: int) -> int:
+    """Record one more trip. Sliding TTL: each bump extends the memory."""
+    if _resolve_backend() == "redis":
+        try:
+            count = redis_client.incr(key)
+            redis_client.expire(key, ttl_seconds)
+            return int(count)
+        except Exception:  # noqa: BLE001 — fall back to memory for this bump
+            pass
+    return _memory.hit(key, ttl_seconds)
+
+
 def rate_limit(
     request: Request,
     bucket: str,
@@ -90,6 +139,7 @@ def rate_limit(
     window_seconds: int,
     *,
     subject: str | None = None,
+    on_account_lockout: "Callable[[str], None] | None" = None,
 ) -> None:
     """Count a hit for this IP, and optionally for this account too.
 
@@ -101,23 +151,63 @@ def rate_limit(
     With `subject` set, the same call also counts against that account, so
     hammering one account from fifty IPs is limited too — and the per-IP budget
     no longer has to be tight enough to be weaponised.
+
+    **D-147, two account-keyed additions:**
+
+    - *Backoff.* Every window that trips doubles the account's next window
+      (`2**locks`, capped at `BACKOFF_MAX_WINDOW`). Before this the cost of
+      hammering an account was flat — 5 attempts every minute, forever. The
+      escalation memory lives one day (`LOCKOUT_LOCK_SECONDS`), sliding, and a
+      verified password reset clears it with everything else (`clear` matches
+      the `:acct:` suffix, so the D-127 exit covers the longer windows too).
+    - *Notification.* On the first trip of a window, `on_account_lockout`
+      (if provided) is called with the subject. The hook is injected rather
+      than imported: core must not know about the email outbox, and a failing
+      notifier must never turn a lockout into a 500 — the raise below happens
+      either way.
     """
     ip = request.client.host if request and request.client else "unknown"
     # When an account is being acted on, the *account* is the tight limit and
     # the IP is a loose backstop. Keeping the IP at the same tight number is
     # exactly the lockout weapon: one attacker address burns the budget that
     # belongs to a victim who is not even making the requests.
-    checks = [(f"rl:{bucket}:{ip}", limit * 4 if subject else limit)]
+    norm = subject.strip().lower() if subject else None
+    # (key, limit, window) — the account entry carries the escalated window.
+    checks: list[tuple[str, int, int]] = [
+        (f"rl:{bucket}:{ip}", limit * 4 if subject else limit, window_seconds)
+    ]
+    lock_key = None
     if subject:
-        checks.append((f"rl:{bucket}:acct:{subject.strip().lower()}", limit))
+        lock_key = f"rl:{bucket}:lock:acct:{norm}"
+        locks = _get_locks(lock_key, LOCKOUT_LOCK_SECONDS)
+        effective = min(window_seconds * (2 ** min(locks, BACKOFF_MAX_SHIFT)), BACKOFF_MAX_WINDOW)
+        checks.append((f"rl:{bucket}:acct:{norm}", limit, effective))
 
-    for key, key_limit in checks:
-        if _hit(key, window_seconds) > key_limit:
-            raise HTTPException(
-                status_code=429,
-                detail="Too many requests. Please try again later.",
-                headers={"Retry-After": str(window_seconds)},
-            )
+    for key, key_limit, window in checks:
+        count = _hit(key, window)
+        if count <= key_limit:
+            continue
+        if lock_key is not None and key.endswith(f":acct:{norm}"):
+            if count == key_limit + 1:
+                # First trip of this window: make the next one longer, and
+                # tell the owner — once per cooldown, and only on the way
+                # *into* the lockout, not on every request inside it.
+                _bump_locks(lock_key, LOCKOUT_LOCK_SECONDS)
+                notified = _hit(
+                    f"rl:{bucket}:notified:acct:{norm}", NOTIFY_COOLDOWN_SECONDS
+                )
+                if notified == 1 and on_account_lockout is not None:
+                    try:
+                        on_account_lockout(subject)
+                    except Exception:  # noqa: BLE001 — a broken notifier must not eat the lockout
+                        logger.warning(
+                            "lockout notification could not be queued", exc_info=True
+                        )
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests. Please try again later.",
+            headers={"Retry-After": str(window)},
+        )
 
 
 async def _subject_from_request(request: Request, field: str) -> str | None:
@@ -213,7 +303,13 @@ def _redis_subject_keys(subject: str, bucket: str | None):
     """
     known = [bucket] if bucket else ["auth_login", "admin_ui_login", "auth_mfa"]
     for name in known:
-        yield f"rl:{name}:acct:{subject.strip().lower()}"
+        norm = subject.strip().lower()
+        # Every account-keyed shape, not just the counter: D-143's lesson was
+        # that a reset hook must target the stores the code actually reads,
+        # and D-147 added two more of them (escalation + notification cooldown).
+        yield f"rl:{name}:acct:{norm}"
+        yield f"rl:{name}:lock:acct:{norm}"
+        yield f"rl:{name}:notified:acct:{norm}"
 
 
 def rate_limit_dependency(
@@ -222,12 +318,17 @@ def rate_limit_dependency(
     window_seconds: int = 60,
     *,
     subject_field: str | None = None,
+    on_account_lockout: "Callable[[str], None] | None" = None,
 ):
     """FastAPI dependency factory: Depends(rate_limit_dependency('login', 5)).
 
     `subject_field` names the JSON body key whose value is the account being
     acted on (e.g. `email`), so the limit applies per account as well as per IP.
     The body is read without consuming it.
+
+    `on_account_lockout` (D-147) is called with that subject the first time its
+    budget trips in a window — the routes pass the outbox notifier, keeping
+    core free of the email modules.
     """
 
     async def _dep(request: Request) -> None:
@@ -247,7 +348,14 @@ def rate_limit_dependency(
                     exc_info=True,
                 )
                 subject = None
-        rate_limit(request, bucket, limit, window_seconds, subject=subject)
+        rate_limit(
+            request,
+            bucket,
+            limit,
+            window_seconds,
+            subject=subject,
+            on_account_lockout=on_account_lockout,
+        )
 
     return _dep
 

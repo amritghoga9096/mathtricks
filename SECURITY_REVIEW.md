@@ -304,15 +304,19 @@ would close it, so the next person can check rather than trust.
 | 2. `unsafe-eval` / CDN `script-src` | D-093 (vendored assets) + the CSP-build Alpine | `tests/test_static_assets.py` asserts `'unsafe-eval' not in CSP`, `script-src == [" script-src 'self'"]` and no CDN origin; the vendored Alpine is the CSP build, so `new Function` is never needed |
 | 4. Require admin MFA (the code half) | D-141 (both doors) + D-142 (page) + D-144 (bootstrap) + D-145 (default) | field default is `True` (pinned by `test_the_setting_defaults_to_on`); with it on, a correct password routes to `/admin/mfa` on a pass that opens nothing else and dies on enrolment (`tests/test_admin_mfa_gate.py`, 6); API still `403` |
 | 3. Restore rehearsal | D-086 (script) + D-146 (schedule) | `scripts/restore_rehearsal.sh` **run end to end**: `rc=0`, row counts match, `RLS policies: 12, partial indexes: 3` travel inside the dump; `.github/workflows/restore-rehearsal.yml` runs it nightly, on demand, and on any change to `scripts/**` |
+| 1a. Lockout policy: escalating cost + owner notification | D-147 | backoff disabled → `tests/test_lockout_backoff.py` fails 3 (escalation, cap, cooldown); wiring removed → the email test fails; one email per trip per 4h asserted against the outbox, ghost accounts asserted to produce **zero** rows, a broken notifier asserted not to eat the 429; `identity_scope` allowlist now 18 sites / 8 modules with the reason in the D-147 section below |
 
 ### Still open — each with its closing artefact
 
-1. **Lockout *policy*** (per-account budget exists — D-098/D-126; CAPTCHA,
-   backoff, notifying the account owner do not). D-127 gave the owner an exit; a
-   determined attacker can still spend an account's budget. `CAPTCHA` is
-   additionally constrained by the no-third-party/CDN posture (D-093), so any
-   answer has to be self-hosted. `tests/test_login_lockout.py` states what is
-   and is not covered.
+1. **CAPTCHA — the remaining half of the lockout policy** (the buildable
+   half shipped as D-147: escalating backoff + owner notification, closed
+   above as 1a; the per-account budget is D-098/D-126 and the exit is D-127).
+   What is still missing is something a *human* passes and a script does not,
+   and `CAPTCHA` is constrained by the no-third-party/CDN posture (D-093):
+   any answer has to be self-hosted, and none is. Until that decision is
+   made, a determined attacker can still spend an account's budget — they
+   just pay more for it every window and the owner hears about it.
+   `tests/test_login_lockout.py` states what is and is not covered.
 2. **Third-party review before production.** This document is a self-review and
    cannot substitute for someone hostile reading the code. Worth stating plainly:
    six stale entries in this very section is evidence for why.
@@ -876,3 +880,53 @@ population was identity resolution, which is what `identity_scope` covers.
 **§5 item 1 stays qualified**: it is closed for the schema posture, and it is now
 known that enforcing that posture opened an availability defect the same
 module's docstring had already imagined a (non-existent) remedy for.
+
+### D-147 — escalating lockout cost and owner notification (security control, **found and fixed**)
+
+The §5 "lockout policy" item in the only shape D-093 allows. Full decision
+record in `PROJECT_DECISIONS.md`; the security-relevant details:
+
+- **Escalating cost.** Each tripped window doubles the account's next one
+  (60→120→240→480, clamped at 900s, remembered a sliding day). The state is
+  read with `_MemoryStore.peek`, never `hit` — a read that increments would
+  make the window escalate because the *victim* kept trying. `Retry-After`
+  reports the tripped key's window, so the client is told the truth. The
+  D-127 exit clears it: the memory path matches the `:acct:` suffix and
+  `_redis_subject_keys` yields the lock and cooldown shapes (D-143's rule —
+  a reset hook must target the stores the code actually reads).
+- **Owner notification, with three failure modes priced in.** (a) The
+  throttle must not become a *relay*: ghost accounts are throttled on
+  purpose but never emailed, so an attacker cannot mint one message per
+  window to any address they name. (b) The lookup runs inside
+  `identity_scope`, same as the login lookups it serves — outside it the
+  tenant policies hide the row in production and the feature dies silently
+  while every test stays green (this is the reason recorded for the guard
+  below). (c) The hook is injected and wrapped: core does not import the
+  email modules, and a failing notifier costs one email, never the 429.
+- **Guard growth, stated because the guard demands it.** The
+  `identity_scope` allowlist (`tests/test_login_under_rls.py::
+  test_the_identity_exemption_is_confined_to_identity_resolution`) goes
+  from 17 to 18 sites and from 7 to 8 modules:
+  `modules/auth/lockout_notify.py`. It belongs with the logins: it answers
+  "which tenant may this address be read in" before any tenant is bound,
+  for the same reason `auth/service.py` does.
+
+Discrimination, all probes restored from file copies: escalation disabled →
+`test_tripped_window_escalates_the_next_one`, `test_escalation_is_capped`
+and `test_notification_fires_once_per_cooldown` fail; the
+`on_account_lockout` wiring removed → `test_failed_logins_email_the_owner_once`
+fails; the `/forgot-password` GET removed → the page test fails.
+
+### D-148 — no browser page could ask for a reset link (functional gap, **found and fixed**)
+
+Found while writing D-147's email: the notification tells the owner to reset
+their password, but requesting that link was API-only — so the documented
+exit (D-127) and the new notification both dead-ended for anyone without
+`curl`. `GET/POST /forgot-password` closes the loop with the existing reset
+form. It shares the `auth_forgot` bucket with the API (one budget, not
+two), answers byte-identically for known and unknown addresses (the test
+compares `r.text`), and validates syntax only through the API's own
+`ForgotPasswordIn`. Full record in `PROJECT_DECISIONS.md`, including the
+`/login` and `/register` 404s found alongside and why they are recorded
+rather than fixed here.
+

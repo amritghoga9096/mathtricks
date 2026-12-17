@@ -15,6 +15,7 @@ from app.modules.auth.deps import (
     require_privileged,
     user_out,
 )
+from app.modules.auth.lockout_notify import queue_lockout_email
 from app.modules.auth.schemas import (
     AdminLoginIn,
     ForgotPasswordIn,
@@ -38,7 +39,11 @@ router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 # weapon: five wrong passwords for someone else's address and they could not
 # sign in with the right one.
 login_limiter = rate_limit_dependency(
-    "auth_login", limit=5, window_seconds=60, subject_field="email"
+    "auth_login",
+    limit=5,
+    window_seconds=60,
+    subject_field="email",
+    on_account_lockout=queue_lockout_email,  # D-147
 )
 register_limiter = rate_limit_dependency("auth_register", limit=5, window_seconds=3600)
 forgot_limiter = rate_limit_dependency("auth_forgot", limit=3, window_seconds=300)

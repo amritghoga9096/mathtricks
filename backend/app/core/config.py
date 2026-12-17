@@ -34,7 +34,11 @@ class Settings(BaseSettings):
     public_site_url: str = "http://localhost:8000"
     # Phase 15 (D-061): where the public contact form delivers messages.
     contact_inbox: str = "hello@mathtricks.local"
-    require_admin_mfa: bool = False  # flip to True once admins are enrolled
+    # D-145: secure by default. An admin who has not enrolled cannot sign in
+    # to the admin surface at all; the login answers a correct password with
+    # the D-144 enrolment pass and /admin/mfa, so a fresh install bootstraps
+    # instead of deadlocking. Set REQUIRE_ADMIN_MFA=false to run without it.
+    require_admin_mfa: bool = True
     google_client_ids: str = ""  # comma-separated OAuth client IDs (empty = google login not configured)
 
     # --- Email ---

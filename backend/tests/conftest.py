@@ -18,6 +18,11 @@ os.environ.setdefault("ENVIRONMENT", "local")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-for-local-tests-only")
 os.environ.setdefault("EMAIL_BACKEND", "log")
 os.environ.setdefault("GOOGLE_CLIENT_IDS", "")
+# D-145: the field default is True (pinned in test_admin_mfa_gate). The suite
+# runs with it off so the ordinary fixtures are not all forced through MFA;
+# the tests that care about the policy turn it on explicitly, which is the
+# only way to tell "the policy holds" from "the suite happens to allow it".
+os.environ.setdefault("REQUIRE_ADMIN_MFA", "false")
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 

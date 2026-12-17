@@ -8,7 +8,11 @@ from sqlalchemy import select
 from app.core.exceptions import AppError
 from app.db.models.user import User
 from app.db.session import SessionLocal
-from app.modules.admin.sessions import ADMIN_COOKIE_NAME, resolve_admin_session
+from app.modules.admin.sessions import (
+    ADMIN_COOKIE_NAME,
+    resolve_admin_session,
+    resolve_enrol_session,
+)
 from app.modules.auth import repositories as repo
 
 
@@ -22,6 +26,12 @@ def _login_redirect() -> AppError:
 
 
 def get_admin_user(request: Request) -> User:
+    """Full admin session only (typ=admin_web).
+
+    The enrolment pass (D-144) deliberately does *not* satisfy this: it is
+    accepted by `get_enrol_user`, which only the enrolment routes use, so
+    every other admin page refuses the pass by construction.
+    """
     cookie = request.cookies.get(ADMIN_COOKIE_NAME)
     if not cookie:
         raise _login_redirect()
@@ -29,6 +39,26 @@ def get_admin_user(request: Request) -> User:
         return resolve_admin_session(cookie)
     except AppError:
         # Invalid/expired/revoked session → back to the login form.
+        raise _login_redirect() from None
+
+
+def get_enrol_user(request: Request) -> User:
+    """Who may see the enrolment page: a full session, or the enrolment pass.
+
+    D-144. With `REQUIRE_ADMIN_MFA` on and the account not enrolled, the login
+    has already verified the password and refused a full session; this is the
+    one door that pass opens. A full session also qualifies, because an
+    enrolled admin reaches the same page to turn the factor off.
+    """
+    cookie = request.cookies.get(ADMIN_COOKIE_NAME)
+    if not cookie:
+        raise _login_redirect()
+    try:
+        try:
+            return resolve_admin_session(cookie)
+        except AppError:
+            return resolve_enrol_session(cookie)
+    except AppError:
         raise _login_redirect() from None
 
 

@@ -5245,3 +5245,103 @@ revert the pin and the guard fails exactly when Redis is reachable. Full suite
 re-resolved the backend, and the next resolution found the same reachable
 Redis. Extends TESTING_GUIDE principle 4: proving the detector sees is not
 enough; prove it is looking at the right object.
+
+---
+
+## D-144 — with `REQUIRE_ADMIN_MFA` on, a correct password could not reach the enrolment page (fixed)
+
+**Severity: high (functional deadlock in the control D-141 built).**
+
+D-141 made the admin UI refuse an un-enrolled admin when the setting is on —
+correctly: no session, no dashboard. But the refusal page's advice ("sign in
+to the app, open Two-factor in the admin sidebar") was **impossible to follow**:
+the admin sidebar *is* the session the refusal withholds, and the app login
+issues JWTs, not the admin cookie. The enrolment page (`/admin/mfa`, D-142)
+sits behind that same session. So with the setting on:
+
+```
+correct password -> refusal page -> /admin/mfa requires a session -> login again
+                 -> refusal page ... (loop)
+```
+
+A fresh install could never enrol anyone. The control was a **deadlock, not a
+control** — and the documented workaround (turn the setting off, enrol, turn it
+on) is exactly the kind of out-of-band step that gets skipped in production.
+
+**Fixed** with an **enrolment pass**: when the password and the admin-role check
+pass but the account has not enrolled, the login issues a second credential
+(`typ=admin_enrol`, 30 minutes, same revocable family machinery) and redirects
+to `/admin/mfa`. Narrow by construction:
+
+- `get_admin_user` decodes `admin_web` **only** — every other admin page
+  refuses the pass without knowing it exists (default-deny, not a path
+  allowlist);
+- `get_enrol_user` (the enrolment routes only) accepts a full session *or* the
+  pass;
+- `resolve_enrol_session` **kills the pass the moment the account enrolls** —
+  it exists for one condition and must not outlive it, or a 30-minute
+  password-only credential would keep working on an account that has since
+  proven the second factor;
+- the API login still answers `403 mfa_required` (unchanged — D-141's other
+  door stays shut; the web is where enrolment happens).
+
+Audit: a distinct `admin_ui_enrol_login` action, so "who bootstrapped, when"
+is one query, not a filter on `after`.
+
+**Tests** (`tests/test_admin_mfa_gate.py`, 6): the login routes to `/admin/mfa`
+and the pass opens it; the pass does **not** open `/admin/`, `/admin/users` or
+`/admin/audit`; the pass dies after enrolment; the API still refuses; the
+enrolled-admin challenge is unchanged; the setting's default is pinned.
+Discrimination: putting the mfa routes back on `get_admin_user` fails exactly
+the two bootstrap tests.
+
+---
+
+## D-145 — `require_admin_mfa` now defaults to True (secure by default)
+
+The last open item of `SECURITY_REVIEW.md` §5 that was a code decision. The
+default was `False` with a comment "flip to True once admins are enrolled" —
+which never happens on its own, and every fresh deployment inherited the weak
+posture silently.
+
+Now: `require_admin_mfa: bool = True`, `.env.example` says `true`, and the
+bootstrap that makes it safe is D-144 — a correct password lands the operator
+on `/admin/mfa` instead of a locked door. Opting out is a deployment decision
+(`REQUIRE_ADMIN_MFA=false`), not the default.
+
+**The suite runs with it off** (`conftest` `setdefault`): the ordinary fixtures
+are not all forced through MFA, and the tests that care turn the policy on
+explicitly — the only way to tell "the policy holds" from "the suite happens to
+allow it". The default itself is pinned at the pydantic field
+(`Settings.model_fields["require_admin_mfa"].default is True`), because flipping
+it back would otherwise be invisible everywhere except the next fresh
+deployment — which is exactly where it would matter.
+
+Discrimination: set the field default to `False` → `test_the_setting_defaults_to_on`
+fails, and it is the only test that does.
+
+---
+
+## D-146 — the restore rehearsal now runs itself (scheduled CI)
+
+`BACKUP_AND_RECOVERY.md` §7 listed "no automated restore verification in CI"
+as the first missing thing: the rehearsal (D-086) was a script a human runs,
+and "a restore script with no schedule never runs" is the doc's own line.
+
+`.github/workflows/restore-rehearsal.yml`:
+
+- **nightly** (03:17 UTC — off the hour, so a queued run cannot pile onto :00),
+- **on demand** (`workflow_dispatch`),
+- **on any change** to `scripts/**` or the workflow itself — an edit nobody
+  exercised cannot sit behind a green badge.
+
+It migrates a fresh `postgres:18` database, then runs the script **inside the
+`postgres:18` image** (`docker run --network host`). That last detail is the
+one that makes it work rather than look like it works: the runner's bundled
+`pg_dump` is version 16 and **refuses** to dump from an 18 server — a "simple
+cron" that had never actually passed would have been discovered at the worst
+possible moment.
+
+Still open and now stated precisely in the doc: this reheases dump → restore →
+schema against a database *the workflow* created; wiring last night's
+production dump in next is a schedule, not a gap in the script.

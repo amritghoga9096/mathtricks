@@ -17,17 +17,11 @@
       <div class="mb-4 rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{{ error }}</div>
     {% endif %}
 
-    {% if mfa_required and mfa_not_enrolled %}
-    {# Enrolment is enforced (REQUIRE_ADMIN_MFA) but this account has not done
-       it. A code box here could never succeed, so it is not shown. #}
-    <div class="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-      This account must enable multi-factor authentication before it can sign in.
-      Sign in to the app with your usual password, open
-      <span class="font-medium">Two-factor</span> in the admin sidebar, and enrol
-      this account &mdash; this page will then ask for a code.
-    </div>
-    <a href="/admin/login" class="mt-4 block w-full rounded border border-slate-300 px-4 py-2 text-center font-medium text-slate-700">Back</a>
-    {% elif mfa_required %}
+    {# D-144: the required-but-not-enrolled case no longer renders here —
+       the login issues a narrow enrolment pass and sends the operator
+       straight to /admin/mfa, because this page used to be a dead end with
+       advice (find the sidebar) that no session could act on. #}
+    {% if mfa_required %}
     <form method="post" action="/admin/login" class="space-y-4">
       <input type="hidden" name="mfa_token" value="{{ mfa_token }}">
       <input type="hidden" name="email" value="{{ email }}">

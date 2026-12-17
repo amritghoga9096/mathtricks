@@ -34,11 +34,13 @@ from app.modules.admin.deps import (
     admin_scope,
     csrf_origin_check,
     get_admin_user,
+    get_enrol_user,
     require_admin_permission,
 )
 from app.modules.admin.scope import visible_user_ids
 from app.modules.admin.sessions import (
     ADMIN_COOKIE_NAME,
+    issue_admin_enrol_session,
     issue_admin_session,
     revoke_admin_session,
 )
@@ -135,6 +137,7 @@ def login_submit(
 ):
     ctx = get_request_context(request)
     password = password or ""
+    enrol = False  # set only on the D-144 bootstrap branch below
     try:
         # D-140: this handler is the admin *UI* login, and it is a separate
         # implementation from `auth.service.admin_login` -- so it needs its own
@@ -175,37 +178,45 @@ def login_submit(
                 # (`auth.service.admin_login`) and by nothing else -- toggling
                 # the setting closed the API door and left this one open, which
                 # is the check being config-dependent inside a single surface.
-                if user.mfa_enabled or get_settings().require_admin_mfa:
+                if user.mfa_enabled:
+                    # Second step of a normal sign-in: the account has a
+                    # factor, so challenge it. Keyed on enrollment rather than
+                    # on the setting, because a pending token for an account
+                    # with no secret is a code box that can never succeed.
                     return _page(
                         request,
                         "login.html",
                         {
                             "error": None,
                             "mfa_required": True,
-                            # A pending token for an account with no secret would
-                            # be a code box that can never succeed. The gate above
-                            # is "enrolled OR required", so this is exactly the
-                            # required-but-not-enrolled case: the sign-in is
-                            # refused and the operator is told why.
-                            "mfa_token": (
-                                create_mfa_pending_token(str(user.id))
-                                if user.mfa_enabled
-                                else None
-                            ),
+                            "mfa_token": create_mfa_pending_token(str(user.id)),
                             "email": email,
-                            "mfa_not_enrolled": not user.mfa_enabled,
                         },
                         status=200,
                     )
-                cookie_value, family_id = issue_admin_session(user)
+                enrol = False
+                if get_settings().require_admin_mfa:
+                    # D-144: the password is proved and the factor does not
+                    # exist yet. D-141 keeps the *full* session refused -- but
+                    # a correct password has to reach `/admin/mfa`, or a fresh
+                    # install with the setting on can never enrol anyone and
+                    # the control is a deadlock rather than a control. This
+                    # pass satisfies `get_enrol_user` and nothing else: every
+                    # other admin page decodes `admin_web` only, and the pass
+                    # dies the moment the account enrolls.
+                    cookie_value, family_id = issue_admin_enrol_session(user)
+                    enrol = True
+                else:
+                    cookie_value, family_id = issue_admin_session(user)
 
         write_audit(
-            action="admin_ui_login",
+            action="admin_ui_enrol_login" if enrol else "admin_ui_login",
             actor_user_id=str(user.id),
             actor_ip=ctx.ip,
             request_id=ctx.request_id,
+            after={"scope": "enrol"} if enrol else None,
         )
-        resp = _redirect("/admin/")
+        resp = _redirect("/admin/mfa" if enrol else "/admin/")
         resp.set_cookie(**_admin_cookie(cookie_value))
         return resp
     except AppError as exc:
@@ -243,7 +254,7 @@ MFA_TEMPLATE = "mfa.html"
 
 
 @router.get("/admin/mfa")
-def mfa_page(request: Request, user: User = Depends(get_admin_user)):
+def mfa_page(request: Request, user: User = Depends(get_enrol_user)):
     """Enrol *this* account's second factor.
 
     The API has had `/admin/mfa/{setup,enable,disable}` since Phase 4 and the UI
@@ -267,7 +278,7 @@ def mfa_page(request: Request, user: User = Depends(get_admin_user)):
 
 
 @router.post("/admin/mfa/setup", dependencies=[Depends(csrf_origin_check)])
-def mfa_page_setup(request: Request, user: User = Depends(get_admin_user)):
+def mfa_page_setup(request: Request, user: User = Depends(get_enrol_user)):
     """Mint a pending secret and show it once, with the otpauth URI."""
     db = SessionLocal()
     try:
@@ -336,7 +347,7 @@ def _mfa_render(request: Request, user: User, error: str | None, status: int):
 def mfa_page_enable(
     request: Request,
     code: str = Form(default=""),
-    user: User = Depends(get_admin_user),
+    user: User = Depends(get_enrol_user),
 ):
     db = SessionLocal()
     try:
@@ -358,7 +369,7 @@ def mfa_page_enable(
 def mfa_page_disable(
     request: Request,
     code: str = Form(default=""),
-    user: User = Depends(get_admin_user),
+    user: User = Depends(get_enrol_user),
 ):
     db = SessionLocal()
     try:

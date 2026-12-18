@@ -142,32 +142,31 @@ class MathTricksApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return BlocProvider<ThemeCubit>.value(
-      value: theme,
-      child: AppScope(
-        api: api,
-        db: db,
-        tokens: tokens,
-        auth: auth,
-        engine: engine,
-        content: content,
-        practice: practice,
-        rewards: rewards,
-        tenantChanges: tenantChanges,
-        // Account pages (reset/verify) are served by the same backend origin.
-        publicSiteUrl: const String.fromEnvironment(
-          'PUBLIC_SITE_URL',
-          defaultValue: 'http://localhost:8000',
-        ),
-        child: BlocBuilder<ThemeCubit, ThemeMode>(
-          builder: (context, themeMode) => MaterialApp.router(
-            title: 'MathTricks',
-            debugShowCheckedModeBanner: false,
-            theme: AppTheme.light(),
-            darkTheme: AppTheme.dark(),
-            themeMode: themeMode,
-            routerConfig: router,
-          ),
+    return AppScope(
+      theme: theme,
+      api: api,
+      db: db,
+      tokens: tokens,
+      auth: auth,
+      engine: engine,
+      content: content,
+      practice: practice,
+      rewards: rewards,
+      tenantChanges: tenantChanges,
+      // Account pages (reset/verify) are served by the same backend origin.
+      publicSiteUrl: const String.fromEnvironment(
+        'PUBLIC_SITE_URL',
+        defaultValue: 'http://localhost:8000',
+      ),
+      child: BlocBuilder<ThemeCubit, ThemeMode>(
+        bloc: theme,
+        builder: (context, themeMode) => MaterialApp.router(
+          title: 'MathTricks',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
+          themeMode: themeMode,
+          routerConfig: router,
         ),
       ),
     );

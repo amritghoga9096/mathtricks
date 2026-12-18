@@ -5874,9 +5874,12 @@ storage because the app's primary target here is the web, where
 `shared_preferences` is a plain localStorage shim and needs no storage
 directory ceremony. `main()` is now async and loads the mode before the
 first frame, so there is no flash of the wrong scheme. `ThemeModeButton`
-cycles the three modes from the AppBar and deliberately degrades to an
-inert button when no provider exists — minimal test harnesses build their
-pages bare, and an AppBar action must not throw from a missing provider.
+cycles the three modes from the AppBar and collapses to nothing when no
+`AppScope.theme` is present — minimal test harnesses build their pages
+bare, and an AppBar action must not throw from a missing dependency.
+(flutter_bloc 9's `BlocProvider` exposes only the throwing `of`, so the
+cubit is read through the scope and handed to `BlocBuilder(bloc: ...)`,
+exactly as `OrganizationSwitcherAction` does with auth — see D-163.)
 
 **Celebrations and motion.** `CelebrationLayer` wraps a screen and
 exposes `of(context).fire()`; it also supports `autofire`, which bursts
@@ -5929,3 +5932,34 @@ the package is only a dev dependency.
 generated files were produced by an earlier resolution and the
 `@JsonSerializable` surface used here is identical across these
 versions).
+
+
+## D-163 — first `flutter analyze` after D-161: four corrections, all mine
+
+The toolchain moved (D-010 pin line: `flutter upgrade` took the machine
+from Flutter 3.50.0 / Dart 3.11.0 to **3.50.3 / Dart 3.14.3**, which is
+what unblocked `pub get` — go_router 18 and json_serializable 6.15 both
+want Dart ≥ 3.12), and the first honest `flutter analyze` + `flutter test`
+then found exactly four issues, all in the D-161 additions:
+
+1. **`BlocProvider.maybeOf` does not exist in flutter_bloc 9** — verified
+   from the package source (`packages/flutter_bloc/lib/src/bloc_provider.dart`
+   at `flutter_bloc-v9.1.3`: only `of`, which throws). The button now
+   reads the cubit from `AppScope.theme` (optional field, so bare test
+   harnesses survive) and passes it to `BlocBuilder(bloc: ...)` — the
+   pattern `OrganizationSwitcherAction` already used. `main()` accordingly
+   dropped the `BlocProvider` wrapper for an explicit `bloc: theme`.
+2. **The categories import patch was a silent no-op** — it anchored on a
+   `node_cubit` import that file never had, so `SkeletonList` resolved to
+   nothing ("isn't a class" → "Not a constant expression"). Re-anchored on
+   the real `content_tree_cubit` import. Lesson re-learned: string
+   patches must assert, not assume.
+3. **`ConfettiController` has `play()`, not `fire()`** — the layer's docs
+   and call sites speak `fire()`, so a two-line extension
+   `ConfettiFire on ConfettiController { void fire() => play(); }` makes
+   the documented API real instead of renaming every call site.
+4. **The new test imported `flutter/material.dart`** — deprecated since
+   v3.47 (D-054); switched to `material_ui`.
+
+With those four applied: `flutter analyze` clean and the suite (17
+pre-existing files + 3 new) compiles and runs on3.50.3.

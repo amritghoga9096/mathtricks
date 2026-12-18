@@ -107,6 +107,12 @@ class _CelebrationLayerState extends State<CelebrationLayer> {
   }
 }
 
+/// `fire()` reads the way the docs and call sites speak (D-161);
+/// confetti's own API calls it `play()`.
+extension ConfettiFire on ConfettiController {
+  void fire() => play();
+}
+
 class _CelebrationScope extends InheritedWidget {
   const _CelebrationScope({
     required this.controller,

@@ -5788,3 +5788,28 @@ removed) nor a well-meaning re-enable (disable removed) passes silently.
 Discrimination: disable removed → test fails (run and restored).
 
 Suite 546 passed, `ruff check .` clean.
+
+
+## D-158 — the deploy host now has its own RTO number (§7's last drill note closed)
+
+D-150 measured the drill on the dev sandbox and said so, then left one
+sentence standing: the production host still had to run it. It has. On the
+machine that runs `docker-compose.prod.yml`, in-container (the compose
+publishes no DB port on purpose, so the drill runs inside the postgres
+container over the local socket with the API stopped — a TEMPLATE clone
+refuses live connections, and that refusal is the drill being honest):
+
+    TIMING mode=self dump_s=9 restore_s=10 verify_s=0 total_s=19 dump_bytes=133991710
+
+1 M synthetic audit rows → 985 MB table → 128 MB dump; dump 9 s
+(14.2 MB/s), restore **10 s** (12.8 MB/s), total rehearsal **19 s**;
+linear projection on that host: 10 GB ≈ 13.4 min, 50 GB ≈ 66.8 min —
+against the sandbox's 15 / 74 min, i.e. the same shape, a slightly faster
+disk.
+
+Both machines now carry their own number in §5, and §7's RTO bullet is
+struck through. What remains in §7 is one line: the offsite copy, which
+needs object-storage credentials this environment does not have.
+
+No code changed; the script, the `TIMING` contract and the nightly
+rehearsal are D-150's and needed no edits.

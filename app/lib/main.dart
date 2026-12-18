@@ -1,8 +1,11 @@
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:mathtricks_app/app/di/app_scope.dart';
 import 'package:mathtricks_app/app/router/app_router.dart';
 import 'package:mathtricks_app/app/theme/app_theme.dart';
+import 'package:mathtricks_app/app/theme/theme_cubit.dart';
 import 'package:mathtricks_app/core/database/app_database.dart';
 import 'package:mathtricks_app/core/events/tenant_change_bus.dart';
 import 'package:mathtricks_app/core/network/api_client.dart';
@@ -20,8 +23,13 @@ import 'package:mathtricks_app/features/rewards/domain/rewards_repository.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:go_router/go_router.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Theme mode (D-161) — loaded before the first frame so there is no
+  // flash of the wrong scheme.
+  final prefs = await SharedPreferences.getInstance();
+  final theme = ThemeCubit(prefs);
 
   // Tokens live in platform secure storage only (OFFLINE_SYNC §2).
   final tokens = TokenStorage();
@@ -83,6 +91,7 @@ void main() {
   engine.drain(); // opportunistic first sync (backs off when offline)
 
   runApp(MathTricksApp(
+    theme: theme,
     api: api,
     db: db,
     tokens: tokens,
@@ -109,6 +118,7 @@ class MathTricksApp extends StatelessWidget {
     required this.rewards,
     required this.tenantChanges,
     required this.router,
+    required this.theme,
   });
 
   final ApiClient api;
@@ -126,30 +136,39 @@ class MathTricksApp extends StatelessWidget {
 
   final GoRouter router;
 
+  /// Theme mode holder (D-161) — scoped above the router so every page,
+  /// auth surfaces included, can read and cycle it.
+  final ThemeCubit theme;
+
   @override
   Widget build(BuildContext context) {
-    return AppScope(
-      api: api,
-      db: db,
-      tokens: tokens,
-      auth: auth,
-      engine: engine,
-      content: content,
-      practice: practice,
-      rewards: rewards,
-      tenantChanges: tenantChanges,
-      // Account pages (reset/verify) are served by the same backend origin.
-      publicSiteUrl: const String.fromEnvironment(
-        'PUBLIC_SITE_URL',
-        defaultValue: 'http://localhost:8000',
-      ),
-      child: MaterialApp.router(
-        title: 'MathTricks',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.light(),
-        darkTheme: AppTheme.dark(),
-        themeMode: ThemeMode.system,
-        routerConfig: router,
+    return BlocProvider<ThemeCubit>.value(
+      value: theme,
+      child: AppScope(
+        api: api,
+        db: db,
+        tokens: tokens,
+        auth: auth,
+        engine: engine,
+        content: content,
+        practice: practice,
+        rewards: rewards,
+        tenantChanges: tenantChanges,
+        // Account pages (reset/verify) are served by the same backend origin.
+        publicSiteUrl: const String.fromEnvironment(
+          'PUBLIC_SITE_URL',
+          defaultValue: 'http://localhost:8000',
+        ),
+        child: BlocBuilder<ThemeCubit, ThemeMode>(
+          builder: (context, themeMode) => MaterialApp.router(
+            title: 'MathTricks',
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.light(),
+            darkTheme: AppTheme.dark(),
+            themeMode: themeMode,
+            routerConfig: router,
+          ),
+        ),
       ),
     );
   }

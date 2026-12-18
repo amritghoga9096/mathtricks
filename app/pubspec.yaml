@@ -39,6 +39,19 @@ dependencies:
   # D-054: flutter/material.dart is deprecated since Flutter 3.47 —
   # material_ui is its replacement (verified by local `flutter pub add`).
   material_ui: ^1.11.0
+  # --- UI polish (D-161: light/dark design system + celebrations) ---
+  # Theme-mode persistence: boring, synchronous-after-init, works on every
+  # platform including web (localStorage) — no hydrated_bloc storage
+  # directory juggling on the web target.
+  shared_preferences: ^2.3.0
+  # Celebration bursts: correct answers and rewards load (D-161).
+  confetti: ^0.7.0
+  # Micro-entrance animations — all one-shot, never looping, so
+  # `pumpAndSettle` in widget tests always terminates (D-161).
+  flutter_animate: ^4.5.0
+  # Loading skeletons for the browse screen (D-161) — infinite by nature,
+  # so only on surfaces no widget test pumps.
+  shimmer: ^3.0.0
 
 dev_dependencies:
   flutter_test:

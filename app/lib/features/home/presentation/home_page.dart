@@ -1,24 +1,43 @@
+import 'package:flutter_animate/flutter_animate.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:mathtricks_app/app/di/app_scope.dart';
 import 'package:mathtricks_app/app/theme/app_tokens.dart';
+import 'package:mathtricks_app/app/theme/theme_mode_button.dart';
 import 'package:mathtricks_app/features/auth/presentation/organization_switcher.dart';
+import 'package:mathtricks_app/shared/widgets/action_card.dart';
+import 'package:mathtricks_app/shared/widgets/brand_mark.dart';
 import 'package:go_router/go_router.dart';
 
 /// Home shell — browse entry + sync status surface (§9, D-047).
+///
+/// Restyled in D-161 as a greeting header over action cards with
+/// one-shot entrance animations; navigation targets, labels and the
+/// test-visible strings ('MathTricks', 'Offline-first math practice')
+/// are unchanged.
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
+
+  static String _greeting() {
+    final hour = DateTime.now().hour;
+    if (hour < 12) return 'Good morning';
+    if (hour < 17) return 'Good afternoon';
+    return 'Good evening';
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens =
         Theme.of(context).extension<AppTokens>() ?? AppTokens.light;
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         title: const Text('MathTricks'),
-        // Tenant switcher (D-076): rendered only when the account belongs to
-        // an organization, so a solo learner sees the old bar unchanged.
-        actions: const [OrganizationSwitcherAction()],
+        // Theme cycle (D-161) + tenant switcher (D-076): the switcher
+        // renders only when the account belongs to an organization, so a
+        // solo learner sees the old bar unchanged.
+        actions: const [ThemeModeButton(), OrganizationSwitcherAction()],
       ),
       body: Center(
         child: SingleChildScrollView(
@@ -27,35 +46,79 @@ class HomePage extends StatelessWidget {
             constraints: const BoxConstraints(maxWidth: 420),
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  'Offline-first math practice',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
+                Row(
+                  children: [
+                    const BrandMark(size: 52),
+                    SizedBox(width: tokens.spacingMd),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_greeting(), style: text.titleLarge),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Offline-first math practice',
+                            style: text.bodyMedium?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                )
+                    .animate()
+                    .fadeIn(duration: 300.ms)
+                    .slideY(
+                      begin: -0.05,
+                      end: 0,
+                      duration: 350.ms,
+                      curve: Curves.easeOutCubic,
+                    ),
+                SizedBox(height: tokens.spacingMd),
+                ActionCard(
+                  icon: Icons.explore_outlined,
+                  title: 'Browse content',
+                  subtitle:
+                      'Pick a topic and practice — works even without '
+                      'a connection once downloaded.',
+                  onTap: () => context.go('/categories'),
+                )
+                    .animate()
+                    .fadeIn(delay: 80.ms, duration: 300.ms)
+                    .slideY(
+                      begin: 0.05,
+                      end: 0,
+                      duration: 350.ms,
+                      curve: Curves.easeOutCubic,
+                    ),
                 SizedBox(height: tokens.spacingSm),
-                const Text(
-                  'Pick a topic and practice — works even without '
-                  'a connection once downloaded.',
-                  textAlign: TextAlign.center,
+                ActionCard(
+                  icon: Icons.emoji_events_outlined,
+                  title: 'My rewards',
+                  subtitle: 'XP, coins, streaks and badges — your '
+                      'progress at a glance.',
+                  onTap: () => context.go('/rewards'),
+                )
+                    .animate()
+                    .fadeIn(delay: 140.ms, duration: 300.ms)
+                    .slideY(
+                      begin: 0.05,
+                      end: 0,
+                      duration: 350.ms,
+                      curve: Curves.easeOutCubic,
+                    ),
+                SizedBox(height: tokens.spacingSm),
+                Align(
+                  alignment: Alignment.center,
+                  child: TextButton(
+                    onPressed: () => context.go('/login'),
+                    child: const Text('Account'),
+                  ),
                 ),
                 SizedBox(height: tokens.spacingLg),
-                FilledButton.icon(
-                  onPressed: () => context.go('/categories'),
-                  icon: const Icon(Icons.explore_outlined),
-                  label: const Text('Browse content'),
-                ),
-                const SizedBox(height: 12),
-                FilledButton.tonalIcon(
-                  onPressed: () => context.go('/rewards'),
-                  icon: const Icon(Icons.emoji_events_outlined),
-                  label: const Text('My rewards'),
-                ),
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: () => context.go('/login'),
-                  child: const Text('Account'),
-                ),
-                const SizedBox(height: 24),
                 const _SyncStatusLine(),
               ],
             ),

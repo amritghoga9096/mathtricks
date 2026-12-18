@@ -10,7 +10,7 @@
     {% if u.status == 'active' %}
     <form method="post" action="/admin/users/{{ u.id }}/suspend">
       <button class="rounded bg-red-600 px-4 py-2 text-sm text-white hover:bg-red-500"
-              onclick="return confirm('Suspend this user? All sessions will be revoked.')">
+              data-confirm="Suspend this user? All sessions will be revoked.">
         Suspend
       </button>
     </form>

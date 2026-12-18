@@ -1,10 +1,13 @@
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:mathtricks_app/app/di/app_scope.dart';
 import 'package:mathtricks_app/app/theme/app_tokens.dart';
 import 'package:mathtricks_app/app/shell/app_shell.dart';
 import 'package:mathtricks_app/app/theme/theme_mode_button.dart';
+import 'package:mathtricks_app/features/auth/presentation/auth_cubit.dart';
+import 'package:mathtricks_app/features/auth/presentation/auth_state.dart';
 import 'package:mathtricks_app/features/auth/presentation/organization_switcher.dart';
 import 'package:mathtricks_app/shared/widgets/action_card.dart';
 import 'package:mathtricks_app/shared/widgets/brand_mark.dart';
@@ -15,7 +18,9 @@ import 'package:go_router/go_router.dart';
 /// Restyled in D-161 as a greeting header over action cards with
 /// one-shot entrance animations; navigation targets, labels and the
 /// test-visible strings ('MathTricks', 'Offline-first math practice')
-/// are unchanged.
+/// are unchanged. D-167 adds the "How a day goes" story strip, a
+/// wide-screen two-column layout (>= 900 px) and an account button
+/// that points signed-in learners at their profile instead of /login.
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
 
@@ -26,12 +31,123 @@ class HomePage extends StatelessWidget {
     return 'Good evening';
   }
 
+  /// Guest → 'Account' (the D-151 login entry); signed in → 'My profile'.
+  /// Built without a BlocBuilder when no AppScope exists (test harnesses).
+  static Widget _accountButton(BuildContext context) {
+    final auth = AppScope.maybeOf(context)?.auth;
+    if (auth == null) {
+      return TextButton(
+        onPressed: () => context.go('/login'),
+        child: const Text('Account'),
+      );
+    }
+    return BlocBuilder<AuthCubit, AuthState>(
+      bloc: auth,
+      builder: (context, state) {
+        final signedIn = state.user != null;
+        return TextButton(
+          onPressed: () => context.go(signedIn ? '/profile' : '/login'),
+          child: Text(signedIn ? 'My profile' : 'Account'),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens =
         Theme.of(context).extension<AppTokens>() ?? AppTokens.light;
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
+
+    final header = Row(
+      children: [
+        const BrandMark(size: 52),
+        SizedBox(width: tokens.spacingMd),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(_greeting(), style: text.titleLarge),
+              const SizedBox(height: 2),
+              Text(
+                'Offline-first math practice',
+                style: text.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    )
+        .animate()
+        .fadeIn(duration: 300.ms)
+        .slideY(
+          begin: -0.05,
+          end: 0,
+          duration: 350.ms,
+          curve: Curves.easeOutCubic,
+        );
+
+    final browse = ActionCard(
+      icon: Icons.explore_outlined,
+      title: 'Browse content',
+      subtitle:
+          'Pick a topic and practice — works even without '
+          'a connection once downloaded.',
+      onTap: () => context.go('/categories'),
+    )
+        .animate()
+        .fadeIn(delay: 80.ms, duration: 300.ms)
+        .slideY(
+          begin: 0.05,
+          end: 0,
+          duration: 350.ms,
+          curve: Curves.easeOutCubic,
+        );
+
+    final rewards = ActionCard(
+      icon: Icons.emoji_events_outlined,
+      title: 'My rewards',
+      subtitle: 'XP, coins, streaks and badges — your '
+          'progress at a glance.',
+      onTap: () => context.go('/rewards'),
+    )
+        .animate()
+        .fadeIn(delay: 140.ms, duration: 300.ms)
+        .slideY(
+          begin: 0.05,
+          end: 0,
+          duration: 350.ms,
+          curve: Curves.easeOutCubic,
+        );
+
+    final story = const _HowDayGoes()
+        .animate()
+        .fadeIn(delay: 200.ms, duration: 300.ms)
+        .slideY(
+          begin: 0.05,
+          end: 0,
+          duration: 350.ms,
+          curve: Curves.easeOutCubic,
+        );
+
+    final left = [
+      header,
+      SizedBox(height: tokens.spacingMd),
+      browse,
+      SizedBox(height: tokens.spacingSm),
+      rewards,
+    ];
+    final right = [
+      story,
+      SizedBox(height: tokens.spacingSm),
+      Center(child: _accountButton(context)),
+      SizedBox(height: tokens.spacingLg),
+      const _SyncStatusLine(),
+    ];
+
     return Scaffold(
       appBar: AppBar(
         leading: const DrawerMenuButton(),
@@ -44,89 +160,134 @@ class HomePage extends StatelessWidget {
       body: Center(
         child: SingleChildScrollView(
           padding: EdgeInsets.all(tokens.spacingMd),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // Below 900 px (and in every widget test, which runs at 800)
+              // the layout is the original single column, unchanged.
+              if (constraints.maxWidth < 900) {
+                return ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ...left,
+                      ...right,
+                    ],
+                  ),
+                );
+              }
+              return ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 820),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const BrandMark(size: 52),
-                    SizedBox(width: tokens.spacingMd),
                     Expanded(
                       child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(_greeting(), style: text.titleLarge),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Offline-first math practice',
-                            style: text.bodyMedium?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: left,
+                      ),
+                    ),
+                    SizedBox(width: tokens.spacingMd),
+                    SizedBox(
+                      width: 320,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: right,
                       ),
                     ),
                   ],
-                )
-                    .animate()
-                    .fadeIn(duration: 300.ms)
-                    .slideY(
-                      begin: -0.05,
-                      end: 0,
-                      duration: 350.ms,
-                      curve: Curves.easeOutCubic,
-                    ),
-                SizedBox(height: tokens.spacingMd),
-                ActionCard(
-                  icon: Icons.explore_outlined,
-                  title: 'Browse content',
-                  subtitle:
-                      'Pick a topic and practice — works even without '
-                      'a connection once downloaded.',
-                  onTap: () => context.go('/categories'),
-                )
-                    .animate()
-                    .fadeIn(delay: 80.ms, duration: 300.ms)
-                    .slideY(
-                      begin: 0.05,
-                      end: 0,
-                      duration: 350.ms,
-                      curve: Curves.easeOutCubic,
-                    ),
-                SizedBox(height: tokens.spacingSm),
-                ActionCard(
-                  icon: Icons.emoji_events_outlined,
-                  title: 'My rewards',
-                  subtitle: 'XP, coins, streaks and badges — your '
-                      'progress at a glance.',
-                  onTap: () => context.go('/rewards'),
-                )
-                    .animate()
-                    .fadeIn(delay: 140.ms, duration: 300.ms)
-                    .slideY(
-                      begin: 0.05,
-                      end: 0,
-                      duration: 350.ms,
-                      curve: Curves.easeOutCubic,
-                    ),
-                SizedBox(height: tokens.spacingSm),
-                Align(
-                  alignment: Alignment.center,
-                  child: TextButton(
-                    onPressed: () => context.go('/login'),
-                    child: const Text('Account'),
-                  ),
                 ),
-                SizedBox(height: tokens.spacingLg),
-                const _SyncStatusLine(),
-              ],
-            ),
+              );
+            },
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Story strip: the product day in three beats (D-167 — the landing page
+/// narrative, restated where a learner actually lands). Static copy, so it
+/// renders identically in tests and offline.
+class _HowDayGoes extends StatelessWidget {
+  const _HowDayGoes();
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens =
+        Theme.of(context).extension<AppTokens>() ?? AppTokens.light;
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: EdgeInsets.all(tokens.spacingMd),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('How a day goes', style: text.titleSmall),
+          SizedBox(height: tokens.spacingSm),
+          _beat(
+            context,
+            Icons.explore_outlined,
+            'One topic at a time',
+            'Short sets that fit a five-minute break.',
+          ),
+          SizedBox(height: tokens.spacingSm),
+          _beat(
+            context,
+            Icons.cloud_off_outlined,
+            'No signal? No problem',
+            'Practice offline — progress syncs when you are back.',
+          ),
+          SizedBox(height: tokens.spacingSm),
+          _beat(
+            context,
+            Icons.local_fire_department_outlined,
+            'Streaks that survive real life',
+            'Five minutes is enough to keep it alive.',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _beat(
+    BuildContext context,
+    IconData icon,
+    String title,
+    String subtitle,
+  ) {
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 18, color: scheme.primary),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: text.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              )),
+              Text(
+                subtitle,
+                style: text.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

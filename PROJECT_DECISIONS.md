@@ -6057,3 +6057,48 @@ pipeline to send on events — adding the package blind would break the
 Android build on the very next run. Same shape as the rclone blocker:
 the day you create a Firebase project, the integration lands on top of
 this service, which is the seam it plugs into.
+
+
+## D-167 — UI/UX pro-max: skills-driven pass, CSP-safe confirmations, dashboard charts, storytelling landing
+
+**Skills explored (all four, as asked):** `ajianaz/skills-collection`
+(flutter-enterprise — validates the feature-based layout we already run),
+`nextlevelbuilder/ui-ux-pro-max-skill` (the working one: priority checklist
++ local search over styles/palettes/charts — used for the dashboard chart
+choices and the pre-delivery rules), `motiondivision/motion` (motion/audit
+lens — applied as the review frame; its React code does not transfer to
+Flutter), `zjunlp/Skills` (biomedical/scientific graph skills — not UI
+applicable, recorded so the exploration is honest).
+
+**Admin dashboard, fang-level:** 8 KPI cards + three charts over the real
+data — 14-day signups vs XP (dual-axis line), audit-action mix (doughnut),
+published content inventory (bar) — each with a "view as table" fallback
+(charts must not communicate by colour alone). Chart.js 4.6.3 vendored from
+npm (grepped: zero `eval(`/`new Function`, so it survives `script-src
+'self'`), VENDOR.md row + `test_static_assets` EXPECTED entry together.
+
+**The find that mattered:** `script-src 'self'` (D-085) blocks inline event
+handlers, and every admin template used them — so every `confirm()`, the org
+switcher's auto-submit, the reward quick-fill buttons and the level-form
+show/hide were **silently dead** in a real browser (tests only parse HTML).
+All of it now runs through `static/admin.js` delegated `data-*` handlers;
+templates contain zero inline handlers. The CSP posture test's
+`DATA_SCRIPT_TYPES` gained `application/json` (the dashboard data island —
+non-executable, the same category as `ld+json`).
+
+**Landing page = story, not a slide:** problem ("day four") → a day in three
+beats → product proof → one CTA. No emoji icons (inline SVGs), cursor-pointer,
+150-300 ms hover transitions, focus-visible rings; SEO head blocks and the
+seeded `home.md` title/description untouched (tests pin them).
+
+**Flutter home:** "How a day goes" story strip (the landing narrative where
+the learner lands), two-column layout at ≥900 px (widget tests run at 800 px
+and stay on the unchanged single column), and the account button now points
+signed-in learners at /profile instead of /login — an auth-login screen
+should not appear in a signed-in session. Sign-out (profile + drawer) opens
+a confirmation popup, same shape as the practice page's "Leave practice?".
+
+**Open question for the user:** what "auth.login showing in the admin panel"
+looked like on their machine — admin login is a separate cookie/flow with a
+valid-session redirect (verified), so the Account→/login leak above may have
+been it, or there is a surface still to find.

@@ -5,6 +5,7 @@ import 'package:mathtricks_app/app/di/app_scope.dart';
 import 'package:mathtricks_app/app/theme/theme_cubit.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_cubit.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_state.dart';
+import 'package:mathtricks_app/shared/widgets/confirm_dialog.dart';
 import 'package:mathtricks_app/shared/widgets/brand_mark.dart';
 import 'package:go_router/go_router.dart';
 
@@ -105,7 +106,16 @@ class AppDrawer extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Icons.logout),
                   title: const Text('Sign out'),
-                  onTap: () {
+                  onTap: () async {
+                    final confirmed = await confirmAction(
+                      context,
+                      title: 'Sign out?',
+                      message:
+                          'You can sign back in anytime — progress saved on '
+                          'this device stays here.',
+                      confirmLabel: 'Sign out',
+                    );
+                    if (!confirmed || !context.mounted) return;
                     Navigator.pop(context);
                     auth.logout();
                   },

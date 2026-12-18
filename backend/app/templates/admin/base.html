@@ -7,14 +7,29 @@
   {# Pinned CDN assets (D-010) — self-host in Phase 19 #}
   <script src="/static/vendor/tailwind-browser-4.3.5.js"></script>
   <script src="/static/vendor/htmx-2.0.11.min.js"></script>
+  <script src="/static/admin.js" defer></script>
   <style>
     :root { --brand: #4f46e5; }
     body { font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif; }
   </style>
 </head>
 <body class="bg-slate-100 text-slate-800">
+{# Mobile top bar (D-167): the sidebar is a fixed overlay below `md`,
+   static beside the content above it. Toggle lives in static/admin.js. #}
+<header class="md:hidden sticky top-0 z-30 flex items-center justify-between bg-slate-900 px-4 py-3 text-slate-100 shadow">
+  <div class="font-semibold">MathTricks <span class="text-xs font-normal text-slate-400">Admin</span></div>
+  <button type="button" data-sidebar-toggle aria-expanded="false" aria-controls="admin-sidebar"
+          aria-label="Open navigation" title="Open navigation"
+          class="cursor-pointer rounded p-2 hover:bg-slate-800">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="2" stroke-linecap="round" aria-hidden="true">
+      <path d="M4 6h16M4 12h16M4 18h16"/>
+    </svg>
+  </button>
+</header>
 <div class="flex min-h-screen">
-  <aside class="w-60 shrink-0 bg-slate-900 text-slate-200 flex flex-col">
+  <aside id="admin-sidebar"
+         class="hidden md:flex fixed md:static inset-y-0 left-0 z-20 w-60 shrink-0 flex-col overflow-y-auto bg-slate-900 text-slate-200">
     <div class="px-4 py-5 border-b border-slate-800">
       <div class="text-white font-semibold">MathTricks</div>
       <div class="text-xs text-slate-400">Admin SaaS</div>
@@ -27,7 +42,7 @@
       <label class="block text-[11px] uppercase tracking-wide text-slate-400 mb-1"
              for="org-switcher">Working in</label>
       <input type="hidden" name="next" value="{{ request.url.path }}">
-      <select id="org-switcher" name="org_id" onchange="this.form.submit()"
+      <select id="org-switcher" name="org_id" data-submit-on-change
               class="w-full rounded bg-slate-800 border border-slate-700 px-2 py-1.5 text-sm text-slate-100">
         <option value="platform" {% if not active_org %}selected{% endif %}>Platform view</option>
         {% for org in org_options %}

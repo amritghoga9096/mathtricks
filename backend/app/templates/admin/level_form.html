@@ -110,8 +110,7 @@
       <label class="block text-sm font-medium">Unlock mode</label>
       <select name="unlock_mode" id="unlock_mode"
               class="mt-1 w-full rounded border border-slate-300 px-3 py-2"
-              onchange="document.getElementById('prereq_box').style.display = this.value === 'prerequisites' ? 'block' : 'none';
-                        document.getElementById('score_box').style.display = this.value === 'score' ? 'block' : 'none';">
+              data-show-map='{"prerequisites": ["prereq_box"], "score": ["score_box"]}'>
         {% for m in unlock_modes %}
           <option value="{{ m }}" {% if mode == m %}selected{% endif %}>{{ m }}</option>
         {% endfor %}
@@ -166,7 +165,7 @@
                 class="rounded bg-slate-600 px-4 py-2 text-sm text-white hover:bg-slate-500">Unpublish</button>
       {% endif %}
       <button type="submit" formaction="/admin/levels/{{ level.id }}/delete"
-              onclick="return confirm('Delete this level? Refused when users have progress on it.')"
+              data-confirm="Delete this level? Refused when users have progress on it."
               class="rounded border border-red-300 px-4 py-2 text-sm text-red-600 hover:bg-red-50">Delete</button>
     {% endif %}
   </div>

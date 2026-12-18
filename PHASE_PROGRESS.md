@@ -1558,3 +1558,17 @@ transactional email delivery reliable instead of synchronous.
 - Ads (ad-network + store-policy decision required) and push
   notifications (deferred by PROJECT_VISION §7).
 - HTML email templates; plain-text only for now.
+
+### D-167 — UI/UX pro-max pass (skills-driven)
+- Explored all4 skill repos; applied ui-ux-pro-max checklist + chart search
+  (motion audit lens; zjunlp = biomedical, not applicable).
+- Admin: 8 KPIs + 3 charts (Chart.js 4.6.3 vendored, eval-free), mobile
+  sidebar, zero inline handlers — `static/admin.js` makes every admin
+  confirmation, org switcher, quick-fill and show/hide actually work under
+  `script-src 'self'` (they were silently dead).
+- Landing: storytelling rewrite (problem → day → proof → CTA), no emoji
+  icons, hover/focus/cursor states; SEO + seeded copy untouched.
+- Flutter: home story strip + ≥900 px two-column + signed-in account →
+  profile; sign-out confirmation popups (profile, drawer).
+- Verified: `ruff check .` ✓ · full pytest exit=0 ✓ (incl. static/CSP
+  posture tests). `flutter analyze`/`flutter test` → user rerun.

@@ -6,6 +6,7 @@ import 'package:mathtricks_app/app/di/app_scope.dart';
 import 'package:mathtricks_app/core/notifications/notification_service.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_cubit.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_state.dart';
+import 'package:mathtricks_app/shared/widgets/confirm_dialog.dart';
 import 'package:mathtricks_app/shared/widgets/brand_mark.dart';
 
 /// Profile (D-164): identity, appearance, notifications, account, sign
@@ -197,7 +198,18 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
               const SizedBox(height: 16),
               FilledButton.tonalIcon(
-                onPressed: cubit.logout,
+                onPressed: () async {
+                  final confirmed = await confirmAction(
+                    context,
+                    title: 'Sign out?',
+                    message:
+                        'You can sign back in anytime — progress saved on '
+                        'this device stays here.',
+                    confirmLabel: 'Sign out',
+                  );
+                  if (!confirmed || !context.mounted) return;
+                  cubit.logout();
+                },
                 icon: const Icon(Icons.logout),
                 label: const Text('Sign out'),
               ),

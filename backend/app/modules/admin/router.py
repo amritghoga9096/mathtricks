@@ -6,6 +6,7 @@ Business writes go through repositories with audit entries.
 
 import json
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Form, Request
@@ -27,6 +28,9 @@ from app.core.security import (
 )
 from app.db.models.admin import FeatureFlag, IntegrationSecret, SystemSetting
 from app.db.models.auth import AuditLog, Permission, Role, RolePermission
+from app.db.models.content import ContentNode, Question
+from app.db.models.gamification import Badge, XpLedger
+from app.db.models.site import BlogPost, ContactMessage, Page
 from app.db.models.user import User
 from app.db.rls import identity_scope
 from app.db.session import SessionLocal, get_db
@@ -451,6 +455,118 @@ def dashboard(request: Request):
                 )
             ).scalar()
             or 0,
+            "messages_new": db.execute(
+                select(func.count(ContactMessage.id)).where(
+                    ContactMessage.status == "new"
+                )
+            ).scalar()
+            or 0,
+            "questions_published": db.execute(
+                select(func.count(Question.id)).where(
+                    Question.status == "published"
+                )
+            ).scalar()
+            or 0,
+        }
+        # D-167: chart data for the dashboard. Bucketing happens in Python on
+        # purpose — `date_trunc` is dialect-specific and these volumes are
+        # dashboard-sized, not warehouse-sized.
+        start = (
+            datetime.now(timezone.utc) - timedelta(days=13)
+        ).replace(hour=0, minute=0, second=0, microsecond=0)
+        labels = [
+            (start + timedelta(days=i)).strftime("%m-%d") for i in range(14)
+        ]
+
+        def _day_key(ts: datetime) -> str:
+            if ts.tzinfo is None:  # sqlite test rows come back naive (UTC)
+                ts = ts.replace(tzinfo=timezone.utc)
+            return ts.astimezone(timezone.utc).strftime("%m-%d")
+
+        def _count_series(timestamps) -> list[int]:
+            totals = dict.fromkeys(labels, 0)
+            for ts in timestamps:
+                key = _day_key(ts)
+                if key in totals:
+                    totals[key] += 1
+            return [totals[label] for label in labels]
+
+        def _sum_series(pairs) -> list[int]:
+            totals = dict.fromkeys(labels, 0)
+            for ts, value in pairs:
+                key = _day_key(ts)
+                if key in totals:
+                    totals[key] += int(value)
+            return [totals[label] for label in labels]
+
+        signups = _count_series(
+            db.execute(
+                select(User.created_at).where(
+                    User.created_at >= start, _scoped(User.id, visible)
+                )
+            ).scalars()
+        )
+        # Audit is the platform's own trail (admin actions), not tenant data —
+        # it stays unscoped exactly like `recent_audit` above.
+        audit_events = _count_series(
+            db.execute(
+                select(AuditLog.created_at).where(AuditLog.created_at >= start)
+            ).scalars()
+        )
+        xp_earned = _sum_series(
+            db.execute(
+                select(XpLedger.created_at, XpLedger.delta).where(
+                    XpLedger.created_at >= start,
+                    _scoped(XpLedger.user_id, visible),
+                )
+            ).all()
+        )
+        mix_rows = db.execute(
+            select(AuditLog.action, func.count())
+            .where(AuditLog.created_at >= start)
+            .group_by(AuditLog.action)
+            .order_by(func.count().desc())
+            .limit(6)
+        ).all()
+        inventory = [
+            ("Questions", db.execute(
+                select(func.count(Question.id)).where(
+                    Question.status == "published"
+                )
+            ).scalar() or 0),
+            ("Topics", db.execute(
+                select(func.count(ContentNode.id)).where(
+                    ContentNode.status == "published",
+                    ContentNode.deleted_at.is_(None),
+                )
+            ).scalar() or 0),
+            ("Pages", db.execute(
+                select(func.count(Page.id)).where(Page.status == "published")
+            ).scalar() or 0),
+            ("Posts", db.execute(
+                select(func.count(BlogPost.id)).where(
+                    BlogPost.status == "published"
+                )
+            ).scalar() or 0),
+            ("Badges", db.execute(
+                select(func.count(Badge.id)).where(Badge.status == "published")
+            ).scalar() or 0),
+        ]
+        chart = {
+            "activity": {
+                "labels": labels,
+                "signups": signups,
+                "audit": audit_events,
+                "xp": xp_earned,
+            },
+            "auditMix": {
+                "labels": [row[0] for row in mix_rows],
+                "values": [row[1] for row in mix_rows],
+            },
+            "inventory": {
+                "labels": [row[0] for row in inventory],
+                "values": [row[1] for row in inventory],
+            },
         }
         # D-135: `users.view` is held by org_admin and teacher too, so this
         # panel listed every account in the product to every school.
@@ -466,7 +582,12 @@ def dashboard(request: Request):
         return _page(
             request,
             "dashboard.html",
-            {"counts": counts, "recent_users": recent_users, "recent_audit": recent_audit},
+            {
+                "counts": counts,
+                "recent_users": recent_users,
+                "recent_audit": recent_audit,
+                "chart": chart,
+            },
         )
     finally:
         db.close()

@@ -35,6 +35,12 @@ a materially different guarantee from the previous one, which is the point.
 | `htmx-2.0.11.min.js` | `registry.npmjs.org/htmx.org/-/htmx.org-2.0.11.tgz` → `dist/htmx.min.js` | 52,182 B | `d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717` |
 | `alpine-csp-3.17.6.min.js` | `registry.npmjs.org/@alpinejs/csp/-/csp-3.17.6.tgz` → `dist/cdn.min.js` | 72,652 B | `4f1fac7f289fcd8ef4d00f8d0d99a002afe0bcc98c8807bc585b0992bf7fc892` |
 | `tailwind-browser-4.3.5.js` | `registry.npmjs.org/@tailwindcss/browser/-/browser-4.3.5.tgz` → `dist/index.global.js` | 287,414 B | `2d0753619d37bb4452761b874ffc6ae6429e9e051eb26f44c5ac83c7362fc7b1` |
+| `chart.js-4.6.3.min.js` | `registry.npmjs.org/chart.js/-/chart.js-4.6.3.tgz` → `dist/chart.umd.min.js` | 222,243 B | `aa7281a46b2bee72d57d87f710ff7d4e085b6c44681b0eb79556dd2513c96ea8` |
+
+`chart.js-4.6.3.LICENSE.md` is Chart.js's MIT license, shipped alongside the
+build (the other three predate this convention). The build was grepped before
+vendoring: zero `eval(` / `new Function`, so it runs under `script-src 'self'`
+— the same trap that ruled out the standard Alpine build above.
 
 These are unmodified upstream build artifacts. Do not hand-edit them: `ruff`
 does not lint them, nothing tests them, and a "small fix" here is invisible.

@@ -4106,8 +4106,11 @@ and never fails the reset.
 **What is still a product decision, unchanged.** `clear` is called from exactly
 one place. A "send me an unlock link without changing my password" flow, a
 CAPTCHA after N failures, exponential backoff, and notifying the user that
-someone is attacking their account are all still open, and all of them change
-behaviour a user will notice. What is no longer open is the claim that a locked-
+someone is attacking their account were all open here — **update (D-153):**
+backoff and notification shipped in D-147 (`2^fail × 30s`, cap 6h, one owner
+email per trip per 4h via `lockout_notify.py`). Still open by choice: the
+unlock link (D-127 deliberately kept one exit — the verified reset) and CAPTCHA
+(§5: no third-party). What is no longer open is the claim that a locked-
 out user has a way back in — they do, and it is tested.
 
 **Pattern count: fifteen.** This one is new in kind: not a control applied to the
@@ -5581,3 +5584,87 @@ Discrimination (isolated runs, restored from file copies): lifespan seed
 disabled → `test_a_fresh_database_gets_the_public_site_on_first_boot`
 fails; `/login` route removed → `test_every_template_link_resolves_...`
 fails. Full suite 539 passed.
+
+
+## D-153 — stale truth is a bug in the record (docs, closing sweep)
+
+D-152 closed the last *code* gap of the current backlog, which left one class
+of defect untouched: **claims**. A "still open" that has been closed for weeks
+is exactly as wrong as a "fixed" that isn't — the record stops being the place
+you can trust, and every future reader pays interest on it.
+
+The sweep covered every `still open` / `not yet` / `TODO` / `FIXME` marker in
+the repository's Markdown, each one checked against the decisions that came
+after it. Six were stale:
+
+- **SECURITY_REVIEW T8** still said MFA is "optional for privileged roles"
+  (D-141..145 made `REQUIRE_ADMIN_MFA` default-on) and that setup/enable/
+  disable confirmation codes accept a replay (D-124/125 routed every enrolment
+  operation through `mfa.verify_or_raise`) — both rewritten as closed, with
+  §5 pointed at what actually remains;
+- **PROJECT_DECISIONS D-126** still listed exponential backoff and notifying
+  the locked-out user as open — D-147 shipped both; annotated in place,
+  keeping the two items that are still deliberate choices (unlock link,
+  CAPTCHA) labelled as such;
+- **PHASE_PROGRESS D-146 row** still awaited the production-dump rehearsal —
+  D-149 did it; struck through with the closure;
+- **PHASE_PROGRESS known issue** still called pg_trgm *and RLS* "not yet
+  executable" — RLS shipped tables ago, pg_trgm with D-154; rewritten;
+- **TESTING_GUIDE** claimed "text-search tests (Phase 6+) are
+  marked/skipped accordingly" — no such tests ever existed; the sentence is
+  replaced by what is true (migration 0017's availability behaviour);
+- **DATABASE_SCHEMA** still said pg_trgm "enable in Phase 3" — a past-due
+  instruction; both mentions now describe D-154.
+
+Deliberately **not** touched, because they are current: §5's open list (CAPTCHA,
+third-party auth — the standing D-093 decision), §7's two user-side blockers
+(offsite rclone verification, one prod-host RTO drill), the Phase-17 "still
+open for Phase 17" notes (chronology — the very next entries in the table
+close each one), Dart versions "not yet pinned (by design)", and the SR:865
+correction entry (it documents its own correction).
+
+The promised citation check rode along: every backticked file path in the
+Markdown resolved — 189 distinct paths, **0 dead** once the three non-file
+meanings are accounted for (route paths like `/robots.txt`, npm-tarball
+provenance like `dist/htmx.min.js`, and module-relative shorthands like
+`auth/mfa.py`). Docs-only; no code changed.
+
+## D-154 — the Phase-3 search index, delivered by availability (migration 0017)
+
+`DATABASE_SCHEMA.md` has promised pg_trgm for admin question search "in
+Phase 3" since it was written, and `PHASE_PROGRESS.md` carried it as "not yet
+executable" — true, but for a reason nobody had written down: the embedded PG
+bundle the test suite boots has no contrib modules, so an unconditional
+`CREATE EXTENSION pg_trgm` kills every local run. The plan was blocked by the
+test harness and recorded as blocked by the calendar.
+
+Availability decides now, not the calendar. Migration `0017` reads
+`pg_available_extensions` first:
+
+- **present** (production's and CI's `postgres:18` image — contrib ships with
+  it): create the extension and `ix_questions_statement_trgm`, a GIN trigram
+  index over `questions.statement`, which is what the admin's
+  `statement ILIKE '%…%'` search needs to stop seq-scanning. The query text
+  does not change — only the plan does, so nothing about correctness moves;
+- **absent** (embedded bundle): a clean no-op. Search keeps working,
+  unindexed, and the suite keeps running.
+
+The guard is `tests/test_trgm_search_index.py`: one equivalence — *index
+present iff extension available* — plus the index shape (`USING gin`,
+right column) when present. Discrimination is split across environments and
+the split is stated in the test's docstring rather than hidden: locally, a
+dummy index planted without the extension makes it raise `AssertionError`
+(probe run), and deleting the availability check from the migration kills the
+whole session with `FeatureNotSupported: extension "pg_trgm" is not available`
+(probe run) — that is the skip-branch; CI's Docker PG 18 is the create-branch,
+where removing the `CREATE INDEX` fails the same test. `pg_trgm` is a
+*trusted* extension, so the database owner that already runs alembic may
+create it without superuser.
+
+Downgrade drops the index and leaves the extension alone: an extension with
+none of our indexes is inert, and dropping it would fail for any other
+consumer. Docs updated in the same commit — DATABASE_SCHEMA's two Phase-3
+mentions, the Known-issues line, TESTING_GUIDE's stale "text-search tests"
+sentence plus the new test row.
+
+Suite 540 passed (539 + 1), `ruff check app tests` clean.

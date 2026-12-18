@@ -35,8 +35,12 @@ export TEST_DATABASE_URL="postgresql+psycopg://mathtricks:mathtricks@localhost:5
 **Redis is not required** for tests: the rate limiter uses its in-memory
 backend and `/readyz` reports `redis=error` (shape tests accept both).
 
-**pg_trgm** is unavailable in the embedded PG bundle — text-search tests
-(Phase 6+) are marked/skipped accordingly and run on the Docker PG 18.
+**pg_trgm** is unavailable in the embedded PG bundle: migration `0017` skips
+creating it there and creates extension + GIN index on CI's Docker PG 18,
+where `test_trgm_search_index.py` then *requires* both — the create-branch is
+proven in CI, the skip-branch on every local run (D-154). (An earlier version
+of this note claimed "text-search tests are marked/skipped accordingly" — no
+such tests existed; D-153 removed the claim and added the invariant test.)
 
 **Rate limits are pinned to the in-memory backend in tests (D-143).** The
 per-test reset forces `memory`, so a Redis running on your machine — the
@@ -70,6 +74,7 @@ new test fails, restore it.** A test that never fails proves nothing.
 | `tests/test_admin_mfa_page.py` | `/admin/mfa` enrolment UI (D-142) |
 | `tests/test_lockout_recovery.py` | lockout has an exit (D-127) |
 | `tests/test_lockout_backoff.py` | lockout escalates and the owner is notified once (D-147) |
+| `tests/test_trgm_search_index.py` | admin-search trgm index exists iff the extension does (D-154) |
 | `tests/test_site_account_pages.py` | browser reset-request loop, no existence oracle (D-148); `/login`+`/register` redirect to the app with loop guards (D-151) |
 | `tests/test_site_links.py` | every template link resolves + first-boot CMS seed (D-151/D-152) |
 | `tests/test_static_assets.py` | vendored assets, no CDN, no `unsafe-eval` (D-093) |

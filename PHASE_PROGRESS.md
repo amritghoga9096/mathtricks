@@ -1571,4 +1571,7 @@ transactional email delivery reliable instead of synchronous.
 - Flutter: home story strip + ≥900 px two-column + signed-in account →
   profile; sign-out confirmation popups (profile, drawer).
 - Verified: `ruff check .` ✓ · full pytest exit=0 ✓ (incl. static/CSP
-  posture tests). `flutter analyze`/`flutter test` → user rerun.
+  posture tests). 🔎 **Locally verified on the user's machine** (pull to
+  `ac72761`): `flutter analyze` → No issues found! · `flutter test` →
+  **109/109 passed** — this run also closes the pending D-166-fix
+  (`1879afc`) verification.

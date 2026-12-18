@@ -58,7 +58,11 @@ dev_dependencies:
     sdk: flutter
   drift_dev: ^2.35.3
   build_runner: ^2.17.1
-  json_serializable: ^6.15.2
+  # Floor is ^6.14.1, not ^6.15.2 (D-162): the 6.15.x line requires
+  # Dart ^3.12.0 while the pinned Flutter (D-010) ships Dart 3.11 — pub
+  # refused the whole solve. ^6.14.1 resolves to 6.14.1 here and to
+  # 6.15.x automatically once the toolchain moves past Dart 3.12.
+  json_serializable: ^6.14.1
 
 flutter:
   uses-material-design: true

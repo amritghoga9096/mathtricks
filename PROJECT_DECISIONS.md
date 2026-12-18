@@ -5906,3 +5906,26 @@ themes, and the celebration layer's fire/autofire paths. Verification is
 the local toolchain — `flutter analyze` + `flutter test` + a run on the
 dev machine (this environment has no Flutter SDK); structural balance of
 all eighteen touched files was machine-checked before push.
+
+
+## D-162 — json_serializable floor: ^6.15.2 demanded Dart 3.12, the pin ships 3.11
+
+`flutter pub get` after the D-161 additions died with:
+
+    The current Dart SDK version is 3.11.0.
+    Because no versions of json_serializable match >6.15.2 <7.0.0 and
+    json_serializable 6.15.2 requires SDK version ^3.12.0 ... forbidden.
+
+Verified from the package's own repository: tags `json_serializable-
+v6.15.0/1/2` all declare `sdk: ^3.12.0`; `v6.14.1` declares `^3.9.0` —
+so 6.14.1 is the newest release the pinned toolchain (Flutter 3.50.x →
+Dart 3.11, D-010) can ever select. A caret floor of ^6.15.2 made the
+solver reject every candidate, which fails the *entire* solve even though
+the package is only a dev dependency.
+
+**Fixed**: floor lowered to `^6.14.1`. The solver picks 6.14.1 on Dart
+3.11 and will pick 6.15.x by itself the day the toolchain ships Dart
+≥ 3.12 — no second edit needed later. Codegen output is unchanged (the
+generated files were produced by an earlier resolution and the
+`@JsonSerializable` surface used here is identical across these
+versions).

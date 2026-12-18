@@ -41,7 +41,7 @@ class NotificationService {
           requestSoundPermission: false,
         ),
       );
-      _initialized = (await _plugin.initialize(settings)) ?? false;
+      _initialized = (await _plugin.initialize(settings: settings)) ?? false;
     } catch (_) {
       _initialized = false;
     }
@@ -102,7 +102,7 @@ class NotificationService {
   Future<void> disableDailyReminder() async {
     if (kIsWeb) return;
     try {
-      await _plugin.cancel(_dailyReminderId);
+      await _plugin.cancel(id: _dailyReminderId);
     } catch (_) {
       // Same best-effort rule as enable.
     }

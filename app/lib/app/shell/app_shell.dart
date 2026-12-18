@@ -54,27 +54,27 @@ class AppShell extends StatelessWidget {
           selectedIndex: index,
           onDestinationSelected: (i) => context.go(paths[i]),
           destinations: const [
-            NavigationBarDestination(
+            NavigationDestination(
               icon: Icon(Icons.home_outlined),
               selectedIcon: Icon(Icons.home),
               label: 'Home',
             ),
-            NavigationBarDestination(
+            NavigationDestination(
               icon: Icon(Icons.explore_outlined),
               selectedIcon: Icon(Icons.explore),
               label: 'Browse',
             ),
-            NavigationBarDestination(
+            NavigationDestination(
               icon: Icon(Icons.insights_outlined),
               selectedIcon: Icon(Icons.insights),
               label: 'Activity',
             ),
-            NavigationBarDestination(
+            NavigationDestination(
               icon: Icon(Icons.emoji_events_outlined),
               selectedIcon: Icon(Icons.emoji_events),
               label: 'Rewards',
             ),
-            NavigationBarDestination(
+            NavigationDestination(
               icon: Icon(Icons.person_outline),
               selectedIcon: Icon(Icons.person),
               label: 'Profile',

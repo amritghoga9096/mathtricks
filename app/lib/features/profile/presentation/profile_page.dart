@@ -139,7 +139,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
               // --- appearance ---
               if (theme != null) ...[
-                _SectionTitle('Appearance'),
+                const _SectionTitle('Appearance'),
                 SegmentedButton<ThemeMode>(
                   showSelectedIcon: false,
                   segments: const [
@@ -167,7 +167,7 @@ class _ProfilePageState extends State<ProfilePage> {
               ],
 
               // --- notifications ---
-              _SectionTitle('Notifications'),
+              const _SectionTitle('Notifications'),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Daily practice reminder'),
@@ -180,7 +180,7 @@ class _ProfilePageState extends State<ProfilePage> {
               const SizedBox(height: 8),
 
               // --- account ---
-              _SectionTitle('Account'),
+              const _SectionTitle('Account'),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: Icon(

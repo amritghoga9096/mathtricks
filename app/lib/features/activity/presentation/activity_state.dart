@@ -22,10 +22,10 @@ class ActivityState {
         );
 
   const ActivityState.loaded({
-    required this.sessions,
-    required this.totalSessions,
-    required this.totalAnswered,
-    required this.totalCorrect,
+    required List<LocalSession> sessions,
+    required int totalSessions,
+    required int totalAnswered,
+    required int totalCorrect,
   }) : this._(
           phase: ActivityPhase.loaded,
           sessions: sessions,

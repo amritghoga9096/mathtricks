@@ -108,3 +108,19 @@ def test_beat_schedule_lands_on_the_writable_tmpfs() -> None:
         "celery beat must write its schedule on the tmpfs, not the "
         "read-only workdir"
     )
+
+
+def test_celery_services_disable_the_image_http_healthcheck() -> None:
+    """D-157: the image HEALTHCHECK curls `localhost:8000/healthz` — true
+    only for uvicorn. Celery worker and beat serve no HTTP, so inheriting it
+    reports a permanent red and makes DEPLOYMENT's "everything healthy"
+    criterion unmeetable. Both services must opt out explicitly; `ps` then
+    shows no health for them instead of a lie."""
+    text = COMPOSE.read_text()
+    for service in ("worker", "beat"):
+        block = _service_block(text, service)
+        assert "healthcheck:" in block, f"{service} must override the healthcheck"
+        assert "disable: true" in block, (
+            f"{service} must disable the image's HTTP healthcheck, not "
+            f"inherit it"
+        )

@@ -125,6 +125,11 @@ services:
     read_only: true
     tmpfs: [/tmp]
     security_opt: ["no-new-privileges:true"]
+    # D-157: the image HEALTHCHECK curls :8000/healthz — correct for uvicorn,
+    # permanently false for celery, which serves nothing. A healthcheck that
+    # can never pass is noise; liveness here is the restart policy's job.
+    healthcheck:
+      disable: true
     networks: [data]
     depends_on:
       migrate:
@@ -142,6 +147,10 @@ services:
     read_only: true
     tmpfs: [/tmp]
     security_opt: ["no-new-privileges:true"]
+    # D-157: same as worker — the image's HTTP healthcheck cannot apply to
+    # celery beat; disable it instead of reporting a permanent red.
+    healthcheck:
+      disable: true
     networks: [data]
     depends_on:
       migrate:

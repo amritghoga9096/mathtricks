@@ -5760,3 +5760,31 @@ reach the broker. The compose hostname (`redis://redis:6379/0`) is the
 production value; DEPLOYMENT's env table now says so.
 
 Suite 545 passed, `ruff check .` clean.
+
+
+## D-157 — a healthcheck that can never pass (worker and beat)
+
+The image declares `HEALTHCHECK ... curl -fsS http://localhost:8000/healthz`
+— correct for the API container, and inherited unchanged by `worker` and
+`beat`, which run celery and serve no HTTP at all. Both therefore sat at
+`(unhealthy)` for their entire lives while working perfectly, and
+DEPLOYMENT's `docker compose ps  # everything healthy` became a criterion
+the stack could never satisfy.
+
+The available fixes were: give celery an HTTP endpoint it does not need (a
+tiny server per container, just to be curlable), invent a broker-roundtrip
+healthcheck (`celery inspect ping` — a real check, but a multi-second app
+import every 30s per container, failing whenever redis blips rather than
+when the worker is actually dead), or **disable it**. Disabled: container
+liveness for a celery process *is* the restart policy — if the process
+dies, the container exits and restarts, and `ps` says `Restarting` rather
+than a green checkmark over a broken service. A healthcheck that cannot
+flip to unhealthy carries no information; reporting one that is always red
+carries misinformation.
+
+**Guard**: the contract suite requires both service blocks to contain
+`healthcheck:` with `disable: true` — so neither inheritance (block
+removed) nor a well-meaning re-enable (disable removed) passes silently.
+Discrimination: disable removed → test fails (run and restored).
+
+Suite 546 passed, `ruff check .` clean.

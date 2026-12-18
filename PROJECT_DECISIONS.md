@@ -5536,3 +5536,48 @@ fail; loopback guard removed → the nav test fails (a Location appears where
 none may); same-origin guard removed → the loop test fails. Tests live in
 `tests/test_site_account_pages.py` (now 7: the D-148 four plus these
 three).
+
+## D-152 — a fresh deploy served 404s instead of a website (functional, found and fixed)
+
+Found by sweeping every `href`/`action` in every template against the
+mounted routes (the sweep that would have caught D-151 mechanically): on a
+migrated-but-unseeded database **the entire public site 404s** — `/`,
+`/features`, `/pricing`, `/about`, `/faq`, `/contact`, `/privacy`,
+`/terms`. The markdown content exists (`backend/content/site/*.md`,
+D-057), the routes and templates exist, but the only thing that ever ran
+the seed was `/admin/cms/seed` — an admin button that requires a logged-in
+platform admin, i.e. a person who already knows it exists. Nothing in
+`DEPLOYMENT.md`'s first-boot flow mentions it, and `tests/test_site.py`
+hides the gap by seeding in a module fixture, so the suite has always
+passed on a site that a real deployment would not have.
+
+**Fixed at the only place that runs on every deploy and cannot be
+forgotten: app startup.** The lifespan now runs `seed_all` when — and only
+when — the `pages` table is empty:
+
+- *Empty-only* because `seed_all` updates in place: re-running it over an
+  editor's work would silently revert the CMS to markdown. Zero rows is
+  the one state where seeding cannot destroy anything.
+- *One transaction* (the caller commits; `seed_all` itself never does): a
+  crash rolls back whole and the next boot retries — no half-seeded site
+  that the emptiness check then never repairs. A concurrent worker loses
+  the unique-slug race loudly instead of interleaving.
+- *Never fatal* (D-144's rule for boot paths): a seed failure logs a
+  warning with the manual fallback (`/admin/cms/seed`) and the API still
+  starts. Yesterday's behaviour was all-404s; a boot crash would be
+  strictly worse.
+
+**The permanent guard** is `tests/test_site_links.py`: it walks the
+mounted routes (recursing `_IncludedRouter` — the same trap that made the
+D-140 sweep see 4 paths out of 39, now fenced by a `>= 140` minimum so a
+blind walker fails instead of passing vacuously), extracts every local
+`href`/`action`/`src` from every template (fenced by a `>= 60` targets
+minimum), asserts each resolves to a route pattern or a real file, and
+live-GETs the concrete ones (fenced at `>= 30` checks,404/500 = fail).
+D-151 is exactly "a template link with no route" — the day the nav was
+written, this test would have failed.
+
+Discrimination (isolated runs, restored from file copies): lifespan seed
+disabled → `test_a_fresh_database_gets_the_public_site_on_first_boot`
+fails; `/login` route removed → `test_every_template_link_resolves_...`
+fails. Full suite 539 passed.

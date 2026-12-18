@@ -5813,3 +5813,37 @@ needs object-storage credentials this environment does not have.
 
 No code changed; the script, the `TIMING` contract and the nightly
 rehearsal are D-150's and needed no edits.
+
+
+## D-160 — the web target crashed at startup: drift wants its wasm options
+
+First honest `flutter run -d web-server` of the app (Phase 10's target list
+has always included Web) died in `main()`:
+
+    Error: Invalid argument(s): When compiling to the web, the `web`
+    parameter needs to be set.
+    package:drift_flutter/src/web.dart 12:5  driftDatabase
+    package:mathtricks_app/main.dart 38:26  main$
+
+`driftDatabase(name: 'mathtricks')` was written for the native path, where
+the `web` argument is optional and ignored. On the web the conditional
+export swaps in `src/web.dart`, which *requires* it — the app never got far
+enough to make a single API call.
+
+**Fixed** at the call site: pass `web: DriftWebOptions(sqlite3Wasm:
+Uri.parse('sqlite3.wasm'), driftWorker: Uri.parse('drift_worker.js'))`.
+The URIs are relative to `web/`, and both options are documented as "ignored
+when drift is opened on native platforms", so one call compiles for every
+target — verified against `drift_flutter`'s own source (`connect.dart`,
+`web.dart`, `native.dart` all take the same signature) and the package's
+doc example, which shows exactly this shape.
+
+The assets are not in the repo: `web/` itself is a local `flutter create`
+product (the platform folders were never committed), so the two files come
+from the drift release matching `pubspec.lock` (2.35.4 → release tag
+`drift-2.35.4`, assets `sqlite3.wasm` + `drift_worker.js`) and are dropped
+next to `index.html` on the dev machine.
+
+No backend change; the CI has no Flutter, so the running app on the dev
+machine is the verification — without the fix it dies in `main()` with the
+error above, with it the engine boots.

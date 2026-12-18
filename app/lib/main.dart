@@ -35,7 +35,20 @@ void main() {
   );
 
   // Local-first database: Drift over SQLite (D-010).
-  final db = AppDatabase(driftDatabase(name: 'mathtricks'));
+  // `web:` is mandatory when compiling to the browser — drift_flutter throws
+  // "the `web` parameter needs to be set" without it — and is ignored on
+  // native platforms. The two URIs are relative to `web/`, which must hold
+  // `sqlite3.wasm` and `drift_worker.js` from the drift release matching
+  // pubspec.lock (D-160).
+  final db = AppDatabase(
+    driftDatabase(
+      name: 'mathtricks',
+      web: DriftWebOptions(
+        sqlite3Wasm: Uri.parse('sqlite3.wasm'),
+        driftWorker: Uri.parse('drift_worker.js'),
+      ),
+    ),
+  );
 
   // Auth (Phase 11): repository + cubit + auth-aware router.
   // Phase 17: a switch notifies tenant-scoped pages to re-fetch (D-076).

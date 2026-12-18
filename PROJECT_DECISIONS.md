@@ -5721,3 +5721,42 @@ the environment block → two tests fail; give `api` its own `DATABASE_URL` →
 the placement test fails. Both probes run and restored.
 
 Suite 544 passed (540 + 4), `ruff check .` clean.
+
+
+## D-156 — beat's schedule file versus the read-only rootfs (found by a real boot)
+
+Third finding from the first honest run of `docker-compose.prod.yml`, and the
+same shape as D-155: a hardening decision and a runtime need that had never
+been executed together. The beat container inherits `read_only: true` with
+`tmpfs: [/tmp]` — deliberate, and right (the API must not be able to write to
+its own filesystem). Celery beat, however, persists its schedule as
+`celerybeat-schedule` in the current working directory by default. On a
+read-only rootfs that is `OSError: [Errno 30] Read-only file system`, and the
+container restart-loops forever.
+
+Two fixes were available and only one is acceptable:
+
+- **weaken the hardening** — drop `read_only` for beat, or mount a writable
+  volume over the workdir. This buys one working scheduler by removing the
+  property the whole service block exists to guarantee;
+- **move the file** — `--schedule=/tmp/celerybeat-schedule`. `/tmp` is
+  already the sanctioned writable path (tmpfs), celery has always taken the
+  schedule location as a flag, and nothing about the schedule's durability
+  matters: it is rebuilt state, not data. On restart the schedule is
+  re-primed from the beat entry — losing it costs at most one tick's timing.
+
+The second was taken. The guard keeps both halves honest:
+`test_beat_schedule_lands_on_the_writable_tmpfs` asserts beat still has
+`read_only: true` **and** carries `--schedule=/tmp/` — so a future edit can
+regress into a crash loop (flag dropped) or into a loosened rootfs
+(`read_only` dropped), and both fail the suite. Discrimination: flag removed
+→ test fails (run and restored).
+
+Found alongside, on the same boot, and fixed on the user's side rather than
+in the repo: `.env` still carried the dev defaults
+`redis://localhost:6379/...` — inside a container `localhost` is the
+container, so readiness answered `redis: error` and beat/worker could not
+reach the broker. The compose hostname (`redis://redis:6379/0`) is the
+production value; DEPLOYMENT's env table now says so.
+
+Suite 545 passed, `ruff check .` clean.

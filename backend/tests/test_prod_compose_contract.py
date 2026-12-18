@@ -92,6 +92,19 @@ def test_env_example_defines_both_role_variables() -> None:
     env = ENV_EXAMPLE.read_text()
     assert "POSTGRES_OWNER_PASSWORD=" in env
     assert any(ln.startswith("DATABASE_URL=") for ln in env.splitlines())
-    # The documented intent that D-155 makes true in compose: this password
+    # The documented intent that D-155 makes true in this file: this password
     # exists for the migrate service, not for the app.
     assert "for the `migrate` service" in env
+
+
+def test_beat_schedule_lands_on_the_writable_tmpfs() -> None:
+    """D-156: beat runs on a read-only rootfs; its default schedule file
+    (`celerybeat-schedule` in the workdir) made it crash-loop with EROFS.
+    The schedule must be pointed at /tmp — the one writable path — rather
+    than read_only being weakened."""
+    beat = _service_block(COMPOSE.read_text(), "beat")
+    assert "read_only: true" in beat, "beat must stay read-only"
+    assert "--schedule=/tmp/" in beat, (
+        "celery beat must write its schedule on the tmpfs, not the "
+        "read-only workdir"
+    )

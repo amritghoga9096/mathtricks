@@ -67,6 +67,7 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"   # SECRET_KEY
 | `SECRET_KEY` | 48+ random bytes | tokens forgeable from the repo default |
 | `DATABASE_URL` | **`mathtricks_app`**, not the owner | RLS silently bypassed (D-087) |
 | `POSTGRES_OWNER_PASSWORD` | the owner's password — compose feeds it into the **migrate job's** `DATABASE_URL` (D-155) | migrate cannot connect, or (if it fell back to the app URL) the first new migration fails on DDL the app role must not have |
+| `REDIS_URL`, `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND` | the compose **service name**: `redis://redis:6379/0` (etc.), never `localhost` | inside a container `localhost` is the container: readiness answers `redis: error` and beat/worker cannot reach the broker (D-156) |
 | `CORS_ORIGINS` | exact app/web origins | `*`-ish config + credentials |
 | `FRONTEND_BASE_URL` | `https://…` | password-reset links point at localhost; since D-151: `/login` and `/register` render the "app not served here" page instead of redirecting (left at the default, a real visitor would be sent to their own machine — the guard refuses) |
 | `REQUIRE_ADMIN_MFA` | `true` | admin accounts without a second factor |

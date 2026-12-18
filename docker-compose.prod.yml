@@ -134,7 +134,11 @@ services:
 
   beat:
     <<: *api-image
-    command: ["celery", "-A", "app.workers.celery_app", "beat", "--loglevel=info"]
+    # D-156: the rootfs is read-only, so beat's default schedule file
+    # (`celerybeat-schedule` in the workdir) cannot be written and beat
+    # crashes with EROFS. /tmp is the one writable path (tmpfs below) —
+    # point the schedule there instead of weakening read_only.
+    command: ["celery", "-A", "app.workers.celery_app", "beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
     read_only: true
     tmpfs: [/tmp]
     security_opt: ["no-new-privileges:true"]

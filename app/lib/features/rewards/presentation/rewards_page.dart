@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:mathtricks_app/app/di/app_scope.dart';
+import 'package:mathtricks_app/app/shell/app_shell.dart';
 import 'package:mathtricks_app/core/events/tenant_change_bus.dart';
 import 'package:mathtricks_app/features/rewards/domain/rewards_models.dart';
 import 'package:mathtricks_app/features/rewards/presentation/rewards_cubit.dart';
@@ -74,6 +75,7 @@ class _RewardsPageState extends State<RewardsPage> {
           autofire: state.phase == RewardsPhase.loaded,
           child: Scaffold(
             appBar: AppBar(
+              leading: const DrawerMenuButton(),
               title: const Text('My rewards'),
               actions: [
                 IconButton(

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:mathtricks_app/app/di/app_scope.dart';
+import 'package:mathtricks_app/app/shell/app_shell.dart';
 import 'package:mathtricks_app/core/events/tenant_change_bus.dart';
 import 'package:mathtricks_app/features/categories/domain/content_models.dart';
 import 'package:mathtricks_app/features/categories/presentation/content_tree_cubit.dart';
@@ -58,7 +59,10 @@ class _CategoriesPageState extends State<CategoriesPage> {
       bloc: cubit,
       builder: (context, state) {
         return Scaffold(
-          appBar: AppBar(title: const Text('Browse content')),
+          appBar: AppBar(
+            leading: const DrawerMenuButton(),
+            title: const Text('Browse content'),
+          ),
           body: switch (state.status) {
             BrowseStatus.initial || BrowseStatus.loading =>
               const SkeletonList(),

@@ -5963,3 +5963,97 @@ then found exactly four issues, all in the D-161 additions:
 
 With those four applied: `flutter analyze` clean and the suite (17
 pre-existing files + 3 new) compiles and runs on3.50.3.
+
+
+## D-164 — the mobile shell: bottom navigation, drawer, Activity, Profile
+
+The app read like a website in a phone frame: every screen was its own
+island, there was no persistent navigation, and the two things a user
+expects after signing in — "my activity" and "my profile" — did not
+exist. This is the premium-mobile pass.
+
+**Shell.** `AppShell` wraps exactly the five top-level routes (`/`,
+`/categories`, `/activity`, `/rewards`, `/profile`) with a Material 3
+`NavigationBar` and a `NavigationDrawer`-style drawer behind a
+hamburger; full-screen flows (practice, node detail, auth) stay outside
+on purpose. Tab selection is derived from the path, so `/node/:id`
+highlights Browse. Pages keep their own Scaffold — the shell's owns the
+drawer and the bar — and the hamburger reaches the shell drawer through
+a tiny inherited scope (`AppShell.maybeOpenDrawer`), which returns null
+in bare harnesses and collapses the button instead of throwing.
+
+**Drawer.** Identity header (brand mark, display name, email), the five
+tabs with the current one selected, a theme cycle row, and Sign out
+(`AuthCubit.logout` — the router guard does the rest).
+
+**My Activity.** Reads `local_sessions` — the same rows the sync engine
+drains — so it works offline by construction: totals (sessions,
+questions, accuracy) over up to 50 recent runs with per-session
+correct/total and date, plus an empty state that points at the practice
+loop. `ActivityCubit` is injectable (D-046 pattern); with no scope the
+page renders its empty state, never throws.
+
+**Profile.** The proper user area: identity card (brand-mark avatar,
+name, email, verified / MFA / organization chips), Appearance
+(`SegmentedButton` driving `ThemeCubit` — system/light/dark),
+Notifications (the D-166 daily-reminder switch), Account (two-factor
+status), and Sign out. `auth` is injectable; sections degrade when the
+scope is absent.
+
+New widget tests cover the shell (nav across all five tabs, identity on
+Profile, empty Activity) using the existing fake-repository pattern;
+every pre-existing assertion (strings, `NavigationBar`-free counts they
+make, the direct-mount rewards harness) is untouched.
+
+
+## D-165 — first-run onboarding, wired into the router without breaking it
+
+Three screens (`OnboardingPage`, `PageView`): welcome with the brand
+mark, how-it-works (offline / sync / rewards), and the notification
+opt-in — with Skip always available and a dot indicator plus
+Next/Get started action.
+
+The flag is a `SharedPreferences` bool (`onboarded`), and the router
+reads it **synchronously** inside its redirect — no splash-state
+machinery. `buildRouter` grew an optional `prefs` parameter:
+
+- `prefs == null` (every existing widget test) → the onboarding branch
+  never runs and redirects are byte-identical to before;
+- `prefs != null` (production, and the two new tests) → signed-out users
+  landing anywhere outside the auth forms and email-recovery links are
+  parked on `/onboarding`; finishing (or Skip) flips the flag and goes to
+  `/login`; an already-onboarded visitor at `/onboarding` is sent to
+  `/login`.
+
+The auth-recovery paths stay reachable while signed out so an emailed
+link can never deadlock behind onboarding, and `authRedirect` itself —
+the pure, unit-tested function — is untouched.
+
+
+## D-166 — notifications: local daily reminder now, FCM next (needs a decision)
+
+**Shipped:** `NotificationService` (core/notifications) over
+`flutter_local_notifications` ^23 — init, an explicit permission flow
+(Android `requestNotificationsPermission` + iOS `requestPermissions`,
+verified against the package source at `master`, version 23.2.0), and
+one daily "keep your streak alive" reminder via `periodicallyShow` with
+`AndroidScheduleMode.inexactAllowWhileIdle` (no exact-alarm permission
+to chase; a few minutes of drift on a reminder is harmless).
+
+Guard rails, because this code must never be the thing that breaks:
+- every entry point no-ops on `kIsWeb` (the plugin has no web
+  implementation and the dev loop is web);
+- every plugin call is wrapped — a device without notifications degrades
+  to "toggle does nothing", it does not crash;
+- the switch state lives in `SharedPreferences` (`daily_reminder`), so
+  Profile reflects the choice across restarts;
+- onboarding screen 3 is the first-run opt-in; Profile is the
+  always-available control.
+
+**Not shipped, deliberately:** real push (FCM). That needs a Firebase
+project, `flutterfire configure` (google-services.json / GoogleService-
+Info.plist are per-app files this repo does not have), and a backend
+pipeline to send on events — adding the package blind would break the
+Android build on the very next run. Same shape as the rclone blocker:
+the day you create a Firebase project, the integration lands on top of
+this service, which is the seam it plugs into.

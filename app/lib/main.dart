@@ -65,7 +65,7 @@ Future<void> main() async {
     AuthRepositoryImpl(api: api, storage: tokens),
     onTenantChanged: tenantChanges.notifyChanged,
   );
-  final router = buildRouter(auth);
+  final router = buildRouter(auth, prefs: prefs);
   auth.bootstrap(); // resolves the splash guard → /login or /
 
   // Offline (Phase 13): content cache, sync engine, practice repo.

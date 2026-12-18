@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:mathtricks_app/app/di/app_scope.dart';
 import 'package:mathtricks_app/app/theme/app_tokens.dart';
+import 'package:mathtricks_app/app/shell/app_shell.dart';
 import 'package:mathtricks_app/app/theme/theme_mode_button.dart';
 import 'package:mathtricks_app/features/auth/presentation/organization_switcher.dart';
 import 'package:mathtricks_app/shared/widgets/action_card.dart';
@@ -33,6 +34,7 @@ class HomePage extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
+        leading: const DrawerMenuButton(),
         title: const Text('MathTricks'),
         // Theme cycle (D-161) + tenant switcher (D-076): the switcher
         // renders only when the account belongs to an organization, so a

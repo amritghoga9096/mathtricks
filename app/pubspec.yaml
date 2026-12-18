@@ -52,6 +52,10 @@ dependencies:
   # Loading skeletons for the browse screen (D-161) — infinite by nature,
   # so only on surfaces no widget test pumps.
   shimmer: ^3.0.0
+  # Local notifications: permission flow + daily practice reminder
+  # (D-166). Real push (FCM) is a separate integration needing a
+  # Firebase project — see the decision log.
+  flutter_local_notifications: ^23.0.0
 
 dev_dependencies:
   flutter_test:

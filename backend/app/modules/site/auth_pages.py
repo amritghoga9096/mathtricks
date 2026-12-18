@@ -14,13 +14,15 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 from starlette.templating import Jinja2Templates
 
+from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.core.ratelimit import rate_limit
 from app.db.session import get_db
@@ -211,6 +213,75 @@ def forgot_submit(
 
 
 # --------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Sign-in / sign-up entry points (D-151)
+# ---------------------------------------------------------------------------
+#
+# The nav on every site page has always linked /login and /register — and
+# neither existed here: a 404 behind "Sign in" and behind "Get started".
+# Accounts live in the Flutter app (`app/lib/app/router/app_router.dart`
+# defines both routes); the server-rendered site has no session for a login
+# page to establish and no route that would read one, so a form here would
+# be theater. Redirect to the app instead — with two guards, because a
+# redirect that hops somewhere broken is worse than a 404 you can see:
+#
+#   - same origin (`frontend_base_url` pointing at this server): hopping
+#     would loop forever;
+#   - loopback target while the request arrives from elsewhere: the
+#     production default (`localhost:5173`) left in place, i.e. the app is
+#     not configured on this deployment.
+#
+# Both cases render an honest page rather than the hop. The dev case still
+# works: browser on localhost, app on localhost:5173 — both loopback, so
+# the redirect stands.
+
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def _app_target(request: Request, path: str) -> RedirectResponse | None:
+    """The app URL for `path`, or None when hopping there would be broken."""
+    base = (get_settings().frontend_base_url or "").rstrip("/")
+    if not base or "://" not in base:
+        return None
+    target = f"{base}{path}"
+    parsed = urlparse(target)
+    request_origin = str(request.base_url).rstrip("/")
+    if f"{parsed.scheme}://{parsed.netloc}" == request_origin:
+        return None  # points at itself: an infinite redirect
+    if (parsed.hostname or "") in _LOOPBACK_HOSTS and (
+        request.url.hostname or ""
+    ) not in _LOOPBACK_HOSTS:
+        return None  # localhost app URL reached from a real host: not configured
+    return RedirectResponse(target, status_code=302)
+
+
+def _app_unavailable(request: Request) -> HTMLResponse:
+    return _render(
+        request,
+        "auth_message.html",
+        state="unavailable",
+        heading="The MathTricks app isn\'t served from this site yet",
+        message=(
+            "Sign-in and sign-up live in the MathTricks app, and this "
+            "server does not serve it. If you need to reset your password, "
+            "/forgot-password still works."
+        ),
+    )
+
+
+# No return annotation: the honest page and the 302 are both legitimate
+# answers, and FastAPI cannot model that union (it would try to build a
+# response field from it and refuse to boot).
+@router.get("/login", response_class=HTMLResponse, include_in_schema=False)
+def login_entry(request: Request):
+    return _app_target(request, "/login") or _app_unavailable(request)
+
+
+@router.get("/register", response_class=HTMLResponse, include_in_schema=False)
+def register_entry(request: Request):
+    return _app_target(request, "/register") or _app_unavailable(request)
+
+
 # Email verification
 # --------------------------------------------------------------------------
 

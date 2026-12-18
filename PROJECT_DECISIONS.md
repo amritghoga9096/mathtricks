@@ -5502,3 +5502,37 @@ Discrimination: the drill *parses* the `TIMING` line and fails without it,
 so deleting the timing instrumentation from `restore_rehearsal.sh` fails
 the drill (and CI's smoke of it); a drill that cannot read its own output
 must not exit green.
+
+## D-151 — every page's Sign in / Get started link was a 404 (functional, found and fixed)
+
+The site nav (`base.html`) has linked `/login` and `/register` since it was
+written. Neither route existed: **"Sign in" and "Get started" 404'd on every
+page of the site.** Found by following D-147's notification email down to
+the recovery flow (D-148) and then looking at the nav.
+
+The honest fix is not a server-rendered login page. Accounts live in the
+Flutter app (`app/lib/app/router/app_router.dart` defines `/login` and
+`/register`); the server-rendered site has no session for a login page to
+establish and no route that would read one — a form here would authenticate
+into nothing. So the routes now **redirect to the app**
+(`frontend_base_url` + path), with two guards, because a redirect that hops
+somewhere broken is worse than a 404 you can see:
+
+1. **Same origin** (`frontend_base_url` pointing at this server): the hop
+   would loop forever → honest page instead.
+2. **Loopback target reached from a non-loopback host**: the production
+   default (`localhost:5173`) left in place means the app is not configured
+   on this deployment — sending a real visitor to *their own* machine is
+   never right → honest page instead.
+
+The dev case still works unchanged: browser on localhost, app on
+localhost:5173 — both loopback, redirect stands. `DEPLOYMENT.md`'s
+`FRONTEND_BASE_URL` row now carries the second consequence; the same
+save/patch/restore settings fixture as the MFA gate tests keeps the
+mutations out of the rest of the suite.
+
+Discrimination (file-copy probes, all restored): routes removed → 3 tests
+fail; loopback guard removed → the nav test fails (a Location appears where
+none may); same-origin guard removed → the loop test fails. Tests live in
+`tests/test_site_account_pages.py` (now 7: the D-148 four plus these
+three).

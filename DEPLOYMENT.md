@@ -67,7 +67,7 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"   # SECRET_KEY
 | `SECRET_KEY` | 48+ random bytes | tokens forgeable from the repo default |
 | `DATABASE_URL` | **`mathtricks_app`**, not the owner | RLS silently bypassed (D-087) |
 | `CORS_ORIGINS` | exact app/web origins | `*`-ish config + credentials |
-| `FRONTEND_BASE_URL` | `https://…` | password-reset links point at localhost |
+| `FRONTEND_BASE_URL` | `https://…` | password-reset links point at localhost; since D-151: `/login` and `/register` render the "app not served here" page instead of redirecting (left at the default, a real visitor would be sent to their own machine — the guard refuses) |
 | `REQUIRE_ADMIN_MFA` | `true` | admin accounts without a second factor |
 | `EMAIL_BACKEND` | `smtp` | reset emails go to the log, not the user |
 | `BACKUP_REMOTE` | an rclone remote | `backup.sh` prints "LOCAL ONLY" |

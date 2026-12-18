@@ -6102,3 +6102,40 @@ a confirmation popup, same shape as the practice page's "Leave practice?".
 looked like on their machine — admin login is a separate cookie/flow with a
 valid-session redirect (verified), so the Account→/login leak above may have
 been it, or there is a surface still to find.
+
+
+## D-168 — quiz-hub stage 1: visual questions, one-click CSV template, grouped admin, user progress
+
+First slice of the aspirant-quiz-hub push (the full roadmap lives in
+PHASE_PROGRESS under D-168). Everything here is backend/admin/app plumbing
+the bigger stages stand on.
+
+**Visual questions end-to-end.** `questions.image_url` (migration `0018`,
+nullable, https-only): admin form field with live thumbnail, CSV/XLSX import
+column with scheme validation in `validate_import_row`, `create_question` /
+`update_question` plumbing, API payload key, and the Flutter practice screen
+renders it (`Image.network`, errorBuilder → no image when offline or broken —
+offline-first still holds). `javascript:` URLs are rejected at both the form
+and import layers; tests pin both the roundtrip and the rejection.
+
+**CSV import friction, cut.** The import engine already existed (all-or-nothing
+validation, row-by-row report, .csv/.xlsx) but nobody could guess the column
+contract: `GET /admin/questions/import/template` now serves a ready-made
+`questions-template.csv` (headers + three example rows, one with an image URL),
+linked from the import page.
+
+**Admin scan-ability.** The sidebar ships as a flat 13–16 item list — and seven
+modules each carry their own NAV copy with slightly different members. The
+template now groups by id (Overview / People / Quiz & content / Website /
+System) with a "More" fallback so an unknown id can never silently disappear;
+the dashboard gained a quick-action row (New question · Import · New category ·
+Levels · Users).
+
+**User management shows engagement.** `/admin/users/{id}` gained a Progress
+card — total XP, current/longest daily streak, last activity date — next to
+profile, roles and the audit feed, so retention questions are answerable from
+one screen.
+
+Verified: `ruff check` ✓ · full pytest exit=0 ✓ (5 new tests: image roundtrip,
+scheme rejection ×2 at form/import, template contract). Flutter
+`analyze`/`test` → user rerun.

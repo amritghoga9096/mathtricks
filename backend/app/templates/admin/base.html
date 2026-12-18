@@ -64,11 +64,48 @@
     </div>
     {% endif %}
     {% endif %}
-    <nav class="flex-1 px-2 py-3 space-y-1">
-      {% for id, href, label in nav %}
-      <a href="{{ href }}"
-         class="block rounded px-3 py-2 text-sm {% if active == id %}bg-indigo-600 text-white{% else %}hover:bg-slate-800{% endif %}">{{ label }}</a>
+    {# Grouped sidebar (D-168): flat13+ item lists are hard to scan; each
+       module ships its own NAV copy, so groups match by id and anything
+       unknown falls through to "More" instead of disappearing. #}
+    {% set groups = [
+        ('Overview', ['dashboard']),
+        ('People', ['orgs', 'users']),
+        ('Quiz & content', ['content', 'questions', 'levels', 'badges']),
+        ('Website', ['pages', 'blog', 'messages', 'outbox']),
+        ('System', ['roles', 'audit', 'settings', 'secrets', 'flags', 'mfa']),
+    ] %}
+    {% set known = ['dashboard', 'orgs', 'users', 'content', 'questions', 'levels',
+                    'badges', 'pages', 'blog', 'messages', 'outbox', 'roles',
+                    'audit', 'settings', 'secrets', 'flags', 'mfa'] %}
+    <nav class="flex-1 px-2 py-3 space-y-4 overflow-y-auto">
+      {% for group_label, ids in groups %}
+        {% set ns = namespace(items=[]) %}
+        {% for item in nav if item[0] in ids %}{% set ns.items = ns.items + [item] %}{% endfor %}
+        {% if ns.items %}
+        <div>
+          <div class="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">{{ group_label }}</div>
+          <div class="space-y-1">
+            {% for id, href, label in ns.items %}
+            <a href="{{ href }}"
+               class="block rounded px-3 py-2 text-sm {% if active == id %}bg-indigo-600 text-white{% else %}hover:bg-slate-800{% endif %}">{{ label }}</a>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
       {% endfor %}
+      {% set ns2 = namespace(items=[]) %}
+      {% for item in nav if item[0] not in known %}{% set ns2.items = ns2.items + [item] %}{% endfor %}
+      {% if ns2.items %}
+      <div>
+        <div class="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">More</div>
+        <div class="space-y-1">
+          {% for id, href, label in ns2.items %}
+          <a href="{{ href }}"
+             class="block rounded px-3 py-2 text-sm {% if active == id %}bg-indigo-600 text-white{% else %}hover:bg-slate-800{% endif %}">{{ label }}</a>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
     </nav>
     <form method="post" action="/admin/logout" class="p-3 border-t border-slate-800">
       <button class="w-full rounded bg-slate-800 px-3 py-2 text-sm hover:bg-slate-700">Sign out</button>

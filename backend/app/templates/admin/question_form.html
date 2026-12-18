@@ -85,6 +85,16 @@
   {{ text_input('Explanation (shown after answering)', 'explanation', question.explanation if question else '') }}
   {{ text_input('Hint (optional)', 'hint', question.hint if question else '') }}
 
+  <div>
+    <label class="block text-sm font-medium">Image URL (optional)</label>
+    <input name="image_url" type="url" value="{{ question.image_url if question and question.image_url else '' }}"
+           class="mt-1 w-full rounded border border-slate-300 px-3 py-2">
+    <p class="mt-1 text-xs text-slate-400">Shown above the question in the app. https:// links only.</p>
+    {% if question and question.image_url %}
+    <img src="{{ question.image_url }}" alt="" class="mt-2 h-24 rounded border border-slate-200 object-cover">
+    {% endif %}
+  </div>
+
   <div class="grid grid-cols-3 gap-3">
     <div>
       <label class="block text-sm font-medium">Time limit (s)</label>

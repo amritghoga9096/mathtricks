@@ -28,6 +28,19 @@
   {% endfor %}
 </div>
 
+<div class="mb-8 flex flex-wrap gap-2">
+  <a href="/admin/questions/new"
+     class="cursor-pointer rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors duration-200 hover:bg-indigo-700">New question</a>
+  <a href="/admin/questions/import"
+     class="cursor-pointer rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors duration-200 hover:border-indigo-400 hover:text-indigo-700">Import CSV/Excel</a>
+  <a href="/admin/content/new"
+     class="cursor-pointer rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors duration-200 hover:border-indigo-400 hover:text-indigo-700">New category</a>
+  <a href="/admin/levels"
+     class="cursor-pointer rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors duration-200 hover:border-indigo-400 hover:text-indigo-700">Levels</a>
+  <a href="/admin/users"
+     class="cursor-pointer rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors duration-200 hover:border-indigo-400 hover:text-indigo-700">Users</a>
+</div>
+
 {# Chart data as a non-executable data island: CSP has no inline scripts,
    so the renderer lives in static/admin-dashboard.js. #}
 <script type="application/json" id="dashboard-data">{{ chart | tojson }}</script>

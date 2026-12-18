@@ -29,7 +29,7 @@ from app.core.security import (
 from app.db.models.admin import FeatureFlag, IntegrationSecret, SystemSetting
 from app.db.models.auth import AuditLog, Permission, Role, RolePermission
 from app.db.models.content import ContentNode, Question
-from app.db.models.gamification import Badge, XpLedger
+from app.db.models.gamification import Badge, UserStreak, XpLedger
 from app.db.models.site import BlogPost, ContactMessage, Page
 from app.db.models.user import User
 from app.db.rls import identity_scope
@@ -663,11 +663,24 @@ def user_detail(request: Request, user_id: str):
             .order_by(AuditLog.created_at.desc())
             .limit(15)
         ).scalars().all()
+        # D-168: engagement at a glance — admins manage retention from here.
+        xp_total = (
+            db.execute(
+                select(func.coalesce(func.sum(XpLedger.delta), 0)).where(
+                    XpLedger.user_id == uid
+                )
+            ).scalar()
+            or 0
+        )
+        streak = db.execute(
+            select(UserStreak).where(UserStreak.user_id == uid)
+        ).scalar_one_or_none()
         return _page(
             request,
             "user_detail.html",
             {"u": user, "roles": roles, "permissions": permissions,
-             "active_sessions": len(sessions), "audit_rows": audit_rows},
+             "active_sessions": len(sessions), "audit_rows": audit_rows,
+             "xp_total": int(xp_total), "streak": streak},
         )
     finally:
         db.close()

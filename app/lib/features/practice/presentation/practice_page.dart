@@ -247,6 +247,20 @@ class _QuestionFormState extends State<_QuestionForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (question.imageUrl != null && question.imageUrl!.isNotEmpty) ...[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Image.network(
+              question.imageUrl!,
+              height: 180,
+              width: double.infinity,
+              fit: BoxFit.cover,
+              // Offline-first: a dead image link degrades to no image.
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         if (question.hint != null && question.hint!.isNotEmpty) ...[
           Text(
             'Hint: ${question.hint!}',

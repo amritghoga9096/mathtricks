@@ -1575,3 +1575,23 @@ transactional email delivery reliable instead of synchronous.
   `ac72761`): `flutter analyze` → No issues found! · `flutter test` →
   **109/109 passed** — this run also closes the pending D-166-fix
   (`1879afc`) verification.
+
+### D-168 — quiz-hub stage 1 (admin + visual questions)
+- `questions.image_url` (0018): form + CSV/XLSX import + API + Flutter
+  practice render (offline-safe errorBuilder); https-only, javascript: rejected.
+- One-click `questions-template.csv` download (column contract + examples).
+- Grouped admin sidebar (7 NAV copies reconciled by id + "More" fallback),
+  dashboard quick actions, user-detail Progress card (XP + streaks).
+- Verified: ruff ✓ · full pytest exit=0 ✓ (5 new tests).
+
+**Roadmap queued (needs user inputs — see reply):**
+- D-169 gamification+progress deep pass, countdown timer audio, premium
+  motion — no external deps.
+- D-170 AdMob (banner + rewarded → unlock locked levels) + privacy policy —
+  needs AdMob app/ad-unit IDs.
+- D-171 Razorpay revenue (plans, checkout, verify) — needs test API keys.
+- D-172 FCM + shareable deep links — needs Firebase project (google-services.json).
+- D-173 branding (logo/app icon/landing art, generated here) + aspirant
+  positioning copy — needs the app-name decision.
+- WebGL/three.js: judged NOT needed — Flutter's own animation stack covers
+  premium motion on mobile; three.js is web-only overhead.

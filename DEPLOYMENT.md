@@ -66,6 +66,7 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"   # SECRET_KEY
 | `DEBUG`, `DOCS_ENABLED` | `false` | public Swagger on an admin API |
 | `SECRET_KEY` | 48+ random bytes | tokens forgeable from the repo default |
 | `DATABASE_URL` | **`mathtricks_app`**, not the owner | RLS silently bypassed (D-087) |
+| `POSTGRES_OWNER_PASSWORD` | the owner's password — compose feeds it into the **migrate job's** `DATABASE_URL` (D-155) | migrate cannot connect, or (if it fell back to the app URL) the first new migration fails on DDL the app role must not have |
 | `CORS_ORIGINS` | exact app/web origins | `*`-ish config + credentials |
 | `FRONTEND_BASE_URL` | `https://…` | password-reset links point at localhost; since D-151: `/login` and `/register` render the "app not served here" page instead of redirecting (left at the default, a real visitor would be sent to their own machine — the guard refuses) |
 | `REQUIRE_ADMIN_MFA` | `true` | admin accounts without a second factor |
@@ -95,6 +96,15 @@ NOTICE:  app role OK: superuser=f, bypassrls=f, policies=12
 
 ✅ That exact output was produced in the sandbox against a freshly migrated
 database (`D-089`). If it raises instead, do not start the API — fix the role.
+
+The `migrate` job connects as `mathtricks_owner` with
+`POSTGRES_OWNER_PASSWORD`; the API connects as `mathtricks_app` with
+`DATABASE_URL` — two roles, one `.env` (D-155). On an **existing volume**
+initialized before the role split, `init-db.sql` never ran: create
+`mathtricks_owner` (login, the password `POSTGRES_OWNER_PASSWORD` names),
+transfer `ALTER DATABASE`/schema/table/sequence ownership to it, then run the
+two SQL steps above by hand — `10-init.sql` only fires on an empty data
+directory.
 
 Then:
 

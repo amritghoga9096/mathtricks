@@ -73,6 +73,17 @@ services:
     <<: *api-image
     restart: "no"
     command: ["alembic", "upgrade", "head"]
+    # D-155: migrations need DDL; the app role must never have it (D-087).
+    # .env.example has always said POSTGRES_OWNER_PASSWORD is "for the migrate
+    # service" — this is where that becomes true, instead of the job silently
+    # inheriting the app's DATABASE_URL and failing on the first new migration.
+    # YAML merge gotcha: a local `environment:` key REPLACES the anchor's
+    # entirely (no deep merge), so the three x-api-image overrides repeat here.
+    environment:
+      ENVIRONMENT: production
+      DEBUG: "false"
+      DOCS_ENABLED: "false"
+      DATABASE_URL: postgresql+psycopg://mathtricks_owner:${POSTGRES_OWNER_PASSWORD}@postgres:5432/mathtricks
     networks: [data]
     depends_on:
       postgres:

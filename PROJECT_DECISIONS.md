@@ -5668,3 +5668,56 @@ mentions, the Known-issues line, TESTING_GUIDE's stale "text-search tests"
 sentence plus the new test row.
 
 Suite 540 passed (539 + 1), `ruff check app tests` clean.
+
+
+## D-155 — one URL cannot serve two roles (prod compose, found by a real boot)
+
+The API would not start on the first honest run of `docker-compose.prod.yml`:
+the RLS guard (D-087) saw a superuser connection and refused — correct
+behaviour, the control working as designed. The obvious repair, pointing
+`DATABASE_URL` at `mathtricks_app`, exposed the second half of the problem:
+`migrate` shares the image anchor's `env_file: .env` and had no URL of its
+own, so alembic would inherit the app's — and the app role is *deliberately*
+denied DDL. The first new migration after a "fixed" `.env` would have failed
+on `CREATE TABLE`, from a job whose whole purpose is to run it.
+
+The design had already said what to do. `.env.example`:
+
+    # Set DATABASE_URL above to use mathtricks_app, and POSTGRES_OWNER_PASSWORD
+    # here for the `migrate` service (which needs DDL rights the app role must
+    # not have).
+
+— and the compose file never used that variable for the migrate service.
+The intent existed; the wiring did not. A comment describing a configuration
+that no file enforces is a wish, not a design.
+
+**Fixed**: the `migrate` service now sets
+
+    DATABASE_URL: postgresql+psycopg://mathtricks_owner:${POSTGRES_OWNER_PASSWORD}@postgres:5432/mathtricks
+
+so one `.env` carries both roles: the app connects as `mathtricks_app`
+(never superuser, never BYPASSRLS — the guard's precondition), the job
+connects as the owner (DDL the app must not hold). Two details worth the
+lines they cost:
+
+- **YAML merge keys replace, they do not deep-merge.** A local
+  `environment:` key on `migrate` would have discarded the anchor's
+  `ENVIRONMENT`/`DEBUG`/`DOCS_ENABLED`, and the job would have run with
+  `ENVIRONMENT=local`. The three overrides are repeated, with a comment
+  saying why — the trap is invisible until something reads settings.
+- **Legacy volumes.** `init-db.sql` fires only on an empty data directory, so
+  a cluster initialized before the role split has no `mathtricks_owner` at
+  all — DEPLOYMENT now says exactly what to run once by hand (create the
+  role, transfer ownership, then the two documented SQL steps).
+
+**Guard**: `tests/test_prod_compose_contract.py` — four text-level tests (CI
+has no Docker, so the file *is* the interface): every `DATABASE_URL` literal
+in the compose must sit inside the migrate block (api/worker/beat inherit
+the app URL from `.env`, never pin their own); migrate must name
+`mathtricks_owner` and `${POSTGRES_OWNER_PASSWORD}` and must not mention
+`mathtricks_app`; the three anchor overrides must be repeated;
+`.env.example` must keep documenting both variables. Discrimination: delete
+the environment block → two tests fail; give `api` its own `DATABASE_URL` →
+the placement test fails. Both probes run and restored.
+
+Suite 544 passed (540 + 4), `ruff check .` clean.

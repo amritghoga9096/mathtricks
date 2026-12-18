@@ -60,7 +60,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
           appBar: AppBar(title: const Text('Browse content')),
           body: switch (state.status) {
             BrowseStatus.initial || BrowseStatus.loading =>
-              const Center(child: CircularProgressIndicator()),
+              const SkeletonList(),
             BrowseStatus.failure => Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24),

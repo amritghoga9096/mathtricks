@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:mathtricks_app/app/di/app_scope.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_cubit.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_state.dart';
+import 'package:mathtricks_app/shared/widgets/brand_mark.dart';
 import 'package:go_router/go_router.dart';
 
 /// Sign-in form against POST /api/v1/auth/login (Phase 4, D-042).
@@ -65,6 +67,10 @@ class _LoginPageState extends State<LoginPage> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      const Center(
+                        child: BrandMark(size: 56),
+                      ).animate().fadeIn(duration: 300.ms),
+                      const SizedBox(height: 16),
                       Text(
                         'Welcome back',
                         style: Theme.of(context).textTheme.headlineSmall,

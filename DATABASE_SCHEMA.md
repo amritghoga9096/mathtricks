@@ -240,7 +240,8 @@ Indexes:
 
 Indexes: `(node_id, status, difficulty)`, `(organization_id, status)`,
 `(type)`, GIN on `metadata` for tag search, optional GIN trigram on
-`statement` for admin search (pg_trgm extension — enable in Phase 3).
+`statement` for admin search (pg_trgm — shipped D-154, availability-
+conditional: created where the extension exists, skipped where it does not).
 
 ### 3.3 `question_versions` (version history)
 (question_id, content_version, snapshot JSONB, changed_by, changed_at) —
@@ -551,7 +552,9 @@ server_watermark TIMESTAMPTZ, client_state JSONB (retries etc.).
   `(user_id, started_at DESC)`, content `(organization_id, status, type)`.
 - Partial indexes for active rows: refresh tokens, published content,
   pending sync events.
-- `pg_trgm` (extension, Phase 3) for admin full-text search on questions.
+- `pg_trgm` (extension) for admin full-text search on questions — migration
+  `0017` creates extension + GIN index where available (D-154); the embedded
+  test bundle has no contrib and skips by design.
 - Leaderboards: Redis sorted sets hot path; Postgres snapshots historical.
 - Connection pooling: PgBouncer **only if** container count grows — start
   with SQLAlchemy pool settings (documented, not premature).

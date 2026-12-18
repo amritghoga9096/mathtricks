@@ -210,9 +210,10 @@ in scope to harden further before launch.
 
 ### T8 — Admin MFA bypass (severity: medium) · **closed (D-124)**
 
-TOTP MFA exists for admin roles. It is **not enforced** for every admin — a role
-without MFA enrolled can still sign in. Enforcing it is a product decision, not
-a code gap; flagged in §5.
+TOTP MFA exists for admin roles. It was **not enforced** for every admin — a
+role without MFA enrolled could still sign in. (Closed since: D-141..145 made
+`REQUIRE_ADMIN_MFA` default-on, so a privileged account without an enrolled
+factor is refused at login; §5's closed table, row 4.)
 
 **Fixed in D-101:** a code could be *replayed*. The same six digits with the
 same `mfa_pending` token minted a second, independent session family on both
@@ -221,10 +222,13 @@ that works twice is a password; the attack is eavesdropping, not cryptanalysis.
 Codes are now single-use per `(user, time-step)` in `mfa_used_steps`, claimed by
 an INSERT so the database serialises it across workers.
 
-Still open, by choice: MFA is optional for privileged roles (above), and the
-*setup/enable/disable* confirmation codes accept a replay — those re-run an
-operation the owner already performed on themselves, so there is no new
-capability to gain, but it is listed in §5 rather than left unsaid.
+**Both items once listed here are now closed** (D-153 triage found them stale):
+MFA for privileged roles — D-141..145, default `True`, first-boot warning for
+privileged accounts still missing a factor; *setup/enable/disable* confirmation
+codes — D-124/125 routed every enrolment operation through
+`mfa.verify_or_raise`, so one code can no longer both enable and disable a
+factor. What genuinely remains open is §5's list: CAPTCHA and third-party
+authentication, both deliberately unbuilt (D-093).
 
 ### T9 — Secrets at rest (severity: medium) · **verified**
 

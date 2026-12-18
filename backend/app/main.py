@@ -3,6 +3,7 @@
 import logging
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -41,6 +42,55 @@ logger = logging.getLogger("app.access")
 settings = get_settings()
 
 
+def _seed_cms_on_first_boot() -> None:
+    """D-152: a fresh deploy must serve the site, not 404s.
+
+    The markdown seed (D-057) was reachable only through an admin who had
+    already logged in and found `/admin/cms/seed` — so on a fresh install
+    the entire public nav (/, /features, /pricing, …) 404'd until somebody
+    did, and nothing in DEPLOYMENT.md mentioned it. `tests/test_site.py`
+    hid the gap by seeding in a fixture.
+
+    Run it here when — and only when — there are no pages at all: an empty
+    table is the one state where re-seeding cannot overwrite an editor's
+    work (`seed_all` is idempotent by slug but updates in place). One
+    transaction: a crash rolls back and the next boot retries, and a
+    concurrent worker loses the unique-slug race loudly instead of
+    half-seeding.
+
+    Never fatal: a seed failure must not stop the API — the site was all
+    404s yesterday; today it must still boot. It logs instead, loudly.
+    """
+    from sqlalchemy import func, select
+
+    from app.db.models.site import Page
+    from app.db.session import SessionLocal
+    from app.modules.site.seed import seed_all
+
+    db = SessionLocal()
+    try:
+        if db.scalar(select(func.count()).select_from(Page)) != 0:
+            return
+        counts = seed_all(db)
+        db.commit()
+        logger.info("cms_seeded_on_first_boot %s", counts)
+    except Exception:  # noqa: BLE001 — never block startup on content
+        db.rollback()
+        logger.warning(
+            "first-boot CMS seed failed; public pages may be missing "
+            "(re-run from the admin UI: /admin/cms/seed)",
+            exc_info=True,
+        )
+    finally:
+        db.close()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    _seed_cms_on_first_boot()
+    yield
+
+
 def create_app() -> FastAPI:
     setup_logging(settings.log_level)
     _assert_rls_in_production()
@@ -51,6 +101,7 @@ def create_app() -> FastAPI:
         docs_url="/docs" if settings.docs_enabled else None,
         redoc_url="/redoc" if settings.docs_enabled else None,
         openapi_url="/openapi.json" if settings.docs_enabled else None,
+        lifespan=lifespan,
     )
 
     app.add_middleware(SecurityHeadersMiddleware)

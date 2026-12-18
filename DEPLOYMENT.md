@@ -108,6 +108,14 @@ curl -fsS http://localhost:8000/healthz 2>/dev/null || \
 `/readyz` returns 503 with a `checks` map when a dependency is down; it is the
 one to watch, not `/healthz`.
 
+**The public site seeds itself on first boot (D-152).** When the `pages`
+table is empty, app startup loads the markdown content from
+`backend/content/site/` — no manual step, and nothing to forget. It only
+ever runs on an *empty* table, so it never overwrites edits made in the
+CMS; to re-run it deliberately, use **Admin → CMS → Seed** (`/admin/cms/seed`,
+idempotent by slug). If startup logs `first-boot CMS seed failed`, the API
+still came up — fix the cause and re-run that button.
+
 ## 5. TLS
 
 ```bash

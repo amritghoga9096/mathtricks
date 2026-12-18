@@ -141,6 +141,22 @@ block keeps `/.well-known/acme-challenge/` reachable specifically so renewal
 works after HTTPS is enforced — if you delete that block, renewal fails 60–90
 days later, in production, at night.
 
+**No public domain (local staging on a dev machine)?** nginx only needs the
+two files to exist — drop a self-signed pair where `prod.conf` looks for
+them (D-159; `certbot/` is gitignored so keys never reach the repo):
+
+```bash
+mkdir -p certbot/conf/live/mathtricks
+openssl req -x509 -nodes -newkey rsa:2048 -days 365 \
+  -keyout certbot/conf/live/mathtricks/privkey.pem \
+  -out certbot/conf/live/mathtricks/fullchain.pem \
+  -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+docker compose -f docker-compose.prod.yml restart nginx
+```
+
+The browser will warn — that is what a self-signed certificate *should* do.
+Real domain: use the certbot command above instead.
+
 ⚠️ Not executed here: no public domain or CA in the sandbox.
 
 ## 6. Backups

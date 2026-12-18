@@ -5847,3 +5847,62 @@ next to `index.html` on the dev machine.
 No backend change; the CI has no Flutter, so the running app on the dev
 machine is the verification — without the fix it dies in `main()` with the
 error above, with it the engine boots.
+
+
+## D-161 — the UI pass: a real design system, light/dark, and celebrations
+
+The app was functional but plain: a stock indigo seed, one AppBar theme,
+bare button stacks, `ThemeMode.system` hardcoded with no way to change it,
+and no celebration anywhere. This is the "fang-level" pass the product
+owner asked for — built on the architecture the app already had, not
+around it.
+
+**Design system.** `AppTheme` now themes every component features
+actually use — cards, inputs (filled + focused borders), the three button
+kinds, dialogs, snackbars, chips, list tiles, dividers, FABs, bottom
+sheets — plus a tuned type scale (weight and tracking only, so text
+scaling keeps working). Light and dark come from one `_build(brightness)`
+with `ColorScheme.fromSeed`, so the two schemes cannot drift apart.
+Geometry still flows exclusively through the `AppTokens` ThemeExtension
+(SYSTEM_ARCHITECTURE §4.2); `AppColors` gained `violet` (brand gradient
+end) and `gold` (rewards accents), and `AppGradients.brand` is the one
+gradient any feature may use.
+
+**Theme mode (D-161a).** `ThemeCubit` (app layer) holds `system → light
+→ dark`, persisted in `SharedPreferences` — chosen over hydrated_bloc's
+storage because the app's primary target here is the web, where
+`shared_preferences` is a plain localStorage shim and needs no storage
+directory ceremony. `main()` is now async and loads the mode before the
+first frame, so there is no flash of the wrong scheme. `ThemeModeButton`
+cycles the three modes from the AppBar and deliberately degrades to an
+inert button when no provider exists — minimal test harnesses build their
+pages bare, and an AppBar action must not throw from a missing provider.
+
+**Celebrations and motion.** `CelebrationLayer` wraps a screen and
+exposes `of(context).fire()`; it also supports `autofire`, which bursts
+on every *rising edge* of the flag (mount, or false → true across a
+rebuild) — one mechanism covers "first correct answer", "rewards loaded",
+and "refresh landed". Confetti fires on a correct practice answer and on
+every rewards load. Entrance motion uses `flutter_animate`, always
+one-shot: widget tests call `pumpAndSettle`, and a looping animation on a
+pumped screen would hang them forever. That constraint is also why
+`shimmer` (infinite by nature) appears only on the browse screen's
+loading skeleton — a surface no widget test pumps, since those tests
+drive `ContentTreeCubit` directly.
+
+**Libraries.** Added `shared_preferences`, `confetti`,
+`flutter_animate`, `shimmer`. Deliberately *not* added: `google_fonts`
+(downloads fonts at runtime — wrong for an offline-first app),
+`lottie` (animation assets for no current need), and any charting or
+hero package before there is a screen that needs one.
+
+**What must not break.** Every string and widget type the 17 existing
+test files assert is preserved — `MathTricks`, `Welcome back`,
+`Offline-first math practice`, `Correct!`/`Not quite`, the reward
+balances, `FilledButton`-with-`Sign in`, the single splash
+`CircularProgressIndicator`, the rewards `ListView` drag. New widget
+tests cover the theme cubit's persistence/cycle, both schemes' component
+themes, and the celebration layer's fire/autofire paths. Verification is
+the local toolchain — `flutter analyze` + `flutter test` + a run on the
+dev machine (this environment has no Flutter SDK); structural balance of
+all eighteen touched files was machine-checked before push.

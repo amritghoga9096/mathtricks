@@ -70,6 +70,32 @@ class _LevelsAdapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+/// No keystores in widget tests — the real TokenStorage talks to a
+/// platform channel that never answers, which hangs the whole request
+/// chain (the same trap content_cache_tenant_test dodges).
+class _FakeTokenStorage implements TokenStorage {
+  @override
+  Future<String?> readActiveOrg() async => null;
+
+  @override
+  Future<void> saveActiveOrg(String? organizationId) async {}
+
+  @override
+  Future<String?> readAccess() async => null;
+
+  @override
+  Future<String?> readRefresh() async => null;
+
+  @override
+  Future<void> saveTokens({
+    required String accessToken,
+    required String refreshToken,
+  }) async {}
+
+  @override
+  Future<void> clear() async {}
+}
+
 Map<String, dynamic> _level({
   required String id,
   required String name,
@@ -96,7 +122,7 @@ Map<String, dynamic> _level({
 Widget _app(_LevelsAdapter http, Widget child) {
   final api = ApiClient(
     baseUrl: 'http://test.local',
-    storage: TokenStorage(),
+    storage: _FakeTokenStorage(),
   );
   api.dio.httpClientAdapter = http;
   final db = AppDatabase(NativeDatabase.memory());
@@ -104,12 +130,12 @@ Widget _app(_LevelsAdapter http, Widget child) {
     home: AppScope(
       api: api,
       db: db,
-      tokens: TokenStorage(),
+      tokens: _FakeTokenStorage(),
       auth: AuthCubit(FakeAuthRepository()),
       engine: SyncEngine(
         db: db,
         transport: ApiSyncTransport(api: api),
-        storage: TokenStorage(),
+        storage: _FakeTokenStorage(),
       ),
       content: FakeContentRepository(),
       practice: FakePracticeRepository(),

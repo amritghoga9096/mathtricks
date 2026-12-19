@@ -29,6 +29,7 @@ from app.db.models.gamification import (
 )
 from app.db.models.organization import Organization
 from app.db.models.orgs import OrgMember, SubscriptionPlan
+from app.db.models.payment import UserEntitlement
 from app.db.models.progress import (
     Attempt,
     Level,
@@ -78,4 +79,5 @@ __all__ = [
     "User",
     "UserIdentity",
     "UserRole",
+    "UserEntitlement",
 ]

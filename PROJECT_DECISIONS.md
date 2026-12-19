@@ -6139,3 +6139,46 @@ one screen.
 Verified: `ruff check` ✓ · full pytest exit=0 ✓ (5 new tests: image roundtrip,
 scheme rejection ×2 at form/import, template contract). Flutter
 `analyze`/`test` → user rerun.
+
+
+## D-170 — AdMob integration (demo units) + privacy disclosure
+
+`google_mobile_ads ^6.0.0` behind a facade (`core/ads/ad_service.dart`)
+that is a no-op everywhere it cannot work: web (no plugin implementation),
+desktop, widget tests (host VM), and any init failure — callers only see
+`supported` and futures that complete, never an exception. The home page
+gains one banner slot (Google's **demo unit** as the default, swappable via
+`--dart-define=AD_BANNER_ID=`); `preloadRewarded`/`showRewarded` ship with
+the service so the level-unlock flow (D-169) has its reward primitive
+ready. The privacy policy gained the AdMob disclosure section (ad id,
+opt-out links, Plus = no ads) — AdMob approval requires exactly this.
+
+Android build note: the plugin needs core-library desugaring; `android/`
+is local to the user's Mac, so the exact gradle blocks were sent in the
+reply rather than committed here.
+
+## D-171 — Razorpay learner payments (Plus ₹99/month)
+
+Revenue path for the aspirant hub. **The site has no session** (D-151 —
+its Sign in link hands off to the app), so checkout lives in the app and
+the server exposes a bearer-authenticated API under `/api/v1/payments/*`:
+
+- `POST /order` — validates against `PLANS` (Plus = 9900 paise / 30 days,
+  matching the pricing card exactly), creates the Razorpay order through
+  `payments/gateway.py` (httpx, basic auth), parks a `created` entitlement;
+- `POST /verify` — HMAC-SHA256(order|payment, key_secret), then the row
+  walks to `paid` with `expires_at`; idempotent on double-tap;
+- `POST /webhook` — signature over the **raw body** with the webhook
+  secret, `payment.captured` handled idempotently (Razorpay retries);
+- `GET /entitlement` — the premium flag the app's ad-gate will read.
+
+`user_entitlements` (migration **0019**): one row per attempt, unique
+partial index on the order id because verify and webhook both resolve by
+it. Settings default empty = **payments disabled** (503, no network) —
+that is how local/CI run. Rate limits: 10 orders/min, 30 verifies/min.
+Admin user page shows the active Plus expiry. Six new tests cover auth,
+flow, bad signature, webhook idempotency and the disabled path; the
+gateway itself is monkeypatched (no network in tests) while the HMAC
+paths run for real — they are the trust boundary.
+
+App-side checkout sheet (razorpay_flutter) = D-171b, next.

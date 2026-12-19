@@ -30,6 +30,7 @@ from app.db.models.admin import FeatureFlag, IntegrationSecret, SystemSetting
 from app.db.models.auth import AuditLog, Permission, Role, RolePermission
 from app.db.models.content import ContentNode, Question
 from app.db.models.gamification import Badge, UserStreak, XpLedger
+from app.db.models.payment import UserEntitlement
 from app.db.models.site import BlogPost, ContactMessage, Page
 from app.db.models.user import User
 from app.db.rls import identity_scope
@@ -675,12 +676,23 @@ def user_detail(request: Request, user_id: str):
         streak = db.execute(
             select(UserStreak).where(UserStreak.user_id == uid)
         ).scalar_one_or_none()
+        premium_until = None
+        for ent in db.execute(
+            select(UserEntitlement)
+            .where(UserEntitlement.user_id == uid, UserEntitlement.status == "paid")
+            .order_by(UserEntitlement.created_at.desc())
+            .limit(5)
+        ).scalars().all():
+            if ent.expires_at is None or ent.expires_at > datetime.now(timezone.utc):
+                premium_until = ent.expires_at
+                break
         return _page(
             request,
             "user_detail.html",
             {"u": user, "roles": roles, "permissions": permissions,
              "active_sessions": len(sessions), "audit_rows": audit_rows,
-             "xp_total": int(xp_total), "streak": streak},
+             "xp_total": int(xp_total), "streak": streak,
+             "premium_until": premium_until},
         )
     finally:
         db.close()

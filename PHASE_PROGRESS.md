@@ -1599,3 +1599,15 @@ transactional email delivery reliable instead of synchronous.
   positioning copy — needs the app-name decision.
 - WebGL/three.js: judged NOT needed — Flutter's own animation stack covers
   premium motion on mobile; three.js is web-only overhead.
+
+### D-170 + D-171 — ads + payments (keys delivered by the user)
+- AdMob: google_mobile_ads behind a no-op-anywhere facade; home banner
+  (demo units, --dart-define swappable); rewarded primitive ready for
+  D-169 level unlocks; privacy policy gained the AdMob disclosure.
+- Razorpay: /api/v1/payments/{order,verify,entitlement,webhook},
+  user_entitlements (0019), HMAC verify + raw-body webhook signature,
+  PLANS matched to the pricing card (Plus ₹99/30d), disabled-by-default
+  settings, admin user page shows Plus expiry. 6 new tests.
+- Verified: ruff ✓ · full pytest exit=0 ✓. Flutter → user rerun.
+- Pending: D-171b in-app checkout sheet (razorpay_flutter), D-169
+  levels + rewarded unlock, FCM (needs Firebase project), D-173 name.

@@ -56,6 +56,11 @@ dependencies:
   # (D-166). Real push (FCM) is a separate integration needing a
   # Firebase project — see the decision log.
   flutter_local_notifications: ^23.0.0
+  # Ads (D-170): banner on home + rewarded for unlocks. Google's DEMO
+  # ad units ship as defaults (safe everywhere); swap via
+  # --dart-define=AD_BANNER_ID=... once real units exist. No web
+  # implementation — AdService no-ops on web and in tests.
+  google_mobile_ads: ^6.0.0
 
 dev_dependencies:
   flutter_test:

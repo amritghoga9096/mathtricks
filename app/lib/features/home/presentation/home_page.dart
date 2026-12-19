@@ -2,7 +2,10 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:google_mobile_ads/google_mobile_ads.dart';
+
 import 'package:mathtricks_app/app/di/app_scope.dart';
+import 'package:mathtricks_app/core/ads/ad_service.dart';
 import 'package:mathtricks_app/app/theme/app_tokens.dart';
 import 'package:mathtricks_app/app/shell/app_shell.dart';
 import 'package:mathtricks_app/app/theme/theme_mode_button.dart';
@@ -146,6 +149,8 @@ class HomePage extends StatelessWidget {
       Center(child: _accountButton(context)),
       SizedBox(height: tokens.spacingLg),
       const _SyncStatusLine(),
+      const SizedBox(height: tokens.spacingMd),
+      const _HomeBanner(),
     ];
 
     return Scaffold(
@@ -288,6 +293,46 @@ class _HowDayGoes extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// AdMob banner slot (D-170). Renders nothing on web, desktop, or in
+/// widget tests — AdService.supported is false there, so the plugin is
+/// never touched on those platforms.
+class _HomeBanner extends StatefulWidget {
+  const _HomeBanner();
+
+  @override
+  State<_HomeBanner> createState() => _HomeBannerState();
+}
+
+class _HomeBannerState extends State<_HomeBanner> {
+  BannerAd? _ad;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final ad = await AdService.instance.loadBanner();
+    if (ad != null && mounted) setState(() => _ad = ad);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ad = _ad;
+    if (!AdService.instance.supported || ad == null) {
+      return const SizedBox.shrink();
+    }
+    return Center(
+      child: SizedBox(
+        width: ad.size.width.toDouble(),
+        height: ad.size.height.toDouble(),
+        child: AdWidget(ad: ad),
+      ),
     );
   }
 }

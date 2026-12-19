@@ -51,7 +51,8 @@ class _LevelSessionPageState extends State<LevelSessionPage> {
     // AppScope lookup must not run inside initState (dependOn assert).
     if (_started) return;
     _started = true;
-    _start();
+    // Deferred past the build phase — _start's first act is setState.
+    Future.microtask(_start);
   }
 
   @override

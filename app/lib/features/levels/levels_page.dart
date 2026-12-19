@@ -28,7 +28,10 @@ class _LevelsPageState extends State<LevelsPage> {
     // inside initState) — first call only, like PlusSection.
     if (_started) return;
     _started = true;
-    _load();
+    // Deferred past the build phase: _load's first act is setState, and
+    // setState during didChangeDependencies throws ("called during
+    // build"), which killed the load and left the spinner spinning.
+    Future.microtask(_load);
   }
 
   Future<void> _load() async {

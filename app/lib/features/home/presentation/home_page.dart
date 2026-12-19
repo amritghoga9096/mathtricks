@@ -340,7 +340,7 @@ class _HomeBannerState extends State<_HomeBanner> {
     // would assert in debug the moment a real scope is above us.
     if (_started) return;
     _started = true;
-    _load();
+    Future.microtask(_load);
   }
 
   Future<void> _load() async {

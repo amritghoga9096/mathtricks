@@ -43,7 +43,14 @@ class PushService {
       final messaging = FirebaseMessaging.instance;
       await messaging.requestPermission(alert: true, badge: true, sound: true);
       await _ensureChannel();
+      // firebase_messaging 17 deprecates the token API in favour of
+      // register()/onRegistered, but those yield a Firebase Installation
+      // ID (FID), not an FCM registration token — the backend sender is
+      // built for FCM tokens, so we keep the working token API (still
+      // functional in v17) until the coordinated FID migration (PP).
+      // ignore: deprecated_member_use
       _token = await messaging.getToken();
+      // ignore: deprecated_member_use
       messaging.onTokenRefresh.listen((t) {
         _token = t;
         _registeredToken = null; // force re-register

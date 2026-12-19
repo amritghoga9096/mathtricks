@@ -5,6 +5,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import 'package:mathtricks_app/core/branding/brand.dart';
 import 'package:mathtricks_app/core/network/api_client.dart';
 
 /// FCM plumbing (D-172).
@@ -103,7 +104,7 @@ class PushService {
     final notification = message.notification;
     if (notification == null) return; // data-only: handled by backend
     _showLocal(
-      notification.title ?? 'MathTricks',
+      notification.title ?? Brand.instance.name,
       notification.body ?? '',
     );
   }

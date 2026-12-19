@@ -39,7 +39,7 @@ def _ui_login(client, email: str, password: str):
 def test_login_page_renders(client):
     resp = client.get("/admin/login")
     assert resp.status_code == 200
-    assert "MathTricks Admin" in resp.text
+    assert "RankAstra Admin" in resp.text
     assert 'name="password"' in resp.text
 
 

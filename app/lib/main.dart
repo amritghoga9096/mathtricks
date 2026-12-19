@@ -6,6 +6,7 @@ import 'package:mathtricks_app/app/di/app_scope.dart';
 import 'package:mathtricks_app/app/router/app_router.dart';
 import 'package:mathtricks_app/app/theme/app_theme.dart';
 import 'package:mathtricks_app/app/theme/theme_cubit.dart';
+import 'package:mathtricks_app/core/branding/brand.dart';
 import 'package:mathtricks_app/core/database/app_database.dart';
 import 'package:mathtricks_app/core/events/tenant_change_bus.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -97,6 +98,10 @@ Future<void> main() async {
   FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
   await PushService.instance.init();
 
+  // Branding (D-173): cache-first identity from the admin panel; the
+  // first frame may show the default, and BrandScope updates it live.
+  Brand.instance.bootstrap(api);
+
   runApp(MathTricksApp(
     theme: theme,
     api: api,
@@ -149,7 +154,8 @@ class MathTricksApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AppScope(
+    return BrandScope(
+      child: AppScope(
       theme: theme,
       api: api,
       db: db,
@@ -168,13 +174,14 @@ class MathTricksApp extends StatelessWidget {
       child: BlocBuilder<ThemeCubit, ThemeMode>(
         bloc: theme,
         builder: (context, themeMode) => MaterialApp.router(
-          title: 'MathTricks',
+          title: Brand.instance.name,
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light(),
           darkTheme: AppTheme.dark(),
           themeMode: themeMode,
           routerConfig: router,
         ),
+      ),
       ),
     );
   }

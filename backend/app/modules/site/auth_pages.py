@@ -33,11 +33,13 @@ from app.modules.auth.schemas import (
     password_problem,
     password_rules_text,
 )
+from app.modules.site.branding import branding_name, install_branding
 
 logger = logging.getLogger("app.site.auth_pages")
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "site"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+install_branding(templates)
 
 router = APIRouter(tags=["site-auth"])
 
@@ -54,9 +56,9 @@ def _render(
 
     payload = {
         "request": request,
-        "site_name": seo.SITE_NAME,
+        "site_name": branding_name(),
         "nav_links": [],
-        "default_description": "Manage your MathTricks account.",
+        "default_description": f"Manage your {branding_name()} account.",
         "canonical": seo.canonical,
         "absolute": seo.absolute,
         "noindex": True,  # account pages must never be indexed
@@ -260,9 +262,9 @@ def _app_unavailable(request: Request) -> HTMLResponse:
         request,
         "auth_message.html",
         state="unavailable",
-        heading="The MathTricks app isn\'t served from this site yet",
+        heading=f"The {branding_name()} app isn\'t served from this site yet",
         message=(
-            "Sign-in and sign-up live in the MathTricks app, and this "
+            f"Sign-in and sign-up live in the {branding_name()} app, and this "
             "server does not serve it. If you need to reset your password, "
             "/forgot-password still works."
         ),

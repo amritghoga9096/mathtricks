@@ -6,7 +6,7 @@ import 'package:mathtricks_app/app/theme/theme_cubit.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_cubit.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_state.dart';
 import 'package:mathtricks_app/shared/widgets/confirm_dialog.dart';
-import 'package:mathtricks_app/shared/widgets/brand_mark.dart';
+import 'package:mathtricks_app/shared/widgets/brand_logo.dart';
 import 'package:go_router/go_router.dart';
 
 /// Navigation drawer behind the shell's hamburger (D-164): identity
@@ -36,7 +36,7 @@ class AppDrawer extends StatelessWidget {
                   padding: const EdgeInsets.all(16),
                   child: Row(
                     children: [
-                      const BrandMark(size: 44),
+                      const BrandLogo(size: 44),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(

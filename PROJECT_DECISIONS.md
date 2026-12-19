@@ -6270,3 +6270,38 @@ table self-cleans. `POST /api/v1/push/test` (auth, 10/h) fires a test
 notification at the caller's own devices — the end-to-end check for the
 moment the key lands. Tests cover both postures with the sender itself
 monkeypatched (zero network in CI), same as payments.
+
+
+## D-173 — global branding: admin-editable name + logo (launch name RankAstra)
+
+**Why now** (mega-scope item 9, rebranded from the pending name pick): the
+brand has to be changeable without a deploy — name *and* logo — from the
+admin panel, so the identity decision never blocks a ship. The launch name
+is **RankAstra**, picked because it checked out unique best-effort (zero
+hits on the open web; 404 on both npm and PyPI registries) while reading
+like a real exam-prep brand (rank = the goal, astra = the weapon).
+
+**Storage** — no migration: the pair lives in the existing
+`system_settings` table under key `branding` as
+`{"name", "logo_url"}`. `GET /api/v1/site/branding` serves it publicly
+(defaults to RankAstra until first save); reads go through
+`site/branding.get_branding()` (10 s cache, cleared on every write).
+
+**Admin** — Settings → **Brand & logo**: name field + logo upload
+(PNG/JPG/WEBP, ≤ 2 MB, magic-byte checked) saved under
+`/static/branding/`, old file unlinked, audited as
+`branding_updated`. Every Jinja environment (11 template hosts) gets
+`branding()` + a live `site_name` proxy, so the site nav, admin sidebar,
+login/invite/reset pages, titles/OG meta and JSON-LD follow the panel
+immediately. Emails (verify/reset/lockout/invite), the TOTP issuer, the
+Razorpay sheet name and the push-test title read the same source.
+
+**App** — `core/branding/brand.dart`: `Brand` (ValueNotifier, default
+RankAstra) bootstrapped cache-first from shared_preferences then the
+public endpoint, exposed above the router via `BrandScope`
+(InheritedNotifier) — splash/home/onboarding/plus strings update live.
+`BrandLogo` (shared/widgets) swaps in the uploaded logo on all seven
+BrandMark surfaces and falls back to the vector mark on missing/loading/
+failed images. Markdown site content (about/features/privacy/terms/blog)
+was rewritten to the new name at the source; already-seeded pages are
+editable in Admin → Pages.

@@ -26,6 +26,7 @@ from app.db.models.orgs import MEMBER_STATUSES
 from app.modules.auth import repositories as auth_repo
 from app.modules.email import outbox
 from app.modules.orgs import repositories as repo
+from app.modules.site.branding import branding_name
 
 ASSIGNABLE_ROLES = ("org_owner", "org_admin", "teacher", "manager", "student")
 OWNER_ROLES = ("org_owner",)
@@ -323,7 +324,7 @@ def invite_member(
     outbox.enqueue(
         db,
         to=user.email,
-        subject=f"You are invited to {org.name} on MathTricks",
+        subject=f"You are invited to {org.name} on {branding_name()}",
         body=(
             f"{org.name} invited you to join as {role_key.replace('_', ' ')}.\n\n"
             f"Accept the invitation:\n"

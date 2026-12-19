@@ -7,8 +7,8 @@ from datetime import datetime
 from typing import Any
 
 from app.core.config import get_settings
+from app.modules.site.branding import branding_name
 
-SITE_NAME = "MathTricks"
 DEFAULT_DESCRIPTION = (
     "Practise maths in short, gamified sessions — works offline, "
     "tracks your streak, and keeps parents and teachers in the loop."
@@ -42,7 +42,7 @@ def organization_jsonld() -> str:
         {
             "@context": "https://schema.org",
             "@type": "Organization",
-            "name": SITE_NAME,
+            "name": branding_name(),
             "url": site_url(),
             "description": DEFAULT_DESCRIPTION,
         }
@@ -54,7 +54,7 @@ def website_jsonld() -> str:
         {
             "@context": "https://schema.org",
             "@type": "WebSite",
-            "name": SITE_NAME,
+            "name": branding_name(),
             "url": site_url(),
             "potentialAction": {
                 "@type": "SearchAction",
@@ -102,8 +102,8 @@ def article_jsonld(
             "@type": "WebPage",
             "@id": absolute(f"/blog/{slug}"),
         },
-        "author": {"@type": "Organization", "name": SITE_NAME},
-        "publisher": {"@type": "Organization", "name": SITE_NAME},
+        "author": {"@type": "Organization", "name": branding_name()},
+        "publisher": {"@type": "Organization", "name": branding_name()},
     }
     if published_at is not None:
         payload["datePublished"] = published_at.isoformat()

@@ -23,11 +23,13 @@ from app.modules.admin.deps import (
     get_admin_user,
 )
 from app.modules.auth import repositories as repo
+from app.modules.site.branding import install_branding
 
 router = APIRouter(tags=["admin-org-switch"])
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "admin"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+install_branding(templates)
 
 
 def _org_cookie(value: str) -> dict:

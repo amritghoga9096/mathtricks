@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 
 import 'package:mathtricks_app/core/network/api_client.dart';
+import 'package:mathtricks_app/core/branding/brand.dart';
 
 /// Plus checkout + entitlement cache (D-171b).
 ///
@@ -54,7 +55,7 @@ class CheckoutService {
     String? phone,
   }) async {
     if (!supported) {
-      return 'Open the MathTricks app on your phone to upgrade.';
+      return 'Open the ${Brand.instance.name} app on your phone to upgrade.';
     }
     final Map<String, dynamic> order;
     try {
@@ -98,7 +99,7 @@ class CheckoutService {
       'order_id': order['order_id'],
       'amount': order['amount'],
       'currency': order['currency'] ?? 'INR',
-      'name': 'MathTricks',
+      'name': Brand.instance.name,
       'description': order['plan_name'] ?? 'Plus — 30 days',
       'prefill': <String, dynamic>{
         if (email != null && email.isNotEmpty) 'email': email,

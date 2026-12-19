@@ -31,7 +31,7 @@ void main() {
       _app(buildRouter(cubit)),
     );
     await tester.pump();
-    expect(find.text('MathTricks'), findsOneWidget); // splash label
+    expect(find.text('RankAstra'), findsOneWidget); // splash label
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
     await cubit.bootstrap();
@@ -50,7 +50,7 @@ void main() {
       _app(buildRouter(cubit)),
     );
     await tester.pumpAndSettle();
-    expect(find.text('MathTricks'), findsOneWidget); // home app bar
+    expect(find.text('RankAstra'), findsOneWidget); // home app bar
     expect(find.text('Offline-first math practice'), findsOneWidget);
   });
 

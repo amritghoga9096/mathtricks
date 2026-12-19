@@ -10,7 +10,7 @@ class Settings(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
 
-    app_name: str = "MathTricks API"
+    app_name: str = "RankAstra API"
     environment: str = "local"  # local | staging | production
     debug: bool = True
     docs_enabled: bool = True

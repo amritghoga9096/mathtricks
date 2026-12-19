@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Admin{% endblock %} · MathTricks</title>
+  <title>{% block title %}Admin{% endblock %} · {{ branding().name }}</title>
   {# Pinned CDN assets (D-010) — self-host in Phase 19 #}
   <script src="/static/vendor/tailwind-browser-4.3.5.js"></script>
   <script src="/static/vendor/htmx-2.0.11.min.js"></script>
@@ -17,7 +17,7 @@
 {# Mobile top bar (D-167): the sidebar is a fixed overlay below `md`,
    static beside the content above it. Toggle lives in static/admin.js. #}
 <header class="md:hidden sticky top-0 z-30 flex items-center justify-between bg-slate-900 px-4 py-3 text-slate-100 shadow">
-  <div class="font-semibold">MathTricks <span class="text-xs font-normal text-slate-400">Admin</span></div>
+  <div class="font-semibold">{{ branding().name }} <span class="text-xs font-normal text-slate-400">Admin</span></div>
   <button type="button" data-sidebar-toggle aria-expanded="false" aria-controls="admin-sidebar"
           aria-label="Open navigation" title="Open navigation"
           class="cursor-pointer rounded p-2 hover:bg-slate-800">
@@ -31,7 +31,10 @@
   <aside id="admin-sidebar"
          class="hidden md:flex fixed md:static inset-y-0 left-0 z-20 w-60 shrink-0 flex-col overflow-y-auto bg-slate-900 text-slate-200">
     <div class="px-4 py-5 border-b border-slate-800">
-      <div class="text-white font-semibold">MathTricks</div>
+      {% if branding().logo_url %}
+      <img src="{{ branding().logo_url }}" alt="" class="mb-2 h-8 w-8 rounded">
+      {% endif %}
+      <div class="text-white font-semibold">{{ branding().name }}</div>
       <div class="text-xs text-slate-400">Admin SaaS</div>
     </div>
 

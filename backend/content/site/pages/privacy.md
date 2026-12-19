@@ -1,7 +1,7 @@
 ---
 slug: privacy
 title: Privacy Policy
-description: What data MathTricks collects, why, and how you can control it.
+description: What data RankAstra collects, why, and how you can control it.
 status: published
 is_system: true
 ---

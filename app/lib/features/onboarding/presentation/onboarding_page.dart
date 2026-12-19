@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mathtricks_app/core/notifications/notification_service.dart';
-import 'package:mathtricks_app/shared/widgets/brand_mark.dart';
+import 'package:mathtricks_app/core/branding/brand.dart';
+import 'package:mathtricks_app/shared/widgets/brand_logo.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -76,10 +77,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const BrandMark(size: 96),
+                        const BrandLogo(size: 96),
                         const SizedBox(height: 24),
                         Text(
-                          'Welcome to MathTricks',
+                          'Welcome to ${brandNameOf(context)}',
                           style: text.headlineSmall,
                           textAlign: TextAlign.center,
                         ),

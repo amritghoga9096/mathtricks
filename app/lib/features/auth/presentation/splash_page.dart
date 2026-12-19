@@ -1,7 +1,8 @@
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:mathtricks_app/shared/widgets/brand_mark.dart';
+import 'package:mathtricks_app/core/branding/brand.dart';
+import 'package:mathtricks_app/shared/widgets/brand_logo.dart';
 
 /// Shown while the stored session is being validated (auth status
 /// `unknown` → router guard, D-042).
@@ -19,7 +20,7 @@ class SplashPage extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const BrandMark(size: 64)
+            const BrandLogo(size: 64)
                 .animate()
                 .fadeIn(duration: 350.ms)
                 .scale(
@@ -31,7 +32,7 @@ class SplashPage extends StatelessWidget {
             const SizedBox(height: 24),
             const CircularProgressIndicator(),
             const SizedBox(height: 16),
-            const Text('MathTricks'),
+            Text(brandNameOf(context),
           ],
         ),
       ),

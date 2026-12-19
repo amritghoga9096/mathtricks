@@ -39,7 +39,10 @@
 <body class="bg-white text-slate-800 antialiased">
   <header class="border-b border-slate-200">
     <div class="mx-auto flex max-w-6xl items-center justify-between px-4 py-4">
-      <a href="/" class="text-lg font-semibold text-indigo-600">{{ site_name }}</a>
+      <a href="/" class="flex items-center gap-2 text-lg font-semibold text-indigo-600">
+        {% if branding().logo_url %}<img src="{{ branding().logo_url }}" alt="" class="h-7 w-7 rounded">{% endif %}
+        {{ site_name }}
+      </a>
       <nav class="hidden gap-6 text-sm text-slate-600 md:flex">
         {% for href, label in nav_links %}
         <a href="{{ href }}" class="hover:text-indigo-600 {% if nav_active is defined and nav_active == href %}font-semibold text-indigo-600{% endif %}">{{ label }}</a>

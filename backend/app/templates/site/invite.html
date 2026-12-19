@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>Organization invitation · MathTricks</title>
+  <title>Organization invitation · {{ branding().name }}</title>
   <script src="/static/vendor/tailwind-browser-4.3.5.js"></script>
   <style>
     body { font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif; }
@@ -21,7 +21,7 @@
         Role: <span class="font-medium">{{ role | replace('_', ' ') }}</span>
       </p>
       <a href="/" class="mt-6 inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">
-        Go to MathTricks
+        Go to {{ branding().name }}
       </a>
 
     {% elif state == 'declined' %}

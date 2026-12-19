@@ -32,11 +32,13 @@ from app.modules.content.validators import (
     NODE_TYPES,
     QUESTION_TYPES,
 )
+from app.modules.site.branding import install_branding
 
 router = APIRouter(tags=["admin-content"])
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "admin"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+install_branding(templates)
 
 content_dep = [Depends(require_admin_permission("content.manage"))]
 content_post_dep = content_dep + [Depends(csrf_origin_check)]

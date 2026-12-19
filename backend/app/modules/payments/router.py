@@ -32,6 +32,7 @@ from app.db.session import get_db
 from app.modules.audit.service import write_audit
 from app.modules.auth.deps import get_current_user, get_request_context
 from app.modules.payments import gateway
+from app.modules.site.branding import branding_name
 
 router = APIRouter(prefix="/api/v1/payments", tags=["payments"])
 
@@ -39,7 +40,7 @@ router = APIRouter(prefix="/api/v1/payments", tags=["payments"])
 # (templates/site/pricing.html: Plus = Rs 99/month).
 PLANS: dict[str, dict] = {
     "plus_monthly": {
-        "name": "MathTricks Plus",
+        "name": f"{branding_name()} Plus",
         "amount_paise": 9900,
         "currency": "INR",
         "days": 30,

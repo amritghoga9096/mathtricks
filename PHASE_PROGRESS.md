@@ -1647,3 +1647,17 @@ transactional email delivery reliable instead of synchronous.
 - POST /push/test → own devices (10/h). .env.example: FCM_* block.
 - Verified: ruff ✓ · full pytest exit=0 ✓ (4 push tests) · Flutter → user.
 - Awaiting: service-account key (base64) in .env → instant go-live.
+
+### D-173 — global branding (name + logo, admin-editable)
+- Launch name **RankAstra** (uniqueness checked: web + npm + pypi clear).
+- Server: branding in system_settings (no migration), public
+  /api/v1/site/branding, POST /admin/branding (name + logo upload with
+  magic-byte/size checks, audited, cache cleared), branding() injected
+  into all 11 Jinja hosts; emails/TOTP/Razorpay/push strings read it.
+- App: Brand + BrandScope (cache-first bootstrap), BrandLogo on all
+  BrandMark surfaces with vector fallback, dynamic name on splash/home/
+  onboarding/plus/checkout/push.
+- Content: .md sources rewritten to RankAstra (seeded pages stay editable
+  in Admin → Pages).
+- Verified: ruff ✓ · full pytest exit=0 ✓ (6 new branding tests) ·
+  Flutter → user (analyze + test).

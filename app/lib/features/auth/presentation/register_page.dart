@@ -5,7 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:mathtricks_app/app/di/app_scope.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_cubit.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_state.dart';
-import 'package:mathtricks_app/shared/widgets/brand_mark.dart';
+import 'package:mathtricks_app/shared/widgets/brand_logo.dart';
 import 'package:go_router/go_router.dart';
 
 /// Registration against POST /api/v1/auth/register (Phase 4, D-042).
@@ -75,7 +75,7 @@ class _RegisterPageState extends State<RegisterPage> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             const Center(
-                              child: BrandMark(size: 48),
+                              child: BrandLogo(size: 48),
                             ).animate().fadeIn(duration: 300.ms),
                             const SizedBox(height: 20),
                             TextFormField(

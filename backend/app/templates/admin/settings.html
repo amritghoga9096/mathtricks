@@ -6,6 +6,45 @@
   Key/value configuration — values are JSON. Changes take effect without deploys.
 </p>
 
+{% set b = branding() %}
+
+{% if saved %}
+<div class="mb-4 rounded border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+  Saved. Live on the site, admin panel and app.
+</div>
+{% endif %}
+{% if error %}
+<div class="mb-4 rounded border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{{ error }}</div>
+{% endif %}
+
+<section class="rounded-lg bg-white shadow p-4 mb-6">
+  <div class="font-medium mb-1">Brand &amp; logo</div>
+  <p class="text-xs text-slate-500 mb-3">
+    The name and logo shown on the website, the admin panel, emails and the app.
+    Saved from here — live everywhere, no deploy needed.
+  </p>
+  <form method="post" action="/admin/branding" enctype="multipart/form-data"
+        class="flex flex-wrap gap-3 items-end">
+    <div class="flex-1 min-w-56">
+      <label class="block text-xs text-slate-500" for="brand-name">Brand name</label>
+      <input id="brand-name" name="name" required maxlength="60" value="{{ b.name }}"
+             class="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm">
+    </div>
+    <div class="flex-1 min-w-56">
+      <label class="block text-xs text-slate-500" for="brand-logo">Logo (PNG / JPG / WEBP, up to 2 MB)</label>
+      <input id="brand-logo" name="logo" type="file" accept=".png,.jpg,.jpeg,.webp"
+             class="mt-1 block w-full text-xs text-slate-500 file:mr-3 file:rounded file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-xs file:font-medium file:text-slate-700 hover:file:bg-slate-200">
+    </div>
+    {% if b.logo_url %}
+    <div class="flex items-center gap-2">
+      <img src="{{ b.logo_url }}" alt="Current logo" class="h-10 w-10 rounded border border-slate-200 object-cover">
+      <span class="text-xs text-slate-500">Current</span>
+    </div>
+    {% endif %}
+    <button class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">Save brand</button>
+  </form>
+</section>
+
 <section class="rounded-lg bg-white shadow p-4 mb-6">
   <div class="font-medium mb-3">Add or update</div>
   <form method="post" action="/admin/settings" class="flex flex-wrap gap-2 items-end">

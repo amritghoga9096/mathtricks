@@ -1,13 +1,13 @@
 ---
 slug: terms
 title: Terms of Service
-description: The rules for using MathTricks, in plain language.
+description: The rules for using RankAstra, in plain language.
 status: published
 is_system: true
 ---
 ## Using the service
 
-You may use MathTricks for personal learning, or under a school or organisational agreement. Do not attempt to break, scrape, or resell the service.
+You may use RankAstra for personal learning, or under a school or organisational agreement. Do not attempt to break, scrape, or resell the service.
 
 ## Accounts
 

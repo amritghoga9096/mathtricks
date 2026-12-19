@@ -7,7 +7,7 @@ import 'package:mathtricks_app/core/notifications/notification_service.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_cubit.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_state.dart';
 import 'package:mathtricks_app/shared/widgets/confirm_dialog.dart';
-import 'package:mathtricks_app/shared/widgets/brand_mark.dart';
+import 'package:mathtricks_app/shared/widgets/brand_logo.dart';
 import 'package:mathtricks_app/features/profile/presentation/plus_section.dart';
 
 /// Profile (D-164): identity, appearance, notifications, account, sign
@@ -95,7 +95,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 ),
                 child: Row(
                   children: [
-                    const BrandMark(size: 56),
+                    const BrandLogo(size: 56),
                     const SizedBox(width: 16),
                     Expanded(
                       child: Column(

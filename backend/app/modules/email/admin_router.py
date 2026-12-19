@@ -14,11 +14,13 @@ from app.db.session import get_db
 from app.modules.admin.deps import admin_scope, csrf_origin_check, require_admin_permission
 from app.modules.audit.service import write_audit
 from app.modules.email import outbox
+from app.modules.site.branding import install_branding
 
 router = APIRouter(tags=["admin-email"])
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "admin"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+install_branding(templates)
 
 email_dep = [Depends(require_admin_permission("settings.manage"))]
 email_post_dep = email_dep + [Depends(csrf_origin_check)]

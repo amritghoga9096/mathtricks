@@ -8,6 +8,7 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import 'package:mathtricks_app/app/di/app_scope.dart';
 import 'package:mathtricks_app/core/ads/ad_service.dart';
+import 'package:mathtricks_app/core/branding/brand.dart';
 import 'package:mathtricks_app/core/notifications/push_service.dart';
 import 'package:mathtricks_app/core/payments/checkout_service.dart';
 import 'package:mathtricks_app/app/theme/app_tokens.dart';
@@ -17,14 +18,14 @@ import 'package:mathtricks_app/features/auth/presentation/auth_cubit.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_state.dart';
 import 'package:mathtricks_app/features/auth/presentation/organization_switcher.dart';
 import 'package:mathtricks_app/shared/widgets/action_card.dart';
-import 'package:mathtricks_app/shared/widgets/brand_mark.dart';
+import 'package:mathtricks_app/shared/widgets/brand_logo.dart';
 import 'package:go_router/go_router.dart';
 
 /// Home shell — browse entry + sync status surface (§9, D-047).
 ///
 /// Restyled in D-161 as a greeting header over action cards with
 /// one-shot entrance animations; navigation targets, labels and the
-/// test-visible strings ('MathTricks', 'Offline-first math practice')
+/// test-visible strings (brand default, 'Offline-first math practice')
 /// are unchanged. D-167 adds the "How a day goes" story strip, a
 /// wide-screen two-column layout (>= 900 px) and an account button
 /// that points signed-in learners at their profile instead of /login.
@@ -69,7 +70,7 @@ class HomePage extends StatelessWidget {
 
     final header = Row(
       children: [
-        const BrandMark(size: 52),
+        const BrandLogo(size: 52),
         SizedBox(width: tokens.spacingMd),
         Expanded(
           child: Column(
@@ -178,7 +179,7 @@ class HomePage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         leading: const DrawerMenuButton(),
-        title: const Text('MathTricks'),
+        title: Text(brandNameOf(context)),
         // Theme cycle (D-161) + tenant switcher (D-076): the switcher
         // renders only when the account belongs to an organization, so a
         // solo learner sees the old bar unchanged.

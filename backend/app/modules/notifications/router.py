@@ -63,11 +63,12 @@ def send_test_push(
     sender never makes a network call without it.
     """
     from app.modules.notifications import fcm
+    from app.modules.site.branding import branding_name
 
     summary = fcm.send_to_user(
         db,
         user.id,
-        "MathTricks test",
+        f"{branding_name()} test",
         "Push is working — you are all set.",
         data={"kind": "test"},
     )

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:mathtricks_app/app/di/app_scope.dart';
 import 'package:mathtricks_app/core/payments/checkout_service.dart';
+import 'package:mathtricks_app/core/branding/brand.dart';
 
 /// "Plus plan" card on the profile (D-171b).
 ///
@@ -48,7 +49,7 @@ class _PlusSectionState extends State<PlusSection> {
       await _showResult(
         title: 'Plus is active 🎉',
         body: 'Ad-free practice is on for the next 30 days. '
-            'Thank you for supporting MathTricks!',
+            'Thank you for supporting ${Brand.instance.name}!',
       );
       setState(() {});
     } else {
@@ -105,7 +106,7 @@ class _PlusSectionState extends State<PlusSection> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  premium ? 'Plus active' : 'MathTricks Plus',
+                  premium ? 'Plus active' : '${Brand.instance.name} Plus',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 2),
@@ -139,7 +140,7 @@ class _PlusSectionState extends State<PlusSection> {
 
   String _expiryLine() {
     final until = CheckoutService.premiumUntil;
-    if (until == null) return 'Thanks for supporting MathTricks!';
+    if (until == null) return 'Thanks for supporting ${Brand.instance.name}!';
     final y = until.year.toString().padLeft(4, '0');
     final m = until.month.toString().padLeft(2, '0');
     final d = until.day.toString().padLeft(2, '0');

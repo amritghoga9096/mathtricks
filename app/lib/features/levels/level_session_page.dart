@@ -1,5 +1,4 @@
 import 'package:dio/dio.dart' show DioException;
-import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -349,7 +348,6 @@ class _LevelSessionPageState extends State<LevelSessionPage> {
   }
 
   Widget _buildQuestion() {
-    final scheme = Theme.of(context).colorScheme;
     final question = _question;
     return SafeArea(
       child: Column(

@@ -101,6 +101,9 @@ Map<String, dynamic> _level({
   required String name,
   bool unlocked = true,
   bool completed = false,
+  int questions = 3,
+  int xp = 20,
+  int coins = 5,
 }) =>
     {
       'id': id,
@@ -108,9 +111,9 @@ Map<String, dynamic> _level({
       'name': name,
       'description': 'A test level',
       'display_order': 0,
-      'question_count': 3,
-      'xp_reward': 20,
-      'coin_reward': 5,
+      'question_count': questions,
+      'xp_reward': xp,
+      'coin_reward': coins,
       'unlock_rule': {'mode': 'always'},
       'unlocked': unlocked,
       'completed': completed,
@@ -171,7 +174,15 @@ void main() {
     final http = _LevelsAdapter()
       ..levels = [
         _level(id: 'lv-open', name: 'Open Level'),
-        _level(id: 'lv-lock', name: 'Locked Level', unlocked: false),
+        // distinct rewards so each row's chip text is unique
+        _level(
+          id: 'lv-lock',
+          name: 'Locked Level',
+          unlocked: false,
+          questions: 8,
+          xp: 45,
+          coins: 15,
+        ),
       ];
     await tester.pumpWidget(_app(http, const LevelsPage()));
     await tester.pumpAndSettle();
@@ -180,8 +191,9 @@ void main() {
     expect(find.text('Locked Level'), findsOneWidget);
     expect(find.text('Start'), findsOneWidget);
     expect(find.text('Watch ad to unlock'), findsOneWidget);
-    // reward chips come from the level payload
+    // reward chips come from the level payload — one per row
     expect(find.text('+20 XP'), findsOneWidget);
+    expect(find.text('+45 XP'), findsOneWidget);
   });
 
   testWidgets('a locked level start surfaces the server refusal',

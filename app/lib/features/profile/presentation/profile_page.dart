@@ -8,6 +8,7 @@ import 'package:mathtricks_app/features/auth/presentation/auth_cubit.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_state.dart';
 import 'package:mathtricks_app/shared/widgets/confirm_dialog.dart';
 import 'package:mathtricks_app/shared/widgets/brand_mark.dart';
+import 'package:mathtricks_app/features/profile/presentation/plus_section.dart';
 
 /// Profile (D-164): identity, appearance, notifications, account, sign
 /// out — the proper user area the app never had.
@@ -137,6 +138,12 @@ class _ProfilePageState extends State<ProfilePage> {
                 ),
               ),
               const SizedBox(height: 16),
+
+              // --- plus plan (D-171b): upgrade sheet / active expiry ---
+              if (user != null) ...[
+                PlusSection(email: user.email),
+                const SizedBox(height: 16),
+              ],
 
               // --- appearance ---
               if (theme != null) ...[

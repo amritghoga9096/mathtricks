@@ -6201,3 +6201,26 @@ lands with that key, disabled-by-default like Razorpay. Foreground
 messages render through the existing local-notifications stack; taps
 deep-route in a later polish pass. The whole stack no-ops on web, in
 widget tests, and whenever Firebase cannot start (bad/missing json).
+
+
+## D-171b — in-app Plus checkout (Razorpay sheet)
+
+Completes the revenue loop inside the app (the site has no session —
+D-151). `razorpay_flutter ^1.3.0` (resolves 1.4.x) behind
+`CheckoutService`: create order on the server → native sheet → HMAC
+verify → entitlement cached. **No key material in the app** — `key_id`
+and amount arrive from `/payments/order`; failure paths all resolve to
+user-facing dialogs, never throws, no-ops on web/tests. Profile gains a
+**Plus card** (₹99 upgrade for free learners, expiry for Plus ones),
+and the home banner now checks entitlement first — **Plus = no ads**,
+which is what the privacy policy promises. Deliberate v1 scope: Android
++iOS only (same as FCM); token-vs-FID note from D-172 applies to the
+sender, not to this flow.
+
+## D-171c — outstanding before go-live (checklist)
+
+- [ ] user: gradle google-services plugin (settings/app .kts blocks — sent in reply)
+- [ ] user: Firebase service-account key → FCM sender (D-172b)
+- [ ] user: minSdk ≥ 24 (firebase_messaging 17 requirement — check android/app/build.gradle.kts)
+- [ ] user: real-device run — checkout sheet in Razorpay test mode + push permission
+- [ ] me: FID migration (coordinated app+server) once firebase-admin sender lands

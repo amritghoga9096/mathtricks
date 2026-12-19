@@ -1622,3 +1622,12 @@ transactional email delivery reliable instead of synchronous.
   fallback noted in pubspec if constraints mismatch).
 - Awaiting: Firebase **service-account key** → FCM sender (D-172b);
   google-services gradle blocks sent in the reply (android/ is local).
+
+### D-171b — in-app checkout
+- razorpay_flutter behind CheckoutService (order → sheet → verify →
+  cached entitlement; no keys in the app; web/test no-op).
+- Profile "Plus card": ₹99 upgrade / active expiry; home banner hides
+  for Plus (privacy-policy ad-free promise).
+- Verified: ruff ✓ · full pytest exit=0 ✓ (backend unchanged) ·
+  Flutter → user rerun (analyze + test).
+- Go-live checklist in PD (D-171c).

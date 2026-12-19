@@ -9,6 +9,7 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:mathtricks_app/app/di/app_scope.dart';
 import 'package:mathtricks_app/core/ads/ad_service.dart';
 import 'package:mathtricks_app/core/notifications/push_service.dart';
+import 'package:mathtricks_app/core/payments/checkout_service.dart';
 import 'package:mathtricks_app/app/theme/app_tokens.dart';
 import 'package:mathtricks_app/app/shell/app_shell.dart';
 import 'package:mathtricks_app/app/theme/theme_mode_button.dart';
@@ -326,6 +327,10 @@ class _HomeBannerState extends State<_HomeBanner> {
     final scope = AppScope.maybeOf(context);
     if (scope != null && scope.auth.state.user != null) {
       unawaited(PushService.instance.register(scope.api));
+      // Plus = ad-free (privacy policy promise, D-171b). Failures keep
+      // the cache empty, so a free learner still gets the banner.
+      final premium = await CheckoutService.fetchPremium(scope.api);
+      if (premium || !mounted) return;
     }
     final ad = await AdService.instance.loadBanner();
     if (ad != null && mounted) setState(() => _ad = ad);

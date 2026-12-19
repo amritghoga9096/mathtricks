@@ -331,10 +331,15 @@ class _HomeBanner extends StatefulWidget {
 
 class _HomeBannerState extends State<_HomeBanner> {
   BannerAd? _ad;
+  bool _started = false;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // AppScope lookup is a dependOn — illegal inside initState, which
+    // would assert in debug the moment a real scope is above us.
+    if (_started) return;
+    _started = true;
     _load();
   }
 

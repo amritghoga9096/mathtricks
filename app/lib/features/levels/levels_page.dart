@@ -19,9 +19,15 @@ class _LevelsPageState extends State<LevelsPage> {
   String? _error;
   String? _unlockingId; // level currently waiting on a rewarded ad
 
+  bool _started = false;
+
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // AppScope lookup needs didChangeDependencies (dependOn is illegal
+    // inside initState) — first call only, like PlusSection.
+    if (_started) return;
+    _started = true;
     _load();
   }
 

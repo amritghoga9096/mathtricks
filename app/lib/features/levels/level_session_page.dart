@@ -43,9 +43,14 @@ class _LevelSessionPageState extends State<LevelSessionPage> {
 
   QuestionModel get _question => _questions[_index];
 
+  bool _started = false;
+
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // AppScope lookup must not run inside initState (dependOn assert).
+    if (_started) return;
+    _started = true;
     _start();
   }
 

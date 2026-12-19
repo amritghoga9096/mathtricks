@@ -1672,3 +1672,9 @@ transactional email delivery reliable instead of synchronous.
 - Verified: ruff 0 · full pytest 0 (test_content green) · Flutter
   user-verified: `No issues found!` + `All tests passed! (115)` (the
   dio adapter `close` miss in home_hub_test fixed in 93da284).
+
+### D-175 — notification tap routing (D-172 polish)
+- safePushRoute() whitelist + GoRouter passed into PushService.init;
+  FCM open/initial taps and local-notification taps navigate; test push
+  carries route "/" (backend test pins it); push_route_test.dart (2).
+- Verified: ruff + full pytest → this run; Flutter → user.

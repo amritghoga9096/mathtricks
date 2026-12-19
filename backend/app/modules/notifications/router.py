@@ -70,7 +70,7 @@ def send_test_push(
         user.id,
         f"{branding_name()} test",
         "Push is working — you are all set.",
-        data={"kind": "test"},
+        data={"kind": "test", "route": "/"},
     )
     return {
         **summary,

@@ -109,9 +109,11 @@ def test_push_test_sends_when_configured(client, monkeypatch) -> None:
 
     # the real sender never runs: no OAuth, no FCM, no network
     seen: list[str] = []
+    seen_data: list = []
 
     def _fake_send(creds_arg, token, title, body, data=None):
         seen.append(token)
+        seen_data.append(data)
         return "ok"
 
     monkeypatch.setattr(fcm, "send_to_token", _fake_send)
@@ -122,6 +124,8 @@ def test_push_test_sends_when_configured(client, monkeypatch) -> None:
         assert body["sent"] == 1
         assert body["devices"] == 1
         assert seen == ["test-device-token"]
+        # D-175: the test push carries its tap destination
+        assert seen_data and seen_data[0]["route"] == "/" 
     finally:
         monkeypatch.delenv("FCM_PROJECT_ID", raising=False)
         monkeypatch.delenv("FCM_SERVICE_ACCOUNT_B64", raising=False)

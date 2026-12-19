@@ -6329,3 +6329,23 @@ the tree arrives and whenever the tree is empty, unreachable, or the
 host has no AppScope — which keeps every pinned test string and the
 signed-out flows green. Fetch follows the D-169 pattern (guard in
 `didChangeDependencies`, `Future.microtask`).
+
+
+## D-175 — notification tap routing (D-172 polish)
+
+A tap used to only bring the app forward (`_onOpened()` was empty by
+design). Now every delivered notification can carry `data.route`:
+
+- **Client** — `safePushRoute()` whitelists internal paths (exact tabs
+  plus `/node/`, `/levels/`, `/practice/` prefixes); external URLs,
+  `//host` tricks and unknown screens are dropped. `PushService.init`
+  takes the `GoRouter` from `main()`, FCM open/initial messages route
+  through `_goRoute` (never throws from a callback), foreground
+  notifications hand their route to the local-notification payload so
+  the local tap routes too, and `flutter_local_notifications` is now
+  initialised with a response handler. No route / no router = the v1
+  behaviour (app comes forward).
+- **Server** — the test push sends `route: "/"`, and `test_push` pins
+  the contract.
+- **Contract for future senders**: pass `data={"route": "/node/<id>"}`
+  (or any whitelisted path) to `send_to_user` / `send_to_token`.

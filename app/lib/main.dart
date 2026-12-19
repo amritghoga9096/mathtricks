@@ -96,7 +96,7 @@ Future<void> main() async {
   // Push (D-172): register the background isolate handler before the
   // first frame, then permissions + token + listeners. No-op off mobile.
   FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
-  await PushService.instance.init();
+  await PushService.instance.init(router: router);
 
   // Branding (D-173): cache-first identity from the admin panel; the
   // first frame may show the default, and BrandScope updates it live.

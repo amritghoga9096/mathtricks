@@ -22,6 +22,7 @@ router = APIRouter(prefix="/api/v1/push", tags=["push"])
 register_limiter = rate_limit_dependency(
     "push_register", limit=30, window_seconds=3600
 )
+test_limiter = rate_limit_dependency("push_test", limit=10, window_seconds=3600)
 
 
 class Ok(BaseModel):
@@ -49,3 +50,28 @@ def register_device(
         existing.last_seen_at = datetime.now(timezone.utc)
     db.commit()
     return Ok()
+
+
+@router.post("/test", dependencies=[Depends(test_limiter)])
+def send_test_push(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Fire a test notification at the caller's own devices (D-172b).
+
+    503 until the Firebase service-account key is configured — the
+    sender never makes a network call without it.
+    """
+    from app.modules.notifications import fcm
+
+    summary = fcm.send_to_user(
+        db,
+        user.id,
+        "MathTricks test",
+        "Push is working — you are all set.",
+        data={"kind": "test"},
+    )
+    return {
+        **summary,
+        "devices": summary["sent"] + summary["failed"] + summary["pruned"],
+    }

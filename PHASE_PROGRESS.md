@@ -1640,3 +1640,10 @@ transactional email delivery reliable instead of synchronous.
   audio ticks in free practice + levels.
 - Verified: ruff ✓ · full pytest exit=0 ✓ (2 new tests) · Flutter →
   user (analyze + test).
+
+### D-172b — FCM sender
+- fcm.py: RS256 JWT → OAuth cache → v1 send; unregistered tokens pruned;
+  empty settings = 503 push_disabled (no network, like Razorpay).
+- POST /push/test → own devices (10/h). .env.example: FCM_* block.
+- Verified: ruff ✓ · full pytest exit=0 ✓ (4 push tests) · Flutter → user.
+- Awaiting: service-account key (base64) in .env → instant go-live.

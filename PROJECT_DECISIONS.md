@@ -6256,3 +6256,17 @@ dependencies: thin bar + tabular mm:ss, system click on each of the
 last five seconds, expiry auto-submits (an empty answer scores 0). It
 runs in both the existing free-practice form and level runs, whenever a
 question carries `time_limit_seconds`.
+
+
+## D-172b — FCM sender (disabled until the service-account key)
+
+`notifications/fcm.py` mirrors the Razorpay gateway posture: empty
+settings raise **503 `push_disabled`** before any network call. With
+`FCM_PROJECT_ID` + `FCM_SERVICE_ACCOUNT_B64` (one base64 .env line) it
+signs a RS256 JWT (PyJWT — already a dependency), fetches and caches an
+OAuth token, and posts to the v1 `messages:send` API. Tokens FCM
+answers NOT_FOUND are pruned from `device_tokens` on the spot, so the
+table self-cleans. `POST /api/v1/push/test` (auth, 10/h) fires a test
+notification at the caller's own devices — the end-to-end check for the
+moment the key lands. Tests cover both postures with the sender itself
+monkeypatched (zero network in CI), same as payments.

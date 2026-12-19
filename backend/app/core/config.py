@@ -63,6 +63,12 @@ class Settings(BaseSettings):
     razorpay_key_secret: str = ""
     razorpay_webhook_secret: str = ""
 
+    # --- FCM (D-172b): empty everywhere by default, so push sending is
+    # disabled (503) until the Firebase service-account key arrives.
+    # The key travels base64-encoded so it fits a single .env line.
+    fcm_project_id: str = ""
+    fcm_service_account_b64: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

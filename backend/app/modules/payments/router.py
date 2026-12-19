@@ -40,12 +40,23 @@ router = APIRouter(prefix="/api/v1/payments", tags=["payments"])
 # (templates/site/pricing.html: Plus = Rs 99/month).
 PLANS: dict[str, dict] = {
     "plus_monthly": {
-        "name": f"{branding_name()} Plus",
         "amount_paise": 9900,
         "currency": "INR",
         "days": 30,
     },
 }
+
+
+def plan_display_name(plan_key: str) -> str:
+    """Branded plan name, computed at call time.
+
+    D-173: the admin panel can rename the brand live — a module-level
+    f-string here would freeze the old name at import (and hit the DB
+    during app import).
+    """
+    if plan_key == "plus_monthly":
+        return f"{branding_name()} Plus"
+    return f"{branding_name()} {plan_key}"
 
 order_limiter = rate_limit_dependency("payment_order", 10, 60)
 verify_limiter = rate_limit_dependency("payment_verify", 30, 60)
@@ -126,7 +137,7 @@ def create_payment_order(
         status="created",
         amount=plan["amount_paise"],
         currency=plan["currency"],
-        meta={"plan_name": plan["name"]},
+        meta={"plan_name": plan_display_name(body.plan_key)},
     )
     order = gateway.create_order(
         amount_paise=plan["amount_paise"],
@@ -150,7 +161,7 @@ def create_payment_order(
         "currency": plan["currency"],
         "key_id": get_settings().razorpay_key_id,
         "plan_key": body.plan_key,
-        "plan_name": plan["name"],
+        "plan_name": plan_display_name(body.plan_key),
         "entitlement_id": str(entitlement.id),
     }
 

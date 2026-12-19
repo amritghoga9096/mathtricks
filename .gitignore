@@ -39,3 +39,8 @@ coverage.xml
 
 # --- TLS material — never commit private keys ---
 certbot/
+
+# --- Runtime data (never commit) ---
+backend/celerybeat-schedule*
+backend/app/static/branding/
+ios/Runner/GoogleService-Info.plist

@@ -8,7 +8,9 @@ import 'package:mathtricks_app/app/theme/app_theme.dart';
 import 'package:mathtricks_app/app/theme/theme_cubit.dart';
 import 'package:mathtricks_app/core/database/app_database.dart';
 import 'package:mathtricks_app/core/events/tenant_change_bus.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:mathtricks_app/core/network/api_client.dart';
+import 'package:mathtricks_app/core/notifications/push_service.dart';
 import 'package:mathtricks_app/core/storage/token_storage.dart';
 import 'package:mathtricks_app/core/sync/sync_engine.dart';
 import 'package:mathtricks_app/core/sync/sync_transport.dart';
@@ -89,6 +91,11 @@ Future<void> main() async {
   final rewards = RewardsRepositoryImpl(api: api);
   engine.loadStatus();
   engine.drain(); // opportunistic first sync (backs off when offline)
+
+  // Push (D-172): register the background isolate handler before the
+  // first frame, then permissions + token + listeners. No-op off mobile.
+  FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+  await PushService.instance.init();
 
   runApp(MathTricksApp(
     theme: theme,

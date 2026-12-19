@@ -6182,3 +6182,22 @@ gateway itself is monkeypatched (no network in tests) while the HMAC
 paths run for real — they are the trust boundary.
 
 App-side checkout sheet (razorpay_flutter) = D-171b, next.
+
+
+## D-172 — FCM push plumbing (token registration; sending awaits the service-account key)
+
+With `google-services.json` delivered by the user, the app side is
+unblocked: `firebase_core` + `firebase_messaging` init once from `main()`
+(permission → channel → token → listeners), a background-isolate handler
+is registered before the first frame, and the home mount POSTs the token
+to `/api/v1/push/register` (upsert by globally-unique token, 30/hour
+limiter, deduped in the client so repeat mounts are free). `device_tokens`
+= migration **0020** — plain `uuid4` from the ORM, deliberately **no
+pgcrypto extension** (the app role cannot create extensions; D-155).
+
+Sending (`payments`-style) is intentionally NOT built yet: FCM HTTP v1
+requires a **service-account key** the user has not provided — the sender
+lands with that key, disabled-by-default like Razorpay. Foreground
+messages render through the existing local-notifications stack; taps
+deep-route in a later polish pass. The whole stack no-ops on web, in
+widget tests, and whenever Firebase cannot start (bad/missing json).

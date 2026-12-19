@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +8,7 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import 'package:mathtricks_app/app/di/app_scope.dart';
 import 'package:mathtricks_app/core/ads/ad_service.dart';
+import 'package:mathtricks_app/core/notifications/push_service.dart';
 import 'package:mathtricks_app/app/theme/app_tokens.dart';
 import 'package:mathtricks_app/app/shell/app_shell.dart';
 import 'package:mathtricks_app/app/theme/theme_mode_button.dart';
@@ -317,6 +320,13 @@ class _HomeBannerState extends State<_HomeBanner> {
   }
 
   Future<void> _load() async {
+    // Push registration (D-172): fires whenever Home mounts for a
+    // signed-in learner; PushService dedupes the token, so repeat mounts
+    // are free and the rate limit holds.
+    final scope = AppScope.maybeOf(context);
+    if (scope != null && scope.auth.state.user != null) {
+      unawaited(PushService.instance.register(scope.api));
+    }
     final ad = await AdService.instance.loadBanner();
     if (ad != null && mounted) setState(() => _ad = ad);
   }

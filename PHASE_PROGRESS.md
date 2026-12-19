@@ -1611,3 +1611,14 @@ transactional email delivery reliable instead of synchronous.
 - Verified: ruff ✓ · full pytest exit=0 ✓. Flutter → user rerun.
 - Pending: D-171b in-app checkout sheet (razorpay_flutter), D-169
   levels + rewarded unlock, FCM (needs Firebase project), D-173 name.
+
+### D-172 — FCM plumbing
+- App: firebase init + permission + token + foreground local notifications
+  + background handler; token registered from Home when signed in
+  (client-deduped → rate-limit safe); no-op everywhere it cannot work.
+- Server: device_tokens (0020, no pgcrypto) + POST /api/v1/push/register
+  (auth, upsert-by-token, 30/hour). 2 tests.
+- Verified: ruff ✓ · full pytest exit=0 ✓. Flutter → user (pub add
+  fallback noted in pubspec if constraints mismatch).
+- Awaiting: Firebase **service-account key** → FCM sender (D-172b);
+  google-services gradle blocks sent in the reply (android/ is local).

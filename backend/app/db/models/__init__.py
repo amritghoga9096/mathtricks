@@ -17,6 +17,7 @@ from app.db.models.content import (
     Question,
     QuestionVersion,
 )
+from app.db.models.device import DeviceToken
 from app.db.models.email_outbox import EmailOutbox
 from app.db.models.gamification import (
     Achievement,
@@ -43,6 +44,7 @@ from app.db.models.user import User
 
 __all__ = [
     "Achievement",
+    "DeviceToken",
     "Attempt",
     "Badge",
     "BlogPost",

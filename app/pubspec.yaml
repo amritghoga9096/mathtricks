@@ -61,6 +61,13 @@ dependencies:
   # --dart-define=AD_BANNER_ID=... once real units exist. No web
   # implementation — AdService no-ops on web and in tests.
   google_mobile_ads: ^6.0.0
+  # Push notifications (D-172): token registration + foreground display.
+  # Android needs the google-services plugin (gradle blocks sent in the
+  # reply; google-services.json stays local, never committed). If pub
+  # get rejects these constraints, run:
+  #   flutter pub add firebase_core firebase_messaging
+  firebase_core: ^3.0.0
+  firebase_messaging: ^15.0.0
 
 dev_dependencies:
   flutter_test:

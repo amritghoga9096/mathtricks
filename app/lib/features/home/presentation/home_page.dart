@@ -149,7 +149,7 @@ class HomePage extends StatelessWidget {
       Center(child: _accountButton(context)),
       SizedBox(height: tokens.spacingLg),
       const _SyncStatusLine(),
-      const SizedBox(height: tokens.spacingMd),
+      SizedBox(height: tokens.spacingMd),
       const _HomeBanner(),
     ];
 

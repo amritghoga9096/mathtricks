@@ -12,6 +12,7 @@ class ContentNodeModel {
     this.estimatedMinutes,
     this.displayOrder = 0,
     this.contentVersion = 1,
+    this.questionCount = 0,
     this.children = const [],
   });
 
@@ -25,6 +26,11 @@ class ContentNodeModel {
   final int? estimatedMinutes;
   final int displayOrder;
   final int contentVersion;
+
+  /// Published questions under this node's whole subtree (D-174 — the
+  /// quiz hub cards show it; roots are the only ones the server fills).
+  final int questionCount;
+
   final List<ContentNodeModel> children;
 
   factory ContentNodeModel.fromJson(Map<String, dynamic> json) {
@@ -40,6 +46,7 @@ class ContentNodeModel {
       estimatedMinutes: (json['estimated_minutes'] as num?)?.toInt(),
       displayOrder: (json['display_order'] as num?)?.toInt() ?? 0,
       contentVersion: (json['content_version'] as num?)?.toInt() ?? 1,
+      questionCount: (json['question_count'] as num?)?.toInt() ?? 0,
       children: rawChildren is List
           ? rawChildren
               .whereType<Map<String, dynamic>>()
@@ -75,6 +82,7 @@ class QuestionModel {
     this.answer = const {},
     this.explanation,
     this.hint,
+    this.imageUrl,
     this.difficulty,
     this.timeLimitSeconds,
     this.marks = 1,
@@ -95,6 +103,9 @@ class QuestionModel {
   final Map<String, dynamic> answer;
   final String? explanation;
   final String? hint;
+
+  /// Optional visual (diagram/map) served by the API (D-168).
+  final String? imageUrl;
   final String? difficulty;
   final int? timeLimitSeconds;
   final int marks;
@@ -118,6 +129,7 @@ class QuestionModel {
           : const {},
       explanation: json['explanation'] as String?,
       hint: json['hint'] as String?,
+      imageUrl: json['image_url'] as String?,
       difficulty: json['difficulty'] as String?,
       timeLimitSeconds: (json['time_limit_seconds'] as num?)?.toInt(),
       marks: (json['marks'] as num?)?.toInt() ?? 1,

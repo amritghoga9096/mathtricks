@@ -1,7 +1,7 @@
 ---
 slug: about
 title: About
-description: MathTricks is built by a small team focused on one problem — making daily maths practice sustainable.
+description: RankAstra is built by a small team focused on one problem — making daily maths practice sustainable.
 status: published
 is_system: true
 ---

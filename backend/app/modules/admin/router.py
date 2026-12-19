@@ -5,10 +5,13 @@ Business writes go through repositories with audit entries.
 """
 
 import json
+import logging
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import func, or_, select, true
 from sqlalchemy.orm import Session
@@ -27,6 +30,10 @@ from app.core.security import (
 )
 from app.db.models.admin import FeatureFlag, IntegrationSecret, SystemSetting
 from app.db.models.auth import AuditLog, Permission, Role, RolePermission
+from app.db.models.content import ContentNode, Question
+from app.db.models.gamification import Badge, UserStreak, XpLedger
+from app.db.models.payment import UserEntitlement
+from app.db.models.site import BlogPost, ContactMessage, Page
 from app.db.models.user import User
 from app.db.rls import identity_scope
 from app.db.session import SessionLocal, get_db
@@ -44,16 +51,25 @@ from app.modules.admin.sessions import (
     issue_admin_session,
     revoke_admin_session,
 )
-from app.modules.audit.service import write_audit
+from app.modules.audit.service import humanize_action, write_audit
 from app.modules.auth import repositories as repo
 from app.modules.auth import service as auth_service
 from app.modules.auth.deps import PRIVILEGED_ROLES, get_request_context
 from app.modules.auth.lockout_notify import queue_lockout_email
+from app.modules.site.branding import (
+    clear_branding_cache,
+    install_branding,
+)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["admin"])
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "admin"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+install_branding(templates)
+# Readable audit labels (D-173 follow-up): action keys render as text.
+templates.env.filters["audit_text"] = humanize_action
 
 # D-126: `subject_field` is what stops this being a lockout weapon. The admin
 # login is a form POST, so the subject is taken from the submitted email rather
@@ -451,6 +467,118 @@ def dashboard(request: Request):
                 )
             ).scalar()
             or 0,
+            "messages_new": db.execute(
+                select(func.count(ContactMessage.id)).where(
+                    ContactMessage.status == "new"
+                )
+            ).scalar()
+            or 0,
+            "questions_published": db.execute(
+                select(func.count(Question.id)).where(
+                    Question.status == "published"
+                )
+            ).scalar()
+            or 0,
+        }
+        # D-167: chart data for the dashboard. Bucketing happens in Python on
+        # purpose — `date_trunc` is dialect-specific and these volumes are
+        # dashboard-sized, not warehouse-sized.
+        start = (
+            datetime.now(timezone.utc) - timedelta(days=13)
+        ).replace(hour=0, minute=0, second=0, microsecond=0)
+        labels = [
+            (start + timedelta(days=i)).strftime("%m-%d") for i in range(14)
+        ]
+
+        def _day_key(ts: datetime) -> str:
+            if ts.tzinfo is None:  # sqlite test rows come back naive (UTC)
+                ts = ts.replace(tzinfo=timezone.utc)
+            return ts.astimezone(timezone.utc).strftime("%m-%d")
+
+        def _count_series(timestamps) -> list[int]:
+            totals = dict.fromkeys(labels, 0)
+            for ts in timestamps:
+                key = _day_key(ts)
+                if key in totals:
+                    totals[key] += 1
+            return [totals[label] for label in labels]
+
+        def _sum_series(pairs) -> list[int]:
+            totals = dict.fromkeys(labels, 0)
+            for ts, value in pairs:
+                key = _day_key(ts)
+                if key in totals:
+                    totals[key] += int(value)
+            return [totals[label] for label in labels]
+
+        signups = _count_series(
+            db.execute(
+                select(User.created_at).where(
+                    User.created_at >= start, _scoped(User.id, visible)
+                )
+            ).scalars()
+        )
+        # Audit is the platform's own trail (admin actions), not tenant data —
+        # it stays unscoped exactly like `recent_audit` above.
+        audit_events = _count_series(
+            db.execute(
+                select(AuditLog.created_at).where(AuditLog.created_at >= start)
+            ).scalars()
+        )
+        xp_earned = _sum_series(
+            db.execute(
+                select(XpLedger.created_at, XpLedger.delta).where(
+                    XpLedger.created_at >= start,
+                    _scoped(XpLedger.user_id, visible),
+                )
+            ).all()
+        )
+        mix_rows = db.execute(
+            select(AuditLog.action, func.count())
+            .where(AuditLog.created_at >= start)
+            .group_by(AuditLog.action)
+            .order_by(func.count().desc())
+            .limit(6)
+        ).all()
+        inventory = [
+            ("Questions", db.execute(
+                select(func.count(Question.id)).where(
+                    Question.status == "published"
+                )
+            ).scalar() or 0),
+            ("Topics", db.execute(
+                select(func.count(ContentNode.id)).where(
+                    ContentNode.status == "published",
+                    ContentNode.deleted_at.is_(None),
+                )
+            ).scalar() or 0),
+            ("Pages", db.execute(
+                select(func.count(Page.id)).where(Page.status == "published")
+            ).scalar() or 0),
+            ("Posts", db.execute(
+                select(func.count(BlogPost.id)).where(
+                    BlogPost.status == "published"
+                )
+            ).scalar() or 0),
+            ("Badges", db.execute(
+                select(func.count(Badge.id)).where(Badge.status == "published")
+            ).scalar() or 0),
+        ]
+        chart = {
+            "activity": {
+                "labels": labels,
+                "signups": signups,
+                "audit": audit_events,
+                "xp": xp_earned,
+            },
+            "auditMix": {
+                "labels": [row[0] for row in mix_rows],
+                "values": [row[1] for row in mix_rows],
+            },
+            "inventory": {
+                "labels": [row[0] for row in inventory],
+                "values": [row[1] for row in inventory],
+            },
         }
         # D-135: `users.view` is held by org_admin and teacher too, so this
         # panel listed every account in the product to every school.
@@ -466,7 +594,12 @@ def dashboard(request: Request):
         return _page(
             request,
             "dashboard.html",
-            {"counts": counts, "recent_users": recent_users, "recent_audit": recent_audit},
+            {
+                "counts": counts,
+                "recent_users": recent_users,
+                "recent_audit": recent_audit,
+                "chart": chart,
+            },
         )
     finally:
         db.close()
@@ -542,11 +675,35 @@ def user_detail(request: Request, user_id: str):
             .order_by(AuditLog.created_at.desc())
             .limit(15)
         ).scalars().all()
+        # D-168: engagement at a glance — admins manage retention from here.
+        xp_total = (
+            db.execute(
+                select(func.coalesce(func.sum(XpLedger.delta), 0)).where(
+                    XpLedger.user_id == uid
+                )
+            ).scalar()
+            or 0
+        )
+        streak = db.execute(
+            select(UserStreak).where(UserStreak.user_id == uid)
+        ).scalar_one_or_none()
+        premium_until = None
+        for ent in db.execute(
+            select(UserEntitlement)
+            .where(UserEntitlement.user_id == uid, UserEntitlement.status == "paid")
+            .order_by(UserEntitlement.created_at.desc())
+            .limit(5)
+        ).scalars().all():
+            if ent.expires_at is None or ent.expires_at > datetime.now(timezone.utc):
+                premium_until = ent.expires_at
+                break
         return _page(
             request,
             "user_detail.html",
             {"u": user, "roles": roles, "permissions": permissions,
-             "active_sessions": len(sessions), "audit_rows": audit_rows},
+             "active_sessions": len(sessions), "audit_rows": audit_rows,
+             "xp_total": int(xp_total), "streak": streak,
+             "premium_until": premium_until},
         )
     finally:
         db.close()
@@ -790,6 +947,114 @@ def settings_save(
         after={"value": parsed},
     )
     return _redirect(f"/admin/settings?saved={key.strip()}")
+
+
+# --------------------------------------------------------------------------
+# Branding — global name + logo, editable without a deploy (D-173)
+# --------------------------------------------------------------------------
+
+_BRANDING_DIR = Path(__file__).resolve().parents[2] / "static" / "branding"
+_LOGO_MAX_BYTES = 2_000_000
+_LOGO_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+_LOGO_MAGIC = {
+    ".png": b"\x89PNG",
+    ".jpg": b"\xff\xd8\xff",
+    ".jpeg": b"\xff\xd8\xff",
+}
+
+
+def _store_logo(logo: UploadFile) -> tuple[str | None, str | None]:
+    """Persist an uploaded logo under /static/branding; (url, error)."""
+    suffix = Path(logo.filename or "").suffix.lower()
+    if suffix not in _LOGO_SUFFIXES:
+        return None, "Logo must be a PNG, JPG or WEBP file"
+    data = logo.file.read(_LOGO_MAX_BYTES + 1)
+    if not data:
+        return None, "Logo file is empty"
+    if len(data) > _LOGO_MAX_BYTES:
+        return None, "Logo must be 2 MB or smaller"
+    magic = _LOGO_MAGIC.get(suffix)
+    if magic is not None:
+        if not data.startswith(magic):
+            return None, "Logo file does not look like a real image"
+    elif not (data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
+        return None, "Logo file does not look like a real image"
+    _BRANDING_DIR.mkdir(parents=True, exist_ok=True)
+    fname = f"brand-{uuid.uuid4().hex[:16]}{suffix}"
+    (_BRANDING_DIR / fname).write_bytes(data)
+    return f"/static/branding/{fname}", None
+
+
+def _unlink_branding_file(url: str) -> None:
+    """Best-effort cleanup of a replaced logo file."""
+    if not url.startswith("/static/branding/"):
+        return
+    name = url.rsplit("/", 1)[-1]
+    if not name or "/" in name or name.startswith("."):
+        return
+    try:
+        (_BRANDING_DIR / name).unlink(missing_ok=True)
+    except OSError:
+        logger.debug("branding: could not remove %s", name)
+
+
+@router.post(
+    "/admin/branding",
+    dependencies=[
+        Depends(require_admin_permission("settings.manage")),
+        Depends(csrf_origin_check),
+    ],
+)
+async def branding_save(
+    request: Request,
+    name: str = Form(...),
+    logo: UploadFile | None = File(None),
+    admin=Depends(get_admin_user),
+):
+    ctx = get_request_context(request)
+    clean = name.strip()
+    if not clean or len(clean) > 60:
+        return _redirect("/admin/settings?error=" + quote("Name must be 1-60 characters"))
+    db = SessionLocal()
+    old_logo: str | None = None
+    new_logo: str | None = None
+    try:
+        row = db.execute(
+            select(SystemSetting).where(SystemSetting.key == "branding")
+        ).scalar_one_or_none()
+        if row is not None and isinstance(row.value, dict):
+            prev = row.value.get("logo_url")
+            old_logo = prev if isinstance(prev, str) else None
+        new_logo = old_logo
+        if logo is not None and logo.filename:
+            stored, error = _store_logo(logo)
+            if error is not None:
+                return _redirect("/admin/settings?error=" + quote(error))
+            new_logo = stored
+        payload = {"name": clean, "logo_url": new_logo}
+        if row is None:
+            db.add(
+                SystemSetting(key="branding", value=payload, updated_by=admin.id)
+            )
+        else:
+            row.value = payload
+            row.updated_by = admin.id
+        db.commit()
+        if old_logo and old_logo != new_logo:
+            _unlink_branding_file(old_logo)
+    finally:
+        db.close()
+    clear_branding_cache()
+    write_audit(
+        action="branding_updated",
+        actor_user_id=str(admin.id),
+        actor_ip=ctx.ip,
+        request_id=ctx.request_id,
+        entity_type="system_setting",
+        entity_id="branding",
+        after={"name": clean, "logo_url": new_logo},
+    )
+    return _redirect("/admin/settings?saved=branding")
 
 
 # --------------------------------------------------------------------------

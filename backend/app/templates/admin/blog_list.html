@@ -43,7 +43,7 @@
         <td class="px-4 py-3 text-right">
           <a href="/admin/blog/{{ row.slug }}/edit" class="text-indigo-600 hover:underline">Edit</a>
           <form method="post" action="/admin/blog/{{ row.slug }}/delete" class="ml-3 inline"
-                onsubmit="return confirm('Delete this post?')">
+                data-confirm="Delete this post?">
             <button class="text-red-600 hover:underline">Delete</button>
           </form>
         </td>

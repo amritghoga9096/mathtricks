@@ -157,6 +157,9 @@ class Question(Base):
     options: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
     hint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # D-168: visual questions (diagrams/maps). https URL only — validated in
+    # the admin form and the CSV/XLSX import, not at the DB layer.
+    image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     difficulty: Mapped[str | None] = mapped_column(Text, nullable=True)
     time_limit_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     marks: Mapped[int] = mapped_column(

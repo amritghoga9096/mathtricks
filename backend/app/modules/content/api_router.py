@@ -11,7 +11,7 @@ and content_version manifests arrive in Phase 9.
 import uuid
 
 from fastapi import APIRouter, Depends, Request
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
@@ -84,6 +84,7 @@ def _question_payload(q: Question) -> dict:
         "options": q.options,
         "explanation": q.explanation,
         "hint": q.hint,
+        "image_url": q.image_url,
         "difficulty": q.difficulty,
         "time_limit_seconds": q.time_limit_seconds,
         "marks": q.marks,
@@ -131,7 +132,59 @@ def content_tree(
         )
         for c in direct_children:
             children_by_parent.setdefault(c.parent_id, []).append(c)
-    return [_node_payload(r, children_by_parent.get(r.id, [])) for r in roots]
+
+    # D-174 quiz hub: one aggregate pass gives every root card its
+    # "N questions" figure — published questions across the root's whole
+    # subtree, scoped exactly like the visible content itself.
+    all_nodes = db.execute(
+        select(ContentNode.id, ContentNode.parent_id)
+        .where(
+            ContentNode.status == "published",
+            ContentNode.deleted_at.is_(None),
+            _visible_to(org_id),
+        )
+    ).all()
+    kids_map: dict = {}
+    id_set = set()
+    for node_id, parent_id in all_nodes:
+        id_set.add(node_id)
+        kids_map.setdefault(parent_id, []).append(node_id)
+    counts: dict = {}
+    if id_set:
+        for q_node, q_total in db.execute(
+            select(Question.node_id, func.count())
+            .where(
+                Question.status == "published",
+                Question.deleted_at.is_(None),
+                _question_visible_to(org_id),
+                Question.node_id.in_(id_set),
+            )
+            .group_by(Question.node_id)
+        ):
+            counts[q_node] = q_total
+
+    def _subtree(root_id) -> set:
+        seen: set = set()
+        stack = [root_id]
+        while stack:
+            for child in kids_map.get(stack.pop(), ()):
+                if child not in seen:
+                    seen.add(child)
+                    stack.append(child)
+        return seen
+
+    def _root_total(root_id) -> int:
+        return counts.get(root_id, 0) + sum(
+            counts.get(nid, 0) for nid in _subtree(root_id)
+        )
+
+    return [
+        {
+            **_node_payload(r, children_by_parent.get(r.id, [])),
+            "question_count": _root_total(r.id),
+        }
+        for r in roots
+    ]
 
 
 @router.get("/nodes/{node_id}")

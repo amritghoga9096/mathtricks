@@ -24,7 +24,11 @@
   </form>
 
   <div class="mt-6 border-t border-slate-100 pt-4">
-    <div class="font-medium text-sm mb-2">CSV / Excel columns</div>
+    <div class="font-medium text-sm mb-2 flex flex-wrap items-center justify-between gap-2">
+      <span>CSV / Excel columns</span>
+      <a href="/admin/questions/import/template"
+         class="cursor-pointer rounded border border-slate-300 bg-white px-3 py-1 text-xs font-normal text-slate-600 transition-colors duration-200 hover:border-indigo-400 hover:text-indigo-700">Download CSV template</a>
+    </div>
     <ul class="text-xs text-slate-600 space-y-1 list-disc pl-5">
       <li><code>node_path</code> — slash-separated slugs, e.g. <code>algebra/linear-equations</code> (optional if default node_path given)</li>
       <li><code>type</code> — mcq | numeric | true_false | missing_number | calc_challenge</li>

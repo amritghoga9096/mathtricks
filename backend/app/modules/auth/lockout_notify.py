@@ -21,12 +21,13 @@ Two policies live here, both learned from the failures around them:
 from __future__ import annotations
 
 from app.core.config import get_settings
+from app.modules.site.branding import branding_name
 
 
 def _body() -> str:
     settings = get_settings()
     return (
-        "We throttled sign-in attempts on your MathTricks account after "
+        f"We throttled sign-in attempts on your {branding_name()} account after "
         "several attempts in a short period.\n\n"
         "If this was you: wait a few minutes and try again. Repeated "
         "lockouts make the wait longer (up to 15 minutes); it returns to "
@@ -35,7 +36,7 @@ def _body() -> str:
         "If this was not you: someone may be trying to guess your password. "
         f"Reset it at {settings.public_site_url}/forgot-password — a "
         "verified reset also clears the throttle.\n\n"
-        "— MathTricks security"
+        f"— {branding_name()} security"
     )
 
 
@@ -60,7 +61,7 @@ def queue_lockout_email(subject: str) -> None:
         outbox.enqueue(
             db,
             to=subject,
-            subject="Sign-in attempts were throttled on your MathTricks account",
+            subject=f"Sign-in attempts were throttled on your {branding_name()} account",
             body=_body(),
             template_key="lockout_alert",
         )

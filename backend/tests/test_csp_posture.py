@@ -90,8 +90,10 @@ def test_no_shipped_script_needs_unsafe_eval():
 
 # Non-executable script types. A browser fetches neither, and CSP does not
 # apply to them, so they are legitimate inline content rather than a hole:
-# `application/ld+json` is structured data for search engines and never runs.
-DATA_SCRIPT_TYPES = {"application/ld+json"}
+# `application/ld+json` is structured data for search engines and never runs;
+# `application/json` is a data island (the dashboard chart payload read by
+# static/admin-dashboard.js) and never runs either.
+DATA_SCRIPT_TYPES = {"application/ld+json", "application/json"}
 
 
 def test_no_inline_executable_script_blocks_in_templates():

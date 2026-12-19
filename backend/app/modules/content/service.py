@@ -342,6 +342,7 @@ def create_question(
     difficulty: str | None,
     time_limit_seconds: int | None,
     marks: int,
+    image_url: str | None = None,
     source: str = "manual",
     ctx=None,
 ) -> Question:
@@ -373,6 +374,7 @@ def create_question(
         options=result.options,
         explanation=(explanation or "").strip() or None,
         hint=(hint or "").strip() or None,
+        image_url=(image_url or "").strip() or None,
         difficulty=difficulty or None,
         time_limit_seconds=time_limit_seconds,
         marks=marks,
@@ -411,6 +413,7 @@ def update_question(
     difficulty: str | None,
     time_limit_seconds: int | None,
     marks: int,
+    image_url: str | None = None,
     ctx,
 ) -> Question:
     question = get_question(db, question_id, writable_by=getattr(ctx, "organization_id", None))
@@ -439,6 +442,7 @@ def update_question(
     question.options = result.options
     question.explanation = (explanation or "").strip() or None
     question.hint = (hint or "").strip() or None
+    question.image_url = (image_url or "").strip() or None
     question.difficulty = difficulty or None
     question.time_limit_seconds = time_limit_seconds
     question.marks = marks
@@ -658,6 +662,7 @@ def import_questions(
                 options=payload["options"],
                 explanation=payload["explanation"],
                 hint=payload["hint"],
+                image_url=payload.get("image_url"),
                 difficulty=payload["difficulty"],
                 time_limit_seconds=payload["time_limit_seconds"],
                 marks=payload["marks"],

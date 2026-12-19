@@ -24,6 +24,7 @@ from app.modules.admin.deps import admin_scope, csrf_origin_check, require_admin
 from app.modules.audit.service import write_audit
 from app.modules.site import repositories as repo
 from app.modules.site import seo
+from app.modules.site.branding import install_branding
 from app.modules.site.markdown import render_markdown
 from app.modules.site.seed import seed_all
 
@@ -31,6 +32,7 @@ router = APIRouter(tags=["admin-cms"])
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "admin"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+install_branding(templates)
 # Shared SEO helpers so the editor can link to the public URL of a row.
 templates.env.globals["absolute"] = seo.absolute
 templates.env.globals["canonical"] = seo.canonical

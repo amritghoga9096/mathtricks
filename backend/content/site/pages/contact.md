@@ -1,7 +1,7 @@
 ---
 slug: contact
 title: Contact
-description: Questions about the app, pricing, or bringing MathTricks to your school — get in touch.
+description: Questions about the app, pricing, or bringing RankAstra to your school — get in touch.
 status: published
 is_system: true
 ---

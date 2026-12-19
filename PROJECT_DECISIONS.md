@@ -5668,3 +5668,684 @@ mentions, the Known-issues line, TESTING_GUIDE's stale "text-search tests"
 sentence plus the new test row.
 
 Suite 540 passed (539 + 1), `ruff check app tests` clean.
+
+
+## D-155 — one URL cannot serve two roles (prod compose, found by a real boot)
+
+The API would not start on the first honest run of `docker-compose.prod.yml`:
+the RLS guard (D-087) saw a superuser connection and refused — correct
+behaviour, the control working as designed. The obvious repair, pointing
+`DATABASE_URL` at `mathtricks_app`, exposed the second half of the problem:
+`migrate` shares the image anchor's `env_file: .env` and had no URL of its
+own, so alembic would inherit the app's — and the app role is *deliberately*
+denied DDL. The first new migration after a "fixed" `.env` would have failed
+on `CREATE TABLE`, from a job whose whole purpose is to run it.
+
+The design had already said what to do. `.env.example`:
+
+    # Set DATABASE_URL above to use mathtricks_app, and POSTGRES_OWNER_PASSWORD
+    # here for the `migrate` service (which needs DDL rights the app role must
+    # not have).
+
+— and the compose file never used that variable for the migrate service.
+The intent existed; the wiring did not. A comment describing a configuration
+that no file enforces is a wish, not a design.
+
+**Fixed**: the `migrate` service now sets
+
+    DATABASE_URL: postgresql+psycopg://mathtricks_owner:${POSTGRES_OWNER_PASSWORD}@postgres:5432/mathtricks
+
+so one `.env` carries both roles: the app connects as `mathtricks_app`
+(never superuser, never BYPASSRLS — the guard's precondition), the job
+connects as the owner (DDL the app must not hold). Two details worth the
+lines they cost:
+
+- **YAML merge keys replace, they do not deep-merge.** A local
+  `environment:` key on `migrate` would have discarded the anchor's
+  `ENVIRONMENT`/`DEBUG`/`DOCS_ENABLED`, and the job would have run with
+  `ENVIRONMENT=local`. The three overrides are repeated, with a comment
+  saying why — the trap is invisible until something reads settings.
+- **Legacy volumes.** `init-db.sql` fires only on an empty data directory, so
+  a cluster initialized before the role split has no `mathtricks_owner` at
+  all — DEPLOYMENT now says exactly what to run once by hand (create the
+  role, transfer ownership, then the two documented SQL steps).
+
+**Guard**: `tests/test_prod_compose_contract.py` — four text-level tests (CI
+has no Docker, so the file *is* the interface): every `DATABASE_URL` literal
+in the compose must sit inside the migrate block (api/worker/beat inherit
+the app URL from `.env`, never pin their own); migrate must name
+`mathtricks_owner` and `${POSTGRES_OWNER_PASSWORD}` and must not mention
+`mathtricks_app`; the three anchor overrides must be repeated;
+`.env.example` must keep documenting both variables. Discrimination: delete
+the environment block → two tests fail; give `api` its own `DATABASE_URL` →
+the placement test fails. Both probes run and restored.
+
+Suite 544 passed (540 + 4), `ruff check .` clean.
+
+
+## D-156 — beat's schedule file versus the read-only rootfs (found by a real boot)
+
+Third finding from the first honest run of `docker-compose.prod.yml`, and the
+same shape as D-155: a hardening decision and a runtime need that had never
+been executed together. The beat container inherits `read_only: true` with
+`tmpfs: [/tmp]` — deliberate, and right (the API must not be able to write to
+its own filesystem). Celery beat, however, persists its schedule as
+`celerybeat-schedule` in the current working directory by default. On a
+read-only rootfs that is `OSError: [Errno 30] Read-only file system`, and the
+container restart-loops forever.
+
+Two fixes were available and only one is acceptable:
+
+- **weaken the hardening** — drop `read_only` for beat, or mount a writable
+  volume over the workdir. This buys one working scheduler by removing the
+  property the whole service block exists to guarantee;
+- **move the file** — `--schedule=/tmp/celerybeat-schedule`. `/tmp` is
+  already the sanctioned writable path (tmpfs), celery has always taken the
+  schedule location as a flag, and nothing about the schedule's durability
+  matters: it is rebuilt state, not data. On restart the schedule is
+  re-primed from the beat entry — losing it costs at most one tick's timing.
+
+The second was taken. The guard keeps both halves honest:
+`test_beat_schedule_lands_on_the_writable_tmpfs` asserts beat still has
+`read_only: true` **and** carries `--schedule=/tmp/` — so a future edit can
+regress into a crash loop (flag dropped) or into a loosened rootfs
+(`read_only` dropped), and both fail the suite. Discrimination: flag removed
+→ test fails (run and restored).
+
+Found alongside, on the same boot, and fixed on the user's side rather than
+in the repo: `.env` still carried the dev defaults
+`redis://localhost:6379/...` — inside a container `localhost` is the
+container, so readiness answered `redis: error` and beat/worker could not
+reach the broker. The compose hostname (`redis://redis:6379/0`) is the
+production value; DEPLOYMENT's env table now says so.
+
+Suite 545 passed, `ruff check .` clean.
+
+
+## D-157 — a healthcheck that can never pass (worker and beat)
+
+The image declares `HEALTHCHECK ... curl -fsS http://localhost:8000/healthz`
+— correct for the API container, and inherited unchanged by `worker` and
+`beat`, which run celery and serve no HTTP at all. Both therefore sat at
+`(unhealthy)` for their entire lives while working perfectly, and
+DEPLOYMENT's `docker compose ps  # everything healthy` became a criterion
+the stack could never satisfy.
+
+The available fixes were: give celery an HTTP endpoint it does not need (a
+tiny server per container, just to be curlable), invent a broker-roundtrip
+healthcheck (`celery inspect ping` — a real check, but a multi-second app
+import every 30s per container, failing whenever redis blips rather than
+when the worker is actually dead), or **disable it**. Disabled: container
+liveness for a celery process *is* the restart policy — if the process
+dies, the container exits and restarts, and `ps` says `Restarting` rather
+than a green checkmark over a broken service. A healthcheck that cannot
+flip to unhealthy carries no information; reporting one that is always red
+carries misinformation.
+
+**Guard**: the contract suite requires both service blocks to contain
+`healthcheck:` with `disable: true` — so neither inheritance (block
+removed) nor a well-meaning re-enable (disable removed) passes silently.
+Discrimination: disable removed → test fails (run and restored).
+
+Suite 546 passed, `ruff check .` clean.
+
+
+## D-158 — the deploy host now has its own RTO number (§7's last drill note closed)
+
+D-150 measured the drill on the dev sandbox and said so, then left one
+sentence standing: the production host still had to run it. It has. On the
+machine that runs `docker-compose.prod.yml`, in-container (the compose
+publishes no DB port on purpose, so the drill runs inside the postgres
+container over the local socket with the API stopped — a TEMPLATE clone
+refuses live connections, and that refusal is the drill being honest):
+
+    TIMING mode=self dump_s=9 restore_s=10 verify_s=0 total_s=19 dump_bytes=133991710
+
+1 M synthetic audit rows → 985 MB table → 128 MB dump; dump 9 s
+(14.2 MB/s), restore **10 s** (12.8 MB/s), total rehearsal **19 s**;
+linear projection on that host: 10 GB ≈ 13.4 min, 50 GB ≈ 66.8 min —
+against the sandbox's 15 / 74 min, i.e. the same shape, a slightly faster
+disk.
+
+Both machines now carry their own number in §5, and §7's RTO bullet is
+struck through. What remains in §7 is one line: the offsite copy, which
+needs object-storage credentials this environment does not have.
+
+No code changed; the script, the `TIMING` contract and the nightly
+rehearsal are D-150's and needed no edits.
+
+
+## D-160 — the web target crashed at startup: drift wants its wasm options
+
+First honest `flutter run -d web-server` of the app (Phase 10's target list
+has always included Web) died in `main()`:
+
+    Error: Invalid argument(s): When compiling to the web, the `web`
+    parameter needs to be set.
+    package:drift_flutter/src/web.dart 12:5  driftDatabase
+    package:mathtricks_app/main.dart 38:26  main$
+
+`driftDatabase(name: 'mathtricks')` was written for the native path, where
+the `web` argument is optional and ignored. On the web the conditional
+export swaps in `src/web.dart`, which *requires* it — the app never got far
+enough to make a single API call.
+
+**Fixed** at the call site: pass `web: DriftWebOptions(sqlite3Wasm:
+Uri.parse('sqlite3.wasm'), driftWorker: Uri.parse('drift_worker.js'))`.
+The URIs are relative to `web/`, and both options are documented as "ignored
+when drift is opened on native platforms", so one call compiles for every
+target — verified against `drift_flutter`'s own source (`connect.dart`,
+`web.dart`, `native.dart` all take the same signature) and the package's
+doc example, which shows exactly this shape.
+
+The assets are not in the repo: `web/` itself is a local `flutter create`
+product (the platform folders were never committed), so the two files come
+from the drift release matching `pubspec.lock` (2.35.4 → release tag
+`drift-2.35.4`, assets `sqlite3.wasm` + `drift_worker.js`) and are dropped
+next to `index.html` on the dev machine.
+
+No backend change; the CI has no Flutter, so the running app on the dev
+machine is the verification — without the fix it dies in `main()` with the
+error above, with it the engine boots.
+
+
+## D-161 — the UI pass: a real design system, light/dark, and celebrations
+
+The app was functional but plain: a stock indigo seed, one AppBar theme,
+bare button stacks, `ThemeMode.system` hardcoded with no way to change it,
+and no celebration anywhere. This is the "fang-level" pass the product
+owner asked for — built on the architecture the app already had, not
+around it.
+
+**Design system.** `AppTheme` now themes every component features
+actually use — cards, inputs (filled + focused borders), the three button
+kinds, dialogs, snackbars, chips, list tiles, dividers, FABs, bottom
+sheets — plus a tuned type scale (weight and tracking only, so text
+scaling keeps working). Light and dark come from one `_build(brightness)`
+with `ColorScheme.fromSeed`, so the two schemes cannot drift apart.
+Geometry still flows exclusively through the `AppTokens` ThemeExtension
+(SYSTEM_ARCHITECTURE §4.2); `AppColors` gained `violet` (brand gradient
+end) and `gold` (rewards accents), and `AppGradients.brand` is the one
+gradient any feature may use.
+
+**Theme mode (D-161a).** `ThemeCubit` (app layer) holds `system → light
+→ dark`, persisted in `SharedPreferences` — chosen over hydrated_bloc's
+storage because the app's primary target here is the web, where
+`shared_preferences` is a plain localStorage shim and needs no storage
+directory ceremony. `main()` is now async and loads the mode before the
+first frame, so there is no flash of the wrong scheme. `ThemeModeButton`
+cycles the three modes from the AppBar and collapses to nothing when no
+`AppScope.theme` is present — minimal test harnesses build their pages
+bare, and an AppBar action must not throw from a missing dependency.
+(flutter_bloc 9's `BlocProvider` exposes only the throwing `of`, so the
+cubit is read through the scope and handed to `BlocBuilder(bloc: ...)`,
+exactly as `OrganizationSwitcherAction` does with auth — see D-163.)
+
+**Celebrations and motion.** `CelebrationLayer` wraps a screen and
+exposes `of(context).fire()`; it also supports `autofire`, which bursts
+on every *rising edge* of the flag (mount, or false → true across a
+rebuild) — one mechanism covers "first correct answer", "rewards loaded",
+and "refresh landed". Confetti fires on a correct practice answer and on
+every rewards load. Entrance motion uses `flutter_animate`, always
+one-shot: widget tests call `pumpAndSettle`, and a looping animation on a
+pumped screen would hang them forever. That constraint is also why
+`shimmer` (infinite by nature) appears only on the browse screen's
+loading skeleton — a surface no widget test pumps, since those tests
+drive `ContentTreeCubit` directly.
+
+**Libraries.** Added `shared_preferences`, `confetti`,
+`flutter_animate`, `shimmer`. Deliberately *not* added: `google_fonts`
+(downloads fonts at runtime — wrong for an offline-first app),
+`lottie` (animation assets for no current need), and any charting or
+hero package before there is a screen that needs one.
+
+**What must not break.** Every string and widget type the 17 existing
+test files assert is preserved — `MathTricks`, `Welcome back`,
+`Offline-first math practice`, `Correct!`/`Not quite`, the reward
+balances, `FilledButton`-with-`Sign in`, the single splash
+`CircularProgressIndicator`, the rewards `ListView` drag. New widget
+tests cover the theme cubit's persistence/cycle, both schemes' component
+themes, and the celebration layer's fire/autofire paths. Verification is
+the local toolchain — `flutter analyze` + `flutter test` + a run on the
+dev machine (this environment has no Flutter SDK); structural balance of
+all eighteen touched files was machine-checked before push.
+
+
+## D-162 — json_serializable floor: ^6.15.2 demanded Dart 3.12, the pin ships 3.11
+
+`flutter pub get` after the D-161 additions died with:
+
+    The current Dart SDK version is 3.11.0.
+    Because no versions of json_serializable match >6.15.2 <7.0.0 and
+    json_serializable 6.15.2 requires SDK version ^3.12.0 ... forbidden.
+
+Verified from the package's own repository: tags `json_serializable-
+v6.15.0/1/2` all declare `sdk: ^3.12.0`; `v6.14.1` declares `^3.9.0` —
+so 6.14.1 is the newest release the pinned toolchain (Flutter 3.50.x →
+Dart 3.11, D-010) can ever select. A caret floor of ^6.15.2 made the
+solver reject every candidate, which fails the *entire* solve even though
+the package is only a dev dependency.
+
+**Fixed**: floor lowered to `^6.14.1`. The solver picks 6.14.1 on Dart
+3.11 and will pick 6.15.x by itself the day the toolchain ships Dart
+≥ 3.12 — no second edit needed later. Codegen output is unchanged (the
+generated files were produced by an earlier resolution and the
+`@JsonSerializable` surface used here is identical across these
+versions).
+
+
+## D-163 — first `flutter analyze` after D-161: four corrections, all mine
+
+The toolchain moved (D-010 pin line: `flutter upgrade` took the machine
+from Flutter 3.50.0 / Dart 3.11.0 to **3.50.3 / Dart 3.14.3**, which is
+what unblocked `pub get` — go_router 18 and json_serializable 6.15 both
+want Dart ≥ 3.12), and the first honest `flutter analyze` + `flutter test`
+then found exactly four issues, all in the D-161 additions:
+
+1. **`BlocProvider.maybeOf` does not exist in flutter_bloc 9** — verified
+   from the package source (`packages/flutter_bloc/lib/src/bloc_provider.dart`
+   at `flutter_bloc-v9.1.3`: only `of`, which throws). The button now
+   reads the cubit from `AppScope.theme` (optional field, so bare test
+   harnesses survive) and passes it to `BlocBuilder(bloc: ...)` — the
+   pattern `OrganizationSwitcherAction` already used. `main()` accordingly
+   dropped the `BlocProvider` wrapper for an explicit `bloc: theme`.
+2. **The categories import patch was a silent no-op** — it anchored on a
+   `node_cubit` import that file never had, so `SkeletonList` resolved to
+   nothing ("isn't a class" → "Not a constant expression"). Re-anchored on
+   the real `content_tree_cubit` import. Lesson re-learned: string
+   patches must assert, not assume.
+3. **`ConfettiController` has `play()`, not `fire()`** — the layer's docs
+   and call sites speak `fire()`, so a two-line extension
+   `ConfettiFire on ConfettiController { void fire() => play(); }` makes
+   the documented API real instead of renaming every call site.
+4. **The new test imported `flutter/material.dart`** — deprecated since
+   v3.47 (D-054); switched to `material_ui`.
+
+With those four applied: `flutter analyze` clean and the suite (17
+pre-existing files + 3 new) compiles and runs on3.50.3.
+
+
+## D-164 — the mobile shell: bottom navigation, drawer, Activity, Profile
+
+The app read like a website in a phone frame: every screen was its own
+island, there was no persistent navigation, and the two things a user
+expects after signing in — "my activity" and "my profile" — did not
+exist. This is the premium-mobile pass.
+
+**Shell.** `AppShell` wraps exactly the five top-level routes (`/`,
+`/categories`, `/activity`, `/rewards`, `/profile`) with a Material 3
+`NavigationBar` and a `NavigationDrawer`-style drawer behind a
+hamburger; full-screen flows (practice, node detail, auth) stay outside
+on purpose. Tab selection is derived from the path, so `/node/:id`
+highlights Browse. Pages keep their own Scaffold — the shell's owns the
+drawer and the bar — and the hamburger reaches the shell drawer through
+a tiny inherited scope (`AppShell.maybeOpenDrawer`), which returns null
+in bare harnesses and collapses the button instead of throwing.
+
+**Drawer.** Identity header (brand mark, display name, email), the five
+tabs with the current one selected, a theme cycle row, and Sign out
+(`AuthCubit.logout` — the router guard does the rest).
+
+**My Activity.** Reads `local_sessions` — the same rows the sync engine
+drains — so it works offline by construction: totals (sessions,
+questions, accuracy) over up to 50 recent runs with per-session
+correct/total and date, plus an empty state that points at the practice
+loop. `ActivityCubit` is injectable (D-046 pattern); with no scope the
+page renders its empty state, never throws.
+
+**Profile.** The proper user area: identity card (brand-mark avatar,
+name, email, verified / MFA / organization chips), Appearance
+(`SegmentedButton` driving `ThemeCubit` — system/light/dark),
+Notifications (the D-166 daily-reminder switch), Account (two-factor
+status), and Sign out. `auth` is injectable; sections degrade when the
+scope is absent.
+
+New widget tests cover the shell (nav across all five tabs, identity on
+Profile, empty Activity) using the existing fake-repository pattern;
+every pre-existing assertion (strings, `NavigationBar`-free counts they
+make, the direct-mount rewards harness) is untouched.
+
+
+## D-165 — first-run onboarding, wired into the router without breaking it
+
+Three screens (`OnboardingPage`, `PageView`): welcome with the brand
+mark, how-it-works (offline / sync / rewards), and the notification
+opt-in — with Skip always available and a dot indicator plus
+Next/Get started action.
+
+The flag is a `SharedPreferences` bool (`onboarded`), and the router
+reads it **synchronously** inside its redirect — no splash-state
+machinery. `buildRouter` grew an optional `prefs` parameter:
+
+- `prefs == null` (every existing widget test) → the onboarding branch
+  never runs and redirects are byte-identical to before;
+- `prefs != null` (production, and the two new tests) → signed-out users
+  landing anywhere outside the auth forms and email-recovery links are
+  parked on `/onboarding`; finishing (or Skip) flips the flag and goes to
+  `/login`; an already-onboarded visitor at `/onboarding` is sent to
+  `/login`.
+
+The auth-recovery paths stay reachable while signed out so an emailed
+link can never deadlock behind onboarding, and `authRedirect` itself —
+the pure, unit-tested function — is untouched.
+
+
+## D-166 — notifications: local daily reminder now, FCM next (needs a decision)
+
+**Shipped:** `NotificationService` (core/notifications) over
+`flutter_local_notifications` ^23 — init, an explicit permission flow
+(Android `requestNotificationsPermission` + iOS `requestPermissions`,
+verified against the package source at `master`, version 23.2.0), and
+one daily "keep your streak alive" reminder via `periodicallyShow` with
+`AndroidScheduleMode.inexactAllowWhileIdle` (no exact-alarm permission
+to chase; a few minutes of drift on a reminder is harmless).
+
+Guard rails, because this code must never be the thing that breaks:
+- every entry point no-ops on `kIsWeb` (the plugin has no web
+  implementation and the dev loop is web);
+- every plugin call is wrapped — a device without notifications degrades
+  to "toggle does nothing", it does not crash;
+- the switch state lives in `SharedPreferences` (`daily_reminder`), so
+  Profile reflects the choice across restarts;
+- onboarding screen 3 is the first-run opt-in; Profile is the
+  always-available control.
+
+**Not shipped, deliberately:** real push (FCM). That needs a Firebase
+project, `flutterfire configure` (google-services.json / GoogleService-
+Info.plist are per-app files this repo does not have), and a backend
+pipeline to send on events — adding the package blind would break the
+Android build on the very next run. Same shape as the rclone blocker:
+the day you create a Firebase project, the integration lands on top of
+this service, which is the seam it plugs into.
+
+
+## D-167 — UI/UX pro-max: skills-driven pass, CSP-safe confirmations, dashboard charts, storytelling landing
+
+**Skills explored (all four, as asked):** `ajianaz/skills-collection`
+(flutter-enterprise — validates the feature-based layout we already run),
+`nextlevelbuilder/ui-ux-pro-max-skill` (the working one: priority checklist
++ local search over styles/palettes/charts — used for the dashboard chart
+choices and the pre-delivery rules), `motiondivision/motion` (motion/audit
+lens — applied as the review frame; its React code does not transfer to
+Flutter), `zjunlp/Skills` (biomedical/scientific graph skills — not UI
+applicable, recorded so the exploration is honest).
+
+**Admin dashboard, fang-level:** 8 KPI cards + three charts over the real
+data — 14-day signups vs XP (dual-axis line), audit-action mix (doughnut),
+published content inventory (bar) — each with a "view as table" fallback
+(charts must not communicate by colour alone). Chart.js 4.6.3 vendored from
+npm (grepped: zero `eval(`/`new Function`, so it survives `script-src
+'self'`), VENDOR.md row + `test_static_assets` EXPECTED entry together.
+
+**The find that mattered:** `script-src 'self'` (D-085) blocks inline event
+handlers, and every admin template used them — so every `confirm()`, the org
+switcher's auto-submit, the reward quick-fill buttons and the level-form
+show/hide were **silently dead** in a real browser (tests only parse HTML).
+All of it now runs through `static/admin.js` delegated `data-*` handlers;
+templates contain zero inline handlers. The CSP posture test's
+`DATA_SCRIPT_TYPES` gained `application/json` (the dashboard data island —
+non-executable, the same category as `ld+json`).
+
+**Landing page = story, not a slide:** problem ("day four") → a day in three
+beats → product proof → one CTA. No emoji icons (inline SVGs), cursor-pointer,
+150-300 ms hover transitions, focus-visible rings; SEO head blocks and the
+seeded `home.md` title/description untouched (tests pin them).
+
+**Flutter home:** "How a day goes" story strip (the landing narrative where
+the learner lands), two-column layout at ≥900 px (widget tests run at 800 px
+and stay on the unchanged single column), and the account button now points
+signed-in learners at /profile instead of /login — an auth-login screen
+should not appear in a signed-in session. Sign-out (profile + drawer) opens
+a confirmation popup, same shape as the practice page's "Leave practice?".
+
+**Open question for the user:** what "auth.login showing in the admin panel"
+looked like on their machine — admin login is a separate cookie/flow with a
+valid-session redirect (verified), so the Account→/login leak above may have
+been it, or there is a surface still to find.
+
+
+## D-168 — quiz-hub stage 1: visual questions, one-click CSV template, grouped admin, user progress
+
+First slice of the aspirant-quiz-hub push (the full roadmap lives in
+PHASE_PROGRESS under D-168). Everything here is backend/admin/app plumbing
+the bigger stages stand on.
+
+**Visual questions end-to-end.** `questions.image_url` (migration `0018`,
+nullable, https-only): admin form field with live thumbnail, CSV/XLSX import
+column with scheme validation in `validate_import_row`, `create_question` /
+`update_question` plumbing, API payload key, and the Flutter practice screen
+renders it (`Image.network`, errorBuilder → no image when offline or broken —
+offline-first still holds). `javascript:` URLs are rejected at both the form
+and import layers; tests pin both the roundtrip and the rejection.
+
+**CSV import friction, cut.** The import engine already existed (all-or-nothing
+validation, row-by-row report, .csv/.xlsx) but nobody could guess the column
+contract: `GET /admin/questions/import/template` now serves a ready-made
+`questions-template.csv` (headers + three example rows, one with an image URL),
+linked from the import page.
+
+**Admin scan-ability.** The sidebar ships as a flat 13–16 item list — and seven
+modules each carry their own NAV copy with slightly different members. The
+template now groups by id (Overview / People / Quiz & content / Website /
+System) with a "More" fallback so an unknown id can never silently disappear;
+the dashboard gained a quick-action row (New question · Import · New category ·
+Levels · Users).
+
+**User management shows engagement.** `/admin/users/{id}` gained a Progress
+card — total XP, current/longest daily streak, last activity date — next to
+profile, roles and the audit feed, so retention questions are answerable from
+one screen.
+
+Verified: `ruff check` ✓ · full pytest exit=0 ✓ (5 new tests: image roundtrip,
+scheme rejection ×2 at form/import, template contract). Flutter
+`analyze`/`test` → user rerun.
+
+
+## D-170 — AdMob integration (demo units) + privacy disclosure
+
+`google_mobile_ads ^6.0.0` behind a facade (`core/ads/ad_service.dart`)
+that is a no-op everywhere it cannot work: web (no plugin implementation),
+desktop, widget tests (host VM), and any init failure — callers only see
+`supported` and futures that complete, never an exception. The home page
+gains one banner slot (Google's **demo unit** as the default, swappable via
+`--dart-define=AD_BANNER_ID=`); `preloadRewarded`/`showRewarded` ship with
+the service so the level-unlock flow (D-169) has its reward primitive
+ready. The privacy policy gained the AdMob disclosure section (ad id,
+opt-out links, Plus = no ads) — AdMob approval requires exactly this.
+
+Android build note: the plugin needs core-library desugaring; `android/`
+is local to the user's Mac, so the exact gradle blocks were sent in the
+reply rather than committed here.
+
+## D-171 — Razorpay learner payments (Plus ₹99/month)
+
+Revenue path for the aspirant hub. **The site has no session** (D-151 —
+its Sign in link hands off to the app), so checkout lives in the app and
+the server exposes a bearer-authenticated API under `/api/v1/payments/*`:
+
+- `POST /order` — validates against `PLANS` (Plus = 9900 paise / 30 days,
+  matching the pricing card exactly), creates the Razorpay order through
+  `payments/gateway.py` (httpx, basic auth), parks a `created` entitlement;
+- `POST /verify` — HMAC-SHA256(order|payment, key_secret), then the row
+  walks to `paid` with `expires_at`; idempotent on double-tap;
+- `POST /webhook` — signature over the **raw body** with the webhook
+  secret, `payment.captured` handled idempotently (Razorpay retries);
+- `GET /entitlement` — the premium flag the app's ad-gate will read.
+
+`user_entitlements` (migration **0019**): one row per attempt, unique
+partial index on the order id because verify and webhook both resolve by
+it. Settings default empty = **payments disabled** (503, no network) —
+that is how local/CI run. Rate limits: 10 orders/min, 30 verifies/min.
+Admin user page shows the active Plus expiry. Six new tests cover auth,
+flow, bad signature, webhook idempotency and the disabled path; the
+gateway itself is monkeypatched (no network in tests) while the HMAC
+paths run for real — they are the trust boundary.
+
+App-side checkout sheet (razorpay_flutter) = D-171b, next.
+
+
+## D-172 — FCM push plumbing (token registration; sending awaits the service-account key)
+
+With `google-services.json` delivered by the user, the app side is
+unblocked: `firebase_core` + `firebase_messaging` init once from `main()`
+(permission → channel → token → listeners), a background-isolate handler
+is registered before the first frame, and the home mount POSTs the token
+to `/api/v1/push/register` (upsert by globally-unique token, 30/hour
+limiter, deduped in the client so repeat mounts are free). `device_tokens`
+= migration **0020** — plain `uuid4` from the ORM, deliberately **no
+pgcrypto extension** (the app role cannot create extensions; D-155).
+
+Sending (`payments`-style) is intentionally NOT built yet: FCM HTTP v1
+requires a **service-account key** the user has not provided — the sender
+lands with that key, disabled-by-default like Razorpay. Foreground
+messages render through the existing local-notifications stack; taps
+deep-route in a later polish pass. The whole stack no-ops on web, in
+widget tests, and whenever Firebase cannot start (bad/missing json).
+
+
+## D-171b — in-app Plus checkout (Razorpay sheet)
+
+Completes the revenue loop inside the app (the site has no session —
+D-151). `razorpay_flutter ^1.3.0` (resolves 1.4.x) behind
+`CheckoutService`: create order on the server → native sheet → HMAC
+verify → entitlement cached. **No key material in the app** — `key_id`
+and amount arrive from `/payments/order`; failure paths all resolve to
+user-facing dialogs, never throws, no-ops on web/tests. Profile gains a
+**Plus card** (₹99 upgrade for free learners, expiry for Plus ones),
+and the home banner now checks entitlement first — **Plus = no ads**,
+which is what the privacy policy promises. Deliberate v1 scope: Android
++iOS only (same as FCM); token-vs-FID note from D-172 applies to the
+sender, not to this flow.
+
+## D-171c — outstanding before go-live (checklist)
+
+- [ ] user: gradle google-services plugin (settings/app .kts blocks — sent in reply)
+- [ ] user: Firebase service-account key → FCM sender (D-172b)
+- [ ] user: minSdk ≥ 24 (firebase_messaging 17 requirement — check android/app/build.gradle.kts)
+- [ ] user: real-device run — checkout sheet in Razorpay test mode + push permission
+- [ ] me: FID migration (coordinated app+server) once firebase-admin sender lands
+
+
+## D-169 — Levels: ad-unlocks, session play, countdown audio
+
+The gamification loop is now end-to-end on the app side.
+
+**Server** — unlock state stays *derived* (rules + progress); the one
+stored exception is a rewarded-ad unlock: `user_level_ad_unlocks`
+(migration **0021**, unique per user+level) read into `_is_unlocked` as
+an override. `POST /progress/levels/{id}/ad-unlock` is idempotent,
+rate-limited (30/h) and audited. `GET /progress/sessions/{id}/questions`
+serves the session's exact selection in a stable order (same scope +
+slice the session was created with) so resumes show the same set — this
+endpoint was missing entirely; without it a client could not play a
+server session at all. Level payloads gained `xp_reward`/`coin_reward`
+for the cards.
+
+**App** — new **Levels** screen (home card + drawer): locked cards offer
+**Watch ad to unlock** (rewarded → server call → refresh), open cards
+start a run. `LevelSessionPage` drives the server session: start /
+resume-from-409 (skips answered questions) / locked / error states,
+instant local verdict via the shared `checkAnswer` engine (server stays
+the authority — it re-scores every answer), feedback with explanation,
+then a results view (score, XP, coins, new badges, newly-unlocked).
+Leaving mid-run asks for confirmation and abandons the session so the
+next start is clean.
+
+**Countdown audio** (mega-scope item 4) — `CountdownTimerBar`, zero
+dependencies: thin bar + tabular mm:ss, system click on each of the
+last five seconds, expiry auto-submits (an empty answer scores 0). It
+runs in both the existing free-practice form and level runs, whenever a
+question carries `time_limit_seconds`.
+
+
+## D-172b — FCM sender (disabled until the service-account key)
+
+`notifications/fcm.py` mirrors the Razorpay gateway posture: empty
+settings raise **503 `push_disabled`** before any network call. With
+`FCM_PROJECT_ID` + `FCM_SERVICE_ACCOUNT_B64` (one base64 .env line) it
+signs a RS256 JWT (PyJWT — already a dependency), fetches and caches an
+OAuth token, and posts to the v1 `messages:send` API. Tokens FCM
+answers NOT_FOUND are pruned from `device_tokens` on the spot, so the
+table self-cleans. `POST /api/v1/push/test` (auth, 10/h) fires a test
+notification at the caller's own devices — the end-to-end check for the
+moment the key lands. Tests cover both postures with the sender itself
+monkeypatched (zero network in CI), same as payments.
+
+
+## D-173 — global branding: admin-editable name + logo (launch name RankAstra)
+
+**Why now** (mega-scope item 9, rebranded from the pending name pick): the
+brand has to be changeable without a deploy — name *and* logo — from the
+admin panel, so the identity decision never blocks a ship. The launch name
+is **RankAstra**, picked because it checked out unique best-effort (zero
+hits on the open web; 404 on both npm and PyPI registries) while reading
+like a real exam-prep brand (rank = the goal, astra = the weapon).
+
+**Storage** — no migration: the pair lives in the existing
+`system_settings` table under key `branding` as
+`{"name", "logo_url"}`. `GET /api/v1/site/branding` serves it publicly
+(defaults to RankAstra until first save); reads go through
+`site/branding.get_branding()` (10 s cache, cleared on every write).
+
+**Admin** — Settings → **Brand & logo**: name field + logo upload
+(PNG/JPG/WEBP, ≤ 2 MB, magic-byte checked) saved under
+`/static/branding/`, old file unlinked, audited as
+`branding_updated`. Every Jinja environment (11 template hosts) gets
+`branding()` + a live `site_name` proxy, so the site nav, admin sidebar,
+login/invite/reset pages, titles/OG meta and JSON-LD follow the panel
+immediately. Emails (verify/reset/lockout/invite), the TOTP issuer, the
+Razorpay sheet name and the push-test title read the same source.
+
+**App** — `core/branding/brand.dart`: `Brand` (ValueNotifier, default
+RankAstra) bootstrapped cache-first from shared_preferences then the
+public endpoint, exposed above the router via `BrandScope`
+(InheritedNotifier) — splash/home/onboarding/plus strings update live.
+`BrandLogo` (shared/widgets) swaps in the uploaded logo on all seven
+BrandMark surfaces and falls back to the vector mark on missing/loading/
+failed images. Markdown site content (about/features/privacy/terms/blog)
+was rewritten to the new name at the source; already-seeded pages are
+editable in Admin → Pages.
+
+
+## D-174 — aspirant quiz hub on Home (mega-scope item 5)
+
+The pivot ships **without a migration**: published content roots ARE the
+subject cards. Admin adds a subject exactly like today (category root →
+CSV import / admin tree), and it appears on the hub — so multi-subject
+growth stays a content operation, not a schema change.
+
+**Server** — `GET /api/v1/math/tree` roots now carry `question_count`:
+one aggregate pass (published questions, soft-delete and tenant filters
+identical to the content API itself) summed over each root's subtree.
+Test pins published-only counting with a draft left out.
+
+**App** — Home's first card slot becomes `_QuizHubSection`: a 2-up grid
+of gradient subject cards (deterministic palette per title, monogram
+chip, arrow affordance, `N questions` caption) that navigate straight
+into the existing node drill-down (`/node/:id`). Section + staggered
+cards use the D-161 one-shot entrance rule, so `pumpAndSettle` settles.
+Loading is deliberately silent: the original Browse card renders until
+the tree arrives and whenever the tree is empty, unreachable, or the
+host has no AppScope — which keeps every pinned test string and the
+signed-out flows green. Fetch follows the D-169 pattern (guard in
+`didChangeDependencies`, `Future.microtask`).
+
+
+## D-175 — notification tap routing (D-172 polish)
+
+A tap used to only bring the app forward (`_onOpened()` was empty by
+design). Now every delivered notification can carry `data.route`:
+
+- **Client** — `safePushRoute()` whitelists internal paths (exact tabs
+  plus `/node/`, `/levels/`, `/practice/` prefixes); external URLs,
+  `//host` tricks and unknown screens are dropped. `PushService.init`
+  takes the `GoRouter` from `main()`, FCM open/initial messages route
+  through `_goRoute` (never throws from a callback), foreground
+  notifications hand their route to the local-notification payload so
+  the local tap routes too, and `flutter_local_notifications` is now
+  initialised with a response handler. No route / no router = the v1
+  behaviour (app comes forward).
+- **Server** — the test push sends `route: "/"`, and `test_push` pins
+  the contract.
+- **Contract for future senders**: pass `data={"route": "/node/<id>"}`
+  (or any whitelisted path) to `send_to_user` / `send_to_token`.

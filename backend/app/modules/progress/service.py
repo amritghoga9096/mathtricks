@@ -153,6 +153,8 @@ def _level_payload(level: Level) -> dict:
         "required_attempts": level.required_attempts,
         "max_retries": level.max_retries,
         "unlock_rule": level.unlock_rule,
+        "xp_reward": level.xp_reward,
+        "coin_reward": level.coin_reward,
         "availability": level.availability,
         "status": level.status,
         "content_version": level.content_version,
@@ -373,11 +375,24 @@ def _snap(
     return {lid: (row.status, row.best_score) for lid, row in progress.items()}
 
 
+def ad_unlock_ids(db: Session, user_id: uuid.UUID) -> set[uuid.UUID]:
+    """Levels this user unlocked by watching a rewarded ad (D-169)."""
+    from app.db.models.progress import LevelAdUnlock
+
+    rows = db.execute(
+        select(LevelAdUnlock.level_id).where(LevelAdUnlock.user_id == user_id)
+    ).scalars()
+    return set(rows)
+
+
 def _is_unlocked(
     level: Level,
     snap: Snap,
     edges: dict[uuid.UUID, list[uuid.UUID]],
+    ad_unlocks: set[uuid.UUID] | None = None,
 ) -> bool:
+    if ad_unlocks and level.id in ad_unlocks:
+        return True  # rewarded-ad unlock (D-169) overrides the rule
     rule = level.unlock_rule or {}
     mode = rule.get("mode")
     if mode == "prerequisites":
@@ -419,13 +434,14 @@ def levels_payload(
     progress = repo.progress_map(db, user.id)
     snap = _snap(progress)
     edges = repo.all_prereq_edges(db)
+    ad_unlocks = ad_unlock_ids(db, user.id)
     payload = []
     for level in levels:
         row = progress.get(level.id)
         payload.append(
             {
                 **_level_payload(level),
-                "unlocked": _is_unlocked(level, snap, edges),
+                "unlocked": _is_unlocked(level, snap, edges, ad_unlocks),
                 "completed": bool(row and row.status == "completed"),
                 "attempts_count": row.attempts_count if row else 0,
                 "best_score": row.best_score if row else 0,
@@ -465,16 +481,41 @@ def _newly_unlocked(
     """
     after = _snap(repo.progress_map(db, user.id))
     edges = repo.all_prereq_edges(db)
+    ad_unlocks = ad_unlock_ids(db, user.id)
     levels = repo.list_levels(db, status="published", organization_id=organization_id)
     result: list[str] = []
     for level in levels:
         if level.id == changed_level_id:
             continue
-        was = _is_unlocked(level, before, edges)
-        now = _is_unlocked(level, after, edges)
+        was = _is_unlocked(level, before, edges, ad_unlocks)
+        now = _is_unlocked(level, after, edges, ad_unlocks)
         if not was and now:
             result.append(str(level.id))
     return result
+
+
+def ad_unlock_level(
+    db: Session,
+    user: User,
+    level_id: uuid.UUID,
+    organization_id: uuid.UUID | None = None,
+) -> dict:
+    """Record a rewarded-ad unlock (D-169). Idempotent per user+level."""
+    from app.db.models.progress import LevelAdUnlock
+
+    level = repo.get_level(db, level_id, organization_id)
+    if level is None or level.status != "published":
+        raise AppError(404, "not_found", "Level not found")
+    existing = db.execute(
+        select(LevelAdUnlock).where(
+            LevelAdUnlock.user_id == user.id,
+            LevelAdUnlock.level_id == level.id,
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        db.add(LevelAdUnlock(user_id=user.id, level_id=level.id))
+        db.commit()
+    return {"level_id": str(level.id), "unlocked": True}
 
 
 # ---------------------------------------------------------------------------
@@ -529,7 +570,9 @@ def start_session(
             raise AppError(404, "not_found", "Level not found")
         progress = repo.progress_map(db, user.id)
         edges = repo.all_prereq_edges(db)
-        if not _is_unlocked(level, _snap(progress), edges):
+        if not _is_unlocked(
+            level, _snap(progress), edges, ad_unlock_ids(db, user.id)
+        ):
             raise AppError(
                 403, "level_locked",
                 "This level is locked — complete its prerequisites first",

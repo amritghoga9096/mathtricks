@@ -777,3 +777,95 @@ def test_service_level_cycle_rejected(client):
         db.rollback()
     finally:
         db.close()
+
+
+# ---------------------------------------------------------------------------
+# Rewarded-ad unlocks + session question set (D-169)
+# ---------------------------------------------------------------------------
+
+
+def test_ad_unlock_flow_and_session_questions(client):
+    _teacher_login(client)
+    node_id, qids = _seed_node_with_questions(client, "AdUn", "ad-un", 2)
+    base_id = _mk_level(client, node_id, "Ad Base",
+                        question_count="2", display_order="1")
+    locked_id = _mk_level(
+        client, node_id, "Ad Locked", question_count="2",
+        display_order="2", unlock_mode="prerequisites",
+        prereq_levels=[base_id],
+    )
+    _publish(client, f"/admin/levels/{base_id}/publish")
+    _publish(client, f"/admin/levels/{locked_id}/publish")
+
+    _make_user("adstudent@example.com", STUDENT_PW, "student")
+    headers = _api_headers(client, "adstudent@example.com", STUDENT_PW)
+
+    levels = _levels_payload(headers, client)
+    assert levels[locked_id]["unlocked"] is False
+    # level payload now carries the reward fields the app card shows
+    assert levels[locked_id]["xp_reward"] == 0
+    assert levels[locked_id]["coin_reward"] == 0
+
+    # starting a locked level is refused
+    resp = client.post(
+        "/api/v1/progress/sessions",
+        json={"mode": "level", "level_id": locked_id}, headers=headers,
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "level_locked"
+
+    # ad-unlock requires a session
+    resp = client.post(f"/api/v1/progress/levels/{locked_id}/ad-unlock")
+    assert resp.status_code in (401, 403)
+
+    # watch the ad → unlock (idempotent)
+    resp = client.post(
+        f"/api/v1/progress/levels/{locked_id}/ad-unlock", headers=headers
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["unlocked"] is True
+    resp = client.post(
+        f"/api/v1/progress/levels/{locked_id}/ad-unlock", headers=headers
+    )
+    assert resp.status_code == 200, resp.text
+
+    levels = _levels_payload(headers, client)
+    assert levels[locked_id]["unlocked"] is True
+
+    # now the level starts, and its question set is served in a stable order
+    session = _start(client, headers, mode="level", level_id=locked_id)
+    assert session["total_questions"] == 2
+    resp = client.get(
+        f"/api/v1/progress/sessions/{session['id']}/questions",
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    first = [q["id"] for q in resp.json()]
+    assert len(first) == 2
+    assert set(first) <= set(qids)
+    # same order on every fetch (resume shows the same set)
+    resp2 = client.get(
+        f"/api/v1/progress/sessions/{session['id']}/questions",
+        headers=headers,
+    )
+    assert [q["id"] for q in resp2.json()] == first
+
+    # another user cannot read this session's questions
+    _make_user("nosy@example.com", STUDENT_PW, "student")
+    other = _api_headers(client, "nosy@example.com", STUDENT_PW)
+    resp = client.get(
+        f"/api/v1/progress/sessions/{session['id']}/questions",
+        headers=other,
+    )
+    assert resp.status_code == 404
+
+
+def test_ad_unlock_rejects_unknown_level(client):
+    _make_user("adbad@example.com", STUDENT_PW, "student")
+    headers = _api_headers(client, "adbad@example.com", STUDENT_PW)
+    resp = client.post(
+        "/api/v1/progress/levels/00000000-0000-0000-0000-000000000001"
+        "/ad-unlock",
+        headers=headers,
+    )
+    assert resp.status_code == 404

@@ -10,7 +10,7 @@ class Settings(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
 
-    app_name: str = "MathTricks API"
+    app_name: str = "RankAstra API"
     environment: str = "local"  # local | staging | production
     debug: bool = True
     docs_enabled: bool = True
@@ -54,6 +54,20 @@ class Settings(BaseSettings):
     s3_secret_key: str = "minioadmin"
     s3_bucket: str = "mathtricks"
     s3_region: str = "us-east-1"
+
+    # --- Razorpay (D-171): empty everywhere by default, so local and CI
+    # run with payments disabled (endpoints answer 503, no gateway calls).
+    # The app reads key_id from the order response; the secret never
+    # leaves the server.
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    razorpay_webhook_secret: str = ""
+
+    # --- FCM (D-172b): empty everywhere by default, so push sending is
+    # disabled (503) until the Firebase service-account key arrives.
+    # The key travels base64-encoded so it fits a single .env line.
+    fcm_project_id: str = ""
+    fcm_service_account_b64: str = ""
 
     @property
     def cors_origin_list(self) -> list[str]:

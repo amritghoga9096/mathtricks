@@ -2,7 +2,7 @@
 slug: streaks-without-guilt
 title: Streaks without guilt
 excerpt: A streak is a powerful motivator and a terrible source of anxiety. How we tune the loop so it pulls instead of pushes.
-description: How MathTricks designs streaks, XP and badges to reward consistency without punishing normal life.
+description: How RankAstra designs streaks, XP and badges to reward consistency without punishing normal life.
 status: published
 ---
 Streaks work. That is exactly why they are dangerous.

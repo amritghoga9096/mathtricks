@@ -21,11 +21,13 @@ from app.modules.auth.deps import get_request_context
 from app.modules.content.repositories import list_all_nodes
 from app.modules.progress import repositories as repo
 from app.modules.progress import service
+from app.modules.site.branding import install_branding
 
 router = APIRouter(tags=["admin-levels"])
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "admin"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+install_branding(templates)
 
 content_dep = [Depends(require_admin_permission("content.manage"))]
 content_post_dep = content_dep + [Depends(csrf_origin_check)]

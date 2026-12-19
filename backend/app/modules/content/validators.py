@@ -131,6 +131,10 @@ def validate_import_row(row: dict, row_number: int) -> tuple[dict | None, list[s
     options_raw = [o for o in (row.get("options") or "").split("|")] if row.get("options") else []
     tolerance_raw = row.get("tolerance") or ""
 
+    image_url = (row.get("image_url") or "").strip() or None
+    if image_url and not image_url.startswith(("http://", "https://")):
+        err("image_url must start with http:// or https://")
+
     difficulty = (row.get("difficulty") or "").strip().lower() or None
     if difficulty and difficulty not in DIFFICULTIES:
         err(f"invalid difficulty {difficulty!r} (use one of {DIFFICULTIES})")
@@ -176,6 +180,7 @@ def validate_import_row(row: dict, row_number: int) -> tuple[dict | None, list[s
         "options": validation.options,
         "explanation": (row.get("explanation") or "").strip() or None,
         "hint": (row.get("hint") or "").strip() or None,
+        "image_url": image_url,
         "difficulty": difficulty,
         "time_limit_seconds": time_limit,
         "marks": marks,

@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 from starlette.templating import Jinja2Templates
@@ -32,11 +32,13 @@ from app.modules.content.validators import (
     NODE_TYPES,
     QUESTION_TYPES,
 )
+from app.modules.site.branding import install_branding
 
 router = APIRouter(tags=["admin-content"])
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "admin"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+install_branding(templates)
 
 content_dep = [Depends(require_admin_permission("content.manage"))]
 content_post_dep = content_dep + [Depends(csrf_origin_check)]
@@ -463,6 +465,18 @@ def question_create_form(request: Request, node: str | None = None, error: str |
         db.close()
 
 
+def _clean_image_url(raw: str) -> str | None:
+    """https-only; the app renders this in an <img>, so no javascript: etc."""
+    value = (raw or "").strip()
+    if not value:
+        return None
+    if not value.startswith(("http://", "https://")):
+        raise AppError(
+            400, "validation_error", "Image URL must start with http:// or https://"
+        )
+    return value
+
+
 def _form_question_args(
     node_id: str,
     qtype: str,
@@ -475,6 +489,7 @@ def _form_question_args(
     difficulty: str,
     time_limit_seconds: str,
     marks: str,
+    image_url: str = "",
 ) -> dict:
     try:
         nid = uuid.UUID(node_id)
@@ -504,6 +519,7 @@ def _form_question_args(
         "explanation": explanation,
         "hint": hint,
         "difficulty": difficulty or None,
+        "image_url": _clean_image_url(image_url),
         "time_limit_seconds": _int_or_none(time_limit_seconds),
         "marks": marks_value,
     }
@@ -523,6 +539,7 @@ def question_create(
     difficulty: str = Form(default=""),
     time_limit_seconds: str = Form(default=""),
     marks: str = Form(default="1"),
+    image_url: str = Form(default=""),
     admin: User = Depends(require_admin_permission("content.manage")),
 ):
     ctx = get_request_context(request)
@@ -540,6 +557,7 @@ def question_create(
             difficulty,
             time_limit_seconds,
             marks,
+            image_url,
         )
         question = service.create_question(db, admin, ctx=ctx, **args)
         return _redirect(f"/admin/questions/{question.id}")
@@ -565,6 +583,25 @@ def import_form(
         request,
         "question_import.html",
         {"error": error, "report": report, "inserted": inserted},
+    )
+
+
+_TEMPLATE_CSV = """node_path,type,statement,options,answer,explanation,hint,difficulty,time_limit_seconds,marks,image_url
+algebra/linear-equations,mcq,Solve: 2x + 3 = 11,x = 4 | x = 5 | x = 6 | x = 7,x = 4,Subtract 3 then divide by 2.,Watch the sign when you move a term.,beginner,60,1,
+algebra/linear-equations,numeric,What is 15% of 240?,,36,0.15 x 240.,,beginner,45,1,
+geometry/triangles,mcq,How many degrees in a triangle?,180 | 360 | 90 | 270,180,Angles always sum to 180.,,beginner,30,1,https://cdn.example.com/triangle.png
+"""
+
+
+@router.get("/admin/questions/import/template", dependencies=content_dep)
+def import_template():
+    """One-click sample so an admin never has to guess the column names."""
+    return Response(
+        _TEMPLATE_CSV,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="questions-template.csv"'
+        },
     )
 
 
@@ -667,6 +704,7 @@ def question_update(
     difficulty: str = Form(default=""),
     time_limit_seconds: str = Form(default=""),
     marks: str = Form(default="1"),
+    image_url: str = Form(default=""),
     admin: User = Depends(require_admin_permission("content.manage")),
 ):
     ctx = get_request_context(request)
@@ -684,6 +722,7 @@ def question_update(
             difficulty,
             time_limit_seconds,
             marks,
+            image_url,
         )
         service.update_question(db, admin, uuid.UUID(question_id), ctx=ctx, **args)
         return _redirect(f"/admin/questions/{question_id}?saved=updated")

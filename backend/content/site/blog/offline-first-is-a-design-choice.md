@@ -2,7 +2,7 @@
 slug: offline-first-is-a-design-choice
 title: Offline-first is a design choice, not a feature
 excerpt: If your app only works when the network does, every dropped connection is a lost lesson. Here is what designing backwards looks like.
-description: Why MathTricks judges answers on the device, queues them, and syncs later — and why that changes the whole architecture.
+description: Why RankAstra judges answers on the device, queues them, and syncs later — and why that changes the whole architecture.
 status: published
 ---
 Plenty of apps have an "offline mode". Usually it means a cached screen and a sad banner.

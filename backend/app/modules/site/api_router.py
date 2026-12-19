@@ -26,17 +26,25 @@ from app.db.session import get_db
 from app.modules.email import outbox
 from app.modules.site import repositories as repo
 from app.modules.site import seo
+from app.modules.site.branding import branding_name, get_branding, install_branding
 from app.modules.site.markdown import plain_text
 
 logger = logging.getLogger("app.site.contact")
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "site"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
-templates.env.globals["site_name"] = seo.SITE_NAME
+install_branding(templates)
 templates.env.globals["canonical"] = seo.canonical
 templates.env.globals["absolute"] = seo.absolute
 
 router = APIRouter(tags=["site"])
+
+
+@router.get("/api/v1/site/branding")
+def public_branding() -> dict[str, object]:
+    """Brand name + logo for the app and other public consumers (D-173)."""
+    return get_branding()
+
 
 # Launch pages: (slug, path, nav label). `is_system` is set for all of them.
 SYSTEM_PAGES: list[tuple[str, str, str]] = [
@@ -61,29 +69,32 @@ NAV_LINKS = [
 ]
 
 # FAQ answers are authored in the template; JSON-LD needs them as text.
-FAQ_ITEMS: list[tuple[str, str]] = [
-    (
-        "Does MathTricks work offline?",
-        "Yes. Practice sessions run entirely on the device and sync back "
-        "when you are online again, so a lost connection never loses "
-        "progress.",
-    ),
-    (
-        "What ages is MathTricks for?",
-        "The core loop is built for school-age learners starting with "
-        "arithmetic and building up to harder topics at their own pace.",
-    ),
-    (
-        "Is there a free plan?",
-        "You can practise for free. Paid plans remove ads and unlock extra "
-        "practice modes and progress reports.",
-    ),
-    (
-        "Do parents and teachers get reports?",
-        "Yes — streaks, accuracy and topic progress are visible so adults "
-        "can see where a learner needs help.",
-    ),
-]
+# The questions name the brand, so they are built per request (D-173).
+def faq_items() -> list[tuple[str, str]]:
+    name = branding_name()
+    return [
+        (
+            f"Does {name} work offline?",
+            "Yes. Practice sessions run entirely on the device and sync back "
+            "when you are online again, so a lost connection never loses "
+            "progress.",
+        ),
+        (
+            f"What ages is {name} for?",
+            "The core loop is built for school-age learners starting with "
+            "arithmetic and building up to harder topics at their own pace.",
+        ),
+        (
+            "Is there a free plan?",
+            "You can practise for free. Paid plans remove ads and unlock extra "
+            "practice modes and progress reports.",
+        ),
+        (
+            "Do parents and teachers get reports?",
+            "Yes — streaks, accuracy and topic progress are visible so adults "
+            "can see where a learner needs help.",
+        ),
+    ]
 
 
 def _render(
@@ -124,7 +135,7 @@ def _cms_page(
         description=page.meta_description or seo.DEFAULT_DESCRIPTION,
         og_image=page.og_image_url,
         jsonld=seo.breadcrumb_jsonld(
-            [(seo.SITE_NAME, "/"), (page.title, _PAGE_PATHS[slug])]
+            [(branding_name(), "/"), (page.title, _PAGE_PATHS[slug])]
         ),
         nav_active=nav_active or _PAGE_PATHS[slug],
         **(extra or {}),
@@ -201,7 +212,7 @@ def _contact_page(
         description=page.meta_description or seo.DEFAULT_DESCRIPTION,
         og_image=page.og_image_url,
         jsonld=seo.breadcrumb_jsonld(
-            [(seo.SITE_NAME, "/"), (page.title, "/contact")]
+            [(branding_name(), "/"), (page.title, "/contact")]
         ),
         nav_active="/contact",
         form=form or {},
@@ -279,7 +290,7 @@ def faq(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
         db,
         "faq",
         "faq.html",
-        extra={"faq_items": FAQ_ITEMS, "jsonld_extra": seo.faq_jsonld(FAQ_ITEMS)},
+        extra={"faq_items": faq_items(), "jsonld_extra": seo.faq_jsonld(faq_items())},
     )
 
 
@@ -294,10 +305,10 @@ def blog_index(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
         title="Blog",
         description=(
             "Maths practice tips, study routines and product updates from "
-            "the MathTricks team."
+            f"the {branding_name()} team."
         ),
         jsonld=seo.breadcrumb_jsonld(
-            [(seo.SITE_NAME, "/"), ("Blog", "/blog")]
+            [(branding_name(), "/"), ("Blog", "/blog")]
         ),
         nav_active="/blog",
     )

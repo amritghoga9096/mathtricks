@@ -27,9 +27,11 @@ from app.modules.gamification.api_router import (
     leaderboard_router as leaderboard_api_router,
 )
 from app.modules.gamification.api_router import router as rewards_api_router
+from app.modules.notifications.router import router as push_router
 from app.modules.orgs.admin_router import router as orgs_admin_router
 from app.modules.orgs.api_router import router as orgs_api_router
 from app.modules.orgs.invite_pages import router as invite_router
+from app.modules.payments.router import router as payments_router
 from app.modules.progress.admin_router import router as levels_admin_router
 from app.modules.progress.api_router import router as progress_api_router
 from app.modules.site.admin_router import router as cms_admin_router
@@ -147,6 +149,7 @@ def create_app() -> FastAPI:
     app.include_router(rewards_api_router)  # /api/v1/me/rewards
     app.include_router(leaderboard_api_router)  # /api/v1/leaderboard
     app.include_router(sync_api_router)  # /api/v1/sync/*
+    app.include_router(payments_router)  # /api/v1/payments/* (D-171)
     app.include_router(orgs_api_router)  # /api/v1/orgs
     app.include_router(admin_router)  # /admin/* server-rendered SaaS
     app.include_router(admin_switch_router)  # /admin/switch-org (tenant switcher)
@@ -155,6 +158,7 @@ def create_app() -> FastAPI:
     app.include_router(rewards_admin_router)  # /admin/badges, /admin/achievements
     app.include_router(cms_admin_router)  # /admin/pages, /admin/blog
     app.include_router(email_admin_router)  # /admin/outbox
+    app.include_router(push_router)  # /api/v1/push/* (D-172)
     app.include_router(orgs_admin_router)  # /admin/orgs
     # Phase 16: account-completion pages that the auth emails link to.
     app.include_router(site_auth_router)  # /reset-password, /verify-email

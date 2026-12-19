@@ -1,35 +1,142 @@
 {% extends "base.html" %}
 {% block title %}Dashboard{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-semibold mb-6">Dashboard</h1>
+<div class="mb-6 flex flex-wrap items-end justify-between gap-2">
+  <div>
+    <h1 class="text-2xl font-semibold text-slate-900">Dashboard</h1>
+    <p class="text-sm text-slate-500">Platform momentum, last 14 days</p>
+  </div>
+  <span class="rounded-full bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700">
+    {{ chart.activity.labels[0] }} – {{ chart.activity.labels[-1] }}
+  </span>
+</div>
 
-<div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-8">
+<div class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-4 mb-8">
   {% for label, value in [
       ('Total users', counts.users_total),
       ('Active', counts.users_active),
       ('Suspended', counts.users_suspended),
       ('Flags on', counts.flags_enabled ~ '/' ~ counts.flags_total),
       ('Secrets', counts.secrets_configured),
-      ('Roles', 7)] %}
-  <div class="rounded-lg bg-white p-4 shadow">
+      ('Roles', 7),
+      ('New messages', counts.messages_new),
+      ('Questions', counts.questions_published)] %}
+  <div class="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70 transition-shadow hover:shadow">
     <div class="text-xs uppercase tracking-wide text-slate-500">{{ label }}</div>
     <div class="mt-1 text-2xl font-semibold text-slate-900">{{ value }}</div>
   </div>
   {% endfor %}
 </div>
 
-<div class="grid lg:grid-cols-2 gap-6">
-  <section class="rounded-lg bg-white shadow">
+<div class="mb-8 flex flex-wrap gap-2">
+  <a href="/admin/questions/new"
+     class="cursor-pointer rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors duration-200 hover:bg-indigo-700">New question</a>
+  <a href="/admin/questions/import"
+     class="cursor-pointer rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors duration-200 hover:border-indigo-400 hover:text-indigo-700">Import CSV/Excel</a>
+  <a href="/admin/content/new"
+     class="cursor-pointer rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors duration-200 hover:border-indigo-400 hover:text-indigo-700">New category</a>
+  <a href="/admin/levels"
+     class="cursor-pointer rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors duration-200 hover:border-indigo-400 hover:text-indigo-700">Levels</a>
+  <a href="/admin/users"
+     class="cursor-pointer rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors duration-200 hover:border-indigo-400 hover:text-indigo-700">Users</a>
+</div>
+
+{# Chart data as a non-executable data island: CSP has no inline scripts,
+   so the renderer lives in static/admin-dashboard.js. #}
+<script type="application/json" id="dashboard-data">{{ chart | tojson }}</script>
+
+<div class="grid lg:grid-cols-3 gap-6 mb-6">
+  <section class="lg:col-span-2 rounded-xl bg-white shadow-sm ring-1 ring-slate-200/70 p-4">
+    <div class="flex items-baseline justify-between mb-3">
+      <h2 class="font-medium text-slate-900">Momentum</h2>
+      <span class="text-xs text-slate-500">Signups · XP earned</span>
+    </div>
+    <div class="relative h-72">
+      <canvas id="chart-activity" role="img"
+              aria-label="Line chart of daily signups and XP earned over the last 14 days"></canvas>
+    </div>
+    <details class="mt-3">
+      <summary class="cursor-pointer text-xs text-slate-500 hover:text-slate-700">View as table</summary>
+      <div class="mt-2 overflow-x-auto">
+        <table class="w-full text-xs text-slate-600">
+          <thead>
+            <tr class="text-left text-slate-500">
+              <th class="py-1 pr-3 font-medium">Day</th>
+              <th class="py-1 pr-3 font-medium">Signups</th>
+              <th class="py-1 font-medium">XP earned</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for day in chart.activity.labels %}
+            <tr class="border-t border-slate-100">
+              <td class="py-1 pr-3">{{ day }}</td>
+              <td class="py-1 pr-3">{{ chart.activity.signups[loop.index0] }}</td>
+              <td class="py-1">{{ chart.activity.xp[loop.index0] }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  </section>
+
+  <section class="rounded-xl bg-white shadow-sm ring-1 ring-slate-200/70 p-4">
+    <h2 class="font-medium text-slate-900 mb-3">Audit activity mix</h2>
+    <div class="relative h-56">
+      <canvas id="chart-audit-mix" role="img"
+              aria-label="Doughnut chart of audit event actions over the last 14 days"></canvas>
+    </div>
+    {% if chart.auditMix.labels %}
+    <details class="mt-3">
+      <summary class="cursor-pointer text-xs text-slate-500 hover:text-slate-700">View as table</summary>
+      <table class="mt-2 w-full text-xs text-slate-600">
+        <tbody>
+          {% for action in chart.auditMix.labels %}
+          <tr class="border-t border-slate-100">
+            <td class="py-1 pr-3">{{ action | audit_text }}</td>
+            <td class="py-1 text-right">{{ chart.auditMix.values[loop.index0] }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </details>
+    {% endif %}
+  </section>
+</div>
+
+<div class="grid lg:grid-cols-3 gap-6">
+  <section class="rounded-xl bg-white shadow-sm ring-1 ring-slate-200/70 p-4">
+    <h2 class="font-medium text-slate-900 mb-3">Published content</h2>
+    <div class="relative h-56">
+      <canvas id="chart-inventory" role="img"
+              aria-label="Bar chart of published content counts"></canvas>
+    </div>
+    <details class="mt-3">
+      <summary class="cursor-pointer text-xs text-slate-500 hover:text-slate-700">View as table</summary>
+      <table class="mt-2 w-full text-xs text-slate-600">
+        <tbody>
+          {% for name in chart.inventory.labels %}
+          <tr class="border-t border-slate-100">
+            <td class="py-1 pr-3">{{ name }}</td>
+            <td class="py-1 text-right">{{ chart.inventory.values[loop.index0] }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </details>
+  </section>
+
+  <section class="rounded-xl bg-white shadow-sm ring-1 ring-slate-200/70 overflow-hidden">
     <div class="border-b border-slate-200 px-4 py-3 font-medium">Recent registrations</div>
     <table class="w-full text-sm">
       <tbody>
       {% for u in recent_users %}
         <tr class="border-b border-slate-100 hover:bg-slate-50">
-          <td class="px-4 py-2">
-            <a class="text-indigo-600 hover:underline" href="/admin/users/{{ u.id }}">{{ u.display_name }}</a>
-            <div class="text-xs text-slate-500">{{ u.email }}</div>
+          <td class="px-4 py-2 min-w-0">
+            <a class="text-indigo-600 hover:underline break-all" href="/admin/users/{{ u.id }}">{{ u.display_name }}</a>
+            <div class="text-xs text-slate-500 break-all">{{ u.email }}</div>
           </td>
-          <td class="px-4 py-2 text-right text-slate-500">{{ u.created_at.strftime('%Y-%m-%d') }}</td>
+          <td class="px-4 py-2 text-right whitespace-nowrap text-slate-500">{{ u.created_at.strftime('%Y-%m-%d') }}</td>
         </tr>
       {% else %}
         <tr><td class="px-4 py-4 text-slate-500">No users yet.</td></tr>
@@ -38,14 +145,14 @@
     </table>
   </section>
 
-  <section class="rounded-lg bg-white shadow">
+  <section class="rounded-xl bg-white shadow-sm ring-1 ring-slate-200/70 overflow-hidden">
     <div class="border-b border-slate-200 px-4 py-3 font-medium">Recent audit events</div>
     <table class="w-full text-sm">
       <tbody>
       {% for a in recent_audit %}
         <tr class="border-b border-slate-100">
-          <td class="px-4 py-2 font-mono text-xs">{{ a.action }}</td>
-          <td class="px-4 py-2 text-right text-xs text-slate-500">{{ a.created_at.strftime('%m-%d %H:%M') }}</td>
+          <td class="px-4 py-2 text-xs">{{ a.action | audit_text }}</td>
+          <td class="px-4 py-2 text-right text-xs whitespace-nowrap text-slate-500">{{ a.created_at.strftime('%m-%d %H:%M') }}</td>
         </tr>
       {% else %}
         <tr><td class="px-4 py-4 text-slate-500">No events yet.</td></tr>
@@ -54,4 +161,7 @@
     </table>
   </section>
 </div>
+
+<script src="/static/vendor/chart.js-4.6.3.min.js" defer></script>
+<script src="/static/admin-dashboard.js" defer></script>
 {% endblock %}

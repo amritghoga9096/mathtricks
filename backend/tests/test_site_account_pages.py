@@ -130,7 +130,7 @@ def test_nav_targets_are_no_longer_404(client) -> None:
     assert login.status_code != 404, "the nav's Sign in link must resolve"
     assert register.status_code != 404, "the nav's Get started link must resolve"
     assert "location" not in login.headers, "a loopback app URL must not hop"
-    assert "MathTricks app" in login.text
+    assert "RankAstra app" in login.text
 
 
 def test_a_self_referential_app_url_does_not_loop(client, set_app_url) -> None:
@@ -139,4 +139,4 @@ def test_a_self_referential_app_url_does_not_loop(client, set_app_url) -> None:
     r = client.get("/login", follow_redirects=False)
     assert r.status_code == 200
     assert "location" not in r.headers
-    assert "MathTricks app" in r.text
+    assert "RankAstra app" in r.text

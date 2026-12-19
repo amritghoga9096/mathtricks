@@ -243,7 +243,7 @@ def test_the_fallback_is_rendered_through_the_template_engine(client):
     # From base.html via {% extends %} — impossible for a concatenated string
     # to produce by accident.
     assert "<!doctype html>" in resp.text
-    assert "MathTricks" in resp.text
+    assert "RankAstra" in resp.text
     assert "Admin SaaS" in resp.text
     # And the page still lists the platform option plus the real org.
     assert "Platform view" in resp.text

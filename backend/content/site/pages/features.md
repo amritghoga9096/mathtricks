@@ -7,7 +7,7 @@ is_system: true
 ---
 ## Built for real learners
 
-Most maths apps assume a fast connection and a long attention span. MathTricks assumes neither.
+Most maths apps assume a fast connection and a long attention span. RankAstra assumes neither.
 
 - **Sessions of 5–10 minutes.** Small enough to start, long enough to count.
 - **Answers judged on the device.** No waiting for a server, no lost progress on a dropped connection.

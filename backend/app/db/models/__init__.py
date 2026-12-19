@@ -17,6 +17,7 @@ from app.db.models.content import (
     Question,
     QuestionVersion,
 )
+from app.db.models.device import DeviceToken
 from app.db.models.email_outbox import EmailOutbox
 from app.db.models.gamification import (
     Achievement,
@@ -29,9 +30,11 @@ from app.db.models.gamification import (
 )
 from app.db.models.organization import Organization
 from app.db.models.orgs import OrgMember, SubscriptionPlan
+from app.db.models.payment import UserEntitlement
 from app.db.models.progress import (
     Attempt,
     Level,
+    LevelAdUnlock,
     LevelPrerequisite,
     PracticeSession,
     UserLevelProgress,
@@ -42,6 +45,8 @@ from app.db.models.user import User
 
 __all__ = [
     "Achievement",
+    "LevelAdUnlock",
+    "DeviceToken",
     "Attempt",
     "Badge",
     "BlogPost",
@@ -78,4 +83,5 @@ __all__ = [
     "User",
     "UserIdentity",
     "UserRole",
+    "UserEntitlement",
 ]

@@ -25,11 +25,13 @@ from app.db.session import SessionLocal
 from app.modules.auth import repositories as auth_repo
 from app.modules.auth import service as auth_service
 from app.modules.orgs import service
+from app.modules.site.branding import install_branding
 
 router = APIRouter(tags=["invite"])
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "site"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+install_branding(templates)
 
 # Same shape as the other auth limiters: per-IP, generous enough for a typo.
 invite_login_limiter = rate_limit_dependency("invite_accept", limit=10, window_seconds=300)

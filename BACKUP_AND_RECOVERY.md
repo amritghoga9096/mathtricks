@@ -165,10 +165,11 @@ promise from "backed up continuously".
 dev sandbox):** 1 000 000 synthetic audit rows → **986 MB** table → **128 MB**
 dump: dump 12 s, restore **11 s** (≈ **11.6 MB/s** of dump), verify <1 s,
 total rehearsal 23 s. Linear in dump size on that machine: **10 GB ≈ 15 min,
-50 GB ≈ 74 min**. The machine is not the production host — run
-`./scripts/rto_drill.sh` there once for that host's number; the method, the
-script, and the per-run `TIMING` line are what make that a five-minute task
-rather than a project.
+50 GB ≈ 74 min**. **On the deploy host** (the machine running
+`docker-compose.prod.yml`, drilled 2026-12-18 with the API stopped): 985 MB
+→ 128 MB dump, dump 9 s, restore **10 s** (12.8 MB/s), total rehearsal
+**19 s** → **10 GB ≈ 13.4 min, 50 GB ≈ 66.8 min**. Both machines now have
+their own number; §7's last drill note is closed.
 
 ## 6. Files / object storage
 
@@ -195,9 +196,12 @@ surprised people during incidents.
   from a timed drill that was run (128 MB dump, restore 11 s, projection
   stated with its machine), every rehearsal prints a `TIMING` line so the
   measurement keeps refreshing itself against real data, and CI smokes
-  `rto_drill.sh` so the drill cannot rot. The one thing still to do on the
-  production host is to *run it there* — that is a five-minute command, not
-  an open item, and §5 says exactly what it will report.
+  `rto_drill.sh` so the drill cannot rot. ~~The one thing still to do on the
+  production host is to *run it there*~~ **Closed 2026-12-18:** run on the
+  deploy host (in-container, `PGUSER=mathtricks` on the local socket — the
+  compose deliberately publishes no DB port): dump 9 s, restore 10 s, total
+  **19 s**, **10 GB ≈ 13.4 min, 50 GB ≈ 66.8 min** — §5 carries both
+  machines' numbers.
 - **Offsite copy is unverified here** — this sandbox has no object storage
   credentials, so `rclone` was never exercised. The code path is three lines;
   the `BACKUP_REMOTE` unset warning is what keeps it from being forgotten.

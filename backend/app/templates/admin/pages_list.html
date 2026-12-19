@@ -46,7 +46,7 @@
           <a href="/admin/pages/{{ row.slug }}/edit" class="text-indigo-600 hover:underline">Edit</a>
           {% if not row.is_system %}
           <form method="post" action="/admin/pages/{{ row.slug }}/delete" class="ml-3 inline"
-                onsubmit="return confirm('Delete this page?')">
+                data-confirm="Delete this page?">
             <button class="text-red-600 hover:underline">Delete</button>
           </form>
           {% endif %}

@@ -79,8 +79,20 @@ class AppTokens extends ThemeExtension<AppTokens> {
 /// Semantic colors (Material 3, seed-based).
 abstract final class AppColors {
   static const seed = Color(0xFF3F51B5); // indigo — brand anchor
+  static const violet = Color(0xFF7C4DFF); // brand gradient end (D-161)
+  static const gold = Color(0xFFF9A825); // rewards / streak accents (D-161)
   static const offline = Color(0xFF9E9E9E);
   static const syncPending = Color(0xFFFFB300);
   static const success = Color(0xFF43A047);
   static const danger = Color(0xFFC62828);
+}
+
+/// Brand gradients (D-161). Features consume these through the theme or
+/// these constants — never with ad-hoc color lists.
+abstract final class AppGradients {
+  static const brand = LinearGradient(
+    colors: [AppColors.seed, AppColors.violet],
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+  );
 }

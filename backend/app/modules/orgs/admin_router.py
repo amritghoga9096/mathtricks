@@ -22,11 +22,13 @@ from app.modules.auth.deps import get_request_context
 from app.modules.orgs import repositories as repo
 from app.modules.orgs import service
 from app.modules.orgs.service import ASSIGNABLE_ROLES
+from app.modules.site.branding import install_branding
 
 router = APIRouter(tags=["admin-orgs"])
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "admin"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+install_branding(templates)
 
 org_dep = [Depends(require_admin_permission("org.manage"))]
 org_post_dep = org_dep + [Depends(csrf_origin_check)]

@@ -27,7 +27,7 @@
     </form>
     {% endif %}
     <form method="post" action="/admin/content/{{ node.id }}/delete"
-          onsubmit="return confirm('Delete this node? Only allowed when it has no children or questions.')">
+          data-confirm="Delete this node? Only allowed when it has no children or questions.">
       <button class="rounded border border-red-300 px-4 py-2 text-sm text-red-600 hover:bg-red-50">Delete</button>
     </form>
   </div>

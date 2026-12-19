@@ -36,6 +36,7 @@ from app.modules.auth import repositories as repo
 from app.modules.auth.deps import PRIVILEGED_ROLES, RequestContext, user_out
 from app.modules.auth.google import verify_google_id_token
 from app.modules.email import outbox
+from app.modules.site.branding import branding_name
 
 logger = logging.getLogger("app.auth")
 
@@ -56,7 +57,7 @@ def _now() -> datetime:
 
 def _verify_body(settings, raw: str) -> str:
     return (
-        "Welcome to MathTricks!\n\n"
+        f"Welcome to {branding_name()}!\n\n"
         f"Verify your email address:\n{settings.public_site_url}/verify-email?token={raw}\n\n"
         "This link expires in 24 hours. If you did not sign up, ignore this email."
     )
@@ -64,7 +65,7 @@ def _verify_body(settings, raw: str) -> str:
 
 def _reset_body(settings, raw: str) -> str:
     return (
-        "We received a request to reset your MathTricks password.\n\n"
+        f"We received a request to reset your {branding_name()} password.\n\n"
         f"Choose a new password:\n{settings.public_site_url}/reset-password?token={raw}\n\n"
         "This link expires in 1 hour and can be used once. "
         "If you did not ask for this, you can ignore this email — "
@@ -126,7 +127,7 @@ def register(db: Session, data: dict, ctx: RequestContext) -> dict:
     outbox.enqueue(
         db,
         to=user.email,
-        subject="Verify your MathTricks account",
+        subject=f"Verify your {branding_name()} account",
         body=_verify_body(settings, raw),
         template_key="email_verify",
     )
@@ -192,7 +193,7 @@ def _resend_verification(db: Session, email: str, ctx: RequestContext) -> dict:
         outbox.enqueue(
             db,
             to=user.email,
-            subject="Verify your MathTricks account",
+            subject=f"Verify your {branding_name()} account",
             body=_verify_body(settings, raw),
             template_key="email_verify",
         )
@@ -505,7 +506,7 @@ def _forgot_password(db: Session, email: str, ctx: RequestContext) -> dict:
         outbox.enqueue(
             db,
             to=user.email,
-            subject="Reset your MathTricks password",
+            subject=f"Reset your {branding_name()} password",
             body=_reset_body(settings, raw),
             template_key="password_reset",
         )
@@ -649,7 +650,7 @@ def mfa_setup(db: Session, user, ctx: RequestContext) -> dict:
     totp = pyotp.TOTP(secret)
     return {
         "secret": secret,
-        "provisioning_uri": totp.provisioning_uri(name=user.email, issuer_name="MathTricks"),
+        "provisioning_uri": totp.provisioning_uri(name=user.email, issuer_name=branding_name()),
     }
 
 

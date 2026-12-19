@@ -146,7 +146,7 @@
         <td class="px-4 py-2 text-right">
           {% if row.member.status != 'removed' %}
           <form method="post" action="/admin/orgs/{{ org.id }}/members/{{ row.member.user_id }}/remove"
-                onsubmit="return confirm('Remove this member?');">
+                data-confirm="Remove this member?">
             <button class="text-xs text-rose-700 hover:underline">remove</button>
           </form>
           {% endif %}

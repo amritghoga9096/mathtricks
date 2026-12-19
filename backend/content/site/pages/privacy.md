@@ -1,7 +1,7 @@
 ---
 slug: privacy
 title: Privacy Policy
-description: What data MathTricks collects, why, and how you can control it.
+description: What data RankAstra collects, why, and how you can control it.
 status: published
 is_system: true
 ---
@@ -20,6 +20,18 @@ is_system: true
 ## Your controls
 
 You can request an export or deletion of your account data at any time by contacting support. Deleting an account removes practice history and rewards.
+
+## Advertising (free plan)
+
+The free plan shows ads served by **Google AdMob**. AdMob may collect the
+device's advertising identifier and coarse location to personalise ads;
+no practice answers or account email are shared with advertisers. Plus
+subscribers see no ads. You can reset or opt out of ad personalisation
+through your device's Ads settings.
+
+- Google Privacy Policy: https://policies.google.com/privacy
+- How Google uses information from partner sites: https://policies.google.com/technologies/partner-sites
+- AdMob & GDPR: https://support.google.com/admob/answer/6128543
 
 ## Offline data
 

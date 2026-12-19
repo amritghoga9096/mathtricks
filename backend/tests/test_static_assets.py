@@ -30,6 +30,9 @@ EXPECTED = {
     # wrong one is invisible until an accordion silently stops opening.
     "alpine-csp-3.17.6.min.js": (50_000, "Alpine"),
     "tailwind-browser-4.3.5.js": (100_000, "tailwind"),
+    # Dashboard charts (D-167). The UMD build was checked for eval/new
+    # Function before vendoring — same rule as Alpine above.
+    "chart.js-4.6.3.min.js": (200_000, "chart"),
 }
 
 

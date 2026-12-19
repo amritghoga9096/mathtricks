@@ -17,11 +17,13 @@ from app.modules.admin.deps import admin_scope, csrf_origin_check, require_admin
 from app.modules.auth.deps import get_request_context
 from app.modules.gamification import repositories as repo
 from app.modules.gamification import service
+from app.modules.site.branding import install_branding
 
 router = APIRouter(tags=["admin-rewards"])
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "admin"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+install_branding(templates)
 
 content_dep = [Depends(require_admin_permission("content.manage"))]
 content_post_dep = content_dep + [Depends(csrf_origin_check)]

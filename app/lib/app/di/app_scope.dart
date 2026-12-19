@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import 'package:mathtricks_app/app/theme/theme_cubit.dart';
 import 'package:mathtricks_app/core/database/app_database.dart';
 import 'package:mathtricks_app/core/events/tenant_change_bus.dart';
 import 'package:mathtricks_app/core/network/api_client.dart';
@@ -27,6 +28,7 @@ class AppScope extends InheritedWidget {
     required this.rewards,
     required this.tenantChanges,
     this.publicSiteUrl = 'http://localhost:8000',
+    this.theme,
     required super.child,
   });
 
@@ -45,6 +47,10 @@ class AppScope extends InheritedWidget {
   /// Where the backend serves the account pages the auth emails link to
   /// (Phase 16). Same origin as the API by default.
   final String publicSiteUrl;
+
+  /// Theme mode holder (D-161). Optional so minimal test harnesses can
+  /// build the scope — or skip it — without supplying theming.
+  final ThemeCubit? theme;
 
   static AppScope of(BuildContext context) {
     final scope = maybeOf(context);

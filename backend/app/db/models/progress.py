@@ -339,3 +339,31 @@ class UserLevelProgress(Base):
         TIMESTAMP(timezone=True), nullable=False, server_default=text("now()"),
         onupdate=text("now()"),
     )
+
+
+class LevelAdUnlock(Base):
+    """A level the learner unlocked by watching a rewarded ad (D-169).
+
+    Unlock state is derived from rules + progress on read; this table is
+    the one stored exception, unique per (user, level).
+    """
+
+    __tablename__ = "user_level_ad_unlocks"
+    __table_args__ = (UniqueConstraint("user_id", "level_id", name="uq_ad_unlock_user_level"),)
+
+    id: Mapped[uuid_lib.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid_lib.uuid4
+    )
+    user_id: Mapped[uuid_lib.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    level_id: Mapped[uuid_lib.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("levels.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=text("now()"), nullable=False
+    )

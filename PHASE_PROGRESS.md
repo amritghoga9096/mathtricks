@@ -1669,5 +1669,6 @@ transactional email delivery reliable instead of synchronous.
   counts, stagger entrance, /node/:id drill-in) with the browse-card
   fallback (empty/error/no-scope) so pinned strings stay stable.
 - New widget tests: hub renders counts + failure falls back (2).
-- Verified: ruff ✓ · test_content green · full pytest → this run ·
-  Flutter → user (analyze + test, expect 115).
+- Verified: ruff 0 · full pytest 0 (test_content green) · Flutter
+  user-verified: `No issues found!` + `All tests passed! (115)` (the
+  dio adapter `close` miss in home_hub_test fixed in 93da284).

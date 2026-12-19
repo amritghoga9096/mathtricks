@@ -32,7 +32,7 @@ class SplashPage extends StatelessWidget {
             const SizedBox(height: 24),
             const CircularProgressIndicator(),
             const SizedBox(height: 16),
-            Text(brandNameOf(context),
+            Text(brandNameOf(context)),
           ],
         ),
       ),

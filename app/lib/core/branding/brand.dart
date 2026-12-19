@@ -7,7 +7,6 @@
 /// surface — no restart needed for whichever screen is open.
 library;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -33,6 +32,9 @@ class Brand extends ValueNotifier<BrandData> {
   Brand._() : super(const BrandData(name: 'RankAstra'));
 
   static final Brand instance = Brand._();
+
+  /// Current display name — the shorthand every static call site uses.
+  String get name => value.name;
 
   /// Load the shared_preferences cache, then refresh from the public
   /// endpoint. Any failure keeps whatever is already displayed — the

@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
+from app.core.ratelimit import rate_limit_dependency
 from app.db.models.progress import Attempt, PracticeSession, UserLevelProgress
 from app.db.models.user import User
 from app.db.session import get_db
@@ -97,6 +98,35 @@ def levels(
     )
 
 
+ad_unlock_limiter = rate_limit_dependency(
+    "level_ad_unlock", limit=30, window_seconds=3600
+)
+
+
+@router.post("/levels/{level_id}/ad-unlock")
+def ad_unlock(
+    level_id: uuid.UUID,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    _limit: None = Depends(ad_unlock_limiter),
+) -> dict:
+    """Unlock a level by watching a rewarded ad (D-169). Idempotent."""
+    from app.modules.audit.service import write_audit
+    from app.modules.progress import service
+
+    result = service.ad_unlock_level(
+        db, user, level_id, getattr(request.state, "organization_id", None)
+    )
+    write_audit(
+        actor_user_id=str(user.id),
+        action="level.ad_unlock",
+        entity_type="level",
+        entity_id=str(level_id),
+    )
+    return result
+
+
 @router.post("/sessions", status_code=201)
 def start_session(
     payload: StartSessionIn,
@@ -131,6 +161,33 @@ def session_detail(
         **_session_payload(session),
         "attempts": [_attempt_payload(a) for a in attempts],
     }
+
+
+@router.get("/sessions/{session_id}/questions")
+def session_questions(
+    session_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> list[dict]:
+    """The session's question set, in a stable order (D-169).
+
+    The same scope + selection the session was created with (descendants
+    of the anchor node, oldest first, capped at total_questions), so a
+    resume shows the same questions in the same order.
+    """
+    from app.modules.content.api_router import _question_payload
+    from app.modules.progress import repositories as repo
+
+    session = repo.get_session(db, session_id)
+    if session is None or session.user_id != user.id:
+        raise AppError(404, "not_found", "Session not found")
+    scope = repo.descendant_node_ids(db, session.node_id)
+    available = repo.published_questions_in(
+        db, scope, organization_id=session.organization_id
+    )
+    ordered = sorted(available, key=lambda q: (q.created_at, str(q.id)))
+    selected = ordered[: max(session.total_questions, 0)]
+    return [_question_payload(q) for q in selected]
 
 
 @router.post("/sessions/{session_id}/answer")

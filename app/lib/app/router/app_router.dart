@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'package:mathtricks_app/features/auth/presentation/auth_cubit.dart';
+import 'package:mathtricks_app/features/levels/levels_page.dart';
+import 'package:mathtricks_app/features/levels/level_session_page.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_state.dart';
 import 'package:mathtricks_app/features/auth/presentation/forgot_password_page.dart';
 import 'package:mathtricks_app/features/auth/presentation/login_page.dart';
@@ -162,6 +164,18 @@ GoRouter buildRouter(AuthCubit auth, {SharedPreferences? prefs}) {
         builder: (context, state) => const AppShell(child: RewardsPage()),
       ),
       // --- mobile shell sections (D-164) ---
+      GoRoute(
+        path: '/levels',
+        name: 'levels',
+        builder: (context, state) => const AppShell(child: LevelsPage()),
+      ),
+      GoRoute(
+        path: '/levels/:levelId/play',
+        name: 'level-play',
+        builder: (context, state) => LevelSessionPage(
+          levelId: state.pathParameters['levelId'] ?? '',
+        ),
+      ),
       GoRoute(
         path: '/activity',
         name: 'activity',

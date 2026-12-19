@@ -6224,3 +6224,35 @@ sender, not to this flow.
 - [ ] user: minSdk ≥ 24 (firebase_messaging 17 requirement — check android/app/build.gradle.kts)
 - [ ] user: real-device run — checkout sheet in Razorpay test mode + push permission
 - [ ] me: FID migration (coordinated app+server) once firebase-admin sender lands
+
+
+## D-169 — Levels: ad-unlocks, session play, countdown audio
+
+The gamification loop is now end-to-end on the app side.
+
+**Server** — unlock state stays *derived* (rules + progress); the one
+stored exception is a rewarded-ad unlock: `user_level_ad_unlocks`
+(migration **0021**, unique per user+level) read into `_is_unlocked` as
+an override. `POST /progress/levels/{id}/ad-unlock` is idempotent,
+rate-limited (30/h) and audited. `GET /progress/sessions/{id}/questions`
+serves the session's exact selection in a stable order (same scope +
+slice the session was created with) so resumes show the same set — this
+endpoint was missing entirely; without it a client could not play a
+server session at all. Level payloads gained `xp_reward`/`coin_reward`
+for the cards.
+
+**App** — new **Levels** screen (home card + drawer): locked cards offer
+**Watch ad to unlock** (rewarded → server call → refresh), open cards
+start a run. `LevelSessionPage` drives the server session: start /
+resume-from-409 (skips answered questions) / locked / error states,
+instant local verdict via the shared `checkAnswer` engine (server stays
+the authority — it re-scores every answer), feedback with explanation,
+then a results view (score, XP, coins, new badges, newly-unlocked).
+Leaving mid-run asks for confirmation and abandons the session so the
+next start is clean.
+
+**Countdown audio** (mega-scope item 4) — `CountdownTimerBar`, zero
+dependencies: thin bar + tabular mm:ss, system click on each of the
+last five seconds, expiry auto-submits (an empty answer scores 0). It
+runs in both the existing free-practice form and level runs, whenever a
+question carries `time_limit_seconds`.

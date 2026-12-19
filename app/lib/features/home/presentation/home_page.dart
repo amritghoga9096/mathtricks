@@ -114,6 +114,22 @@ class HomePage extends StatelessWidget {
           curve: Curves.easeOutCubic,
         );
 
+    final levels = ActionCard(
+      icon: Icons.stairs,
+      title: 'Level challenges',
+      subtitle: 'Timed levels with XP and coins — clear one to open '
+          'the next.',
+      onTap: () => context.go('/levels'),
+    )
+        .animate()
+        .fadeIn(delay: 110.ms, duration: 300.ms)
+        .slideY(
+          begin: 0.05,
+          end: 0,
+          duration: 350.ms,
+          curve: Curves.easeOutCubic,
+        );
+
     final rewards = ActionCard(
       icon: Icons.emoji_events_outlined,
       title: 'My rewards',
@@ -144,6 +160,8 @@ class HomePage extends StatelessWidget {
       header,
       SizedBox(height: tokens.spacingMd),
       browse,
+      SizedBox(height: tokens.spacingSm),
+      levels,
       SizedBox(height: tokens.spacingSm),
       rewards,
     ];

@@ -88,6 +88,13 @@ class AppDrawer extends StatelessWidget {
                   currentPath: path,
                 ),
                 _DrawerTile(
+                  icon: Icons.stairs,
+                  selectedIcon: Icons.stairs,
+                  label: 'Levels',
+                  path: '/levels',
+                  currentPath: path,
+                ),
+                _DrawerTile(
                   icon: Icons.emoji_events_outlined,
                   selectedIcon: Icons.emoji_events,
                   label: 'Rewards',

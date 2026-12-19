@@ -34,6 +34,7 @@ from app.db.models.payment import UserEntitlement
 from app.db.models.progress import (
     Attempt,
     Level,
+    LevelAdUnlock,
     LevelPrerequisite,
     PracticeSession,
     UserLevelProgress,
@@ -44,6 +45,7 @@ from app.db.models.user import User
 
 __all__ = [
     "Achievement",
+    "LevelAdUnlock",
     "DeviceToken",
     "Attempt",
     "Badge",

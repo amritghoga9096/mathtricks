@@ -1631,3 +1631,12 @@ transactional email delivery reliable instead of synchronous.
 - Verified: ruff ✓ · full pytest exit=0 ✓ (backend unchanged) ·
   Flutter → user rerun (analyze + test).
 - Go-live checklist in PD (D-171c).
+
+### D-169 — levels + countdown audio (mega-scope items 3+4 complete)
+- Server: ad-unlock storage+endpoint (0021, idempotent, audited),
+  session questions endpoint (was missing), xp/coin on level payload.
+- App: Levels screen (ad-unlock, start/replay), server-scored
+  LevelSessionPage (resume/locked/results), CountdownTimerBar with
+  audio ticks in free practice + levels.
+- Verified: ruff ✓ · full pytest exit=0 ✓ (2 new tests) · Flutter →
+  user (analyze + test).

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:mathtricks_app/app/di/app_scope.dart';
+import 'package:mathtricks_app/shared/widgets/countdown_timer.dart';
 import 'package:mathtricks_app/features/categories/domain/content_models.dart';
 import 'package:mathtricks_app/features/practice/domain/practice_models.dart';
 import 'package:mathtricks_app/features/practice/presentation/practice_cubit.dart';
@@ -247,6 +248,16 @@ class _QuestionFormState extends State<_QuestionForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // Per-question countdown with audio ticks (D-169); expiry
+        // auto-submits whatever is selected (an empty answer scores 0).
+        if (question.timeLimitSeconds != null &&
+            question.timeLimitSeconds! > 0) ...[
+          CountdownTimerBar(
+            seconds: question.timeLimitSeconds!,
+            onExpire: () => widget.onSubmit(null),
+          ),
+          const SizedBox(height: 16),
+        ],
         if (question.imageUrl != null && question.imageUrl!.isNotEmpty) ...[
           ClipRRect(
             borderRadius: BorderRadius.circular(12),

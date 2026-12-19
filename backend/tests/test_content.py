@@ -725,6 +725,49 @@ def _publish_tree(client) -> tuple[str, str, str, str]:
     return root, sub, topic, qid
 
 
+def test_tree_reports_question_counts(client):
+    """Roots carry a subtree question total for the quiz hub (D-174)."""
+    _teacher_login(client)
+    # unique slugs: the shared suite may run this beside other tree tests
+    suffix = uuid.uuid4().hex[:8]
+    root = _mk_node(client, title=f"HubRoot{suffix}", slug=f"hub-root-{suffix}")
+    sub = _mk_node(client, parent=root, title=f"HubSub{suffix}",
+                   slug=f"hub-sub-{suffix}")
+    topic = _mk_node(client, parent=sub, title=f"HubTopic{suffix}",
+                     slug=f"hub-topic-{suffix}")
+    q_topic = _mk_question(
+        client, topic, statement="2+2=?", qtype="numeric", answer="4",
+        options="", marks="1",
+    )
+    q_sub = _mk_question(
+        client, sub, statement="3+3=?", qtype="numeric", answer="6",
+        options="", marks="1",
+    )
+    draft = _mk_question(
+        client, topic, statement="draft q", qtype="numeric", answer="0",
+        options="", marks="1",
+    )
+    for nid in (root, sub, topic):
+        resp = client.post(f"/admin/content/{nid}/publish", follow_redirects=False)
+        assert resp.status_code == 303
+    for qid in (q_topic, q_sub):
+        resp = client.post(f"/admin/questions/{qid}/publish", follow_redirects=False)
+        assert resp.status_code == 303
+
+    _make_user("hubstudent@example.com", STUDENT_PW, "student")
+    headers = _api_headers(client, "hubstudent@example.com", STUDENT_PW)
+    resp = client.get("/api/v1/math/tree", headers=headers)
+    assert resp.status_code == 200
+
+    by_title = {item["title"]: item for item in resp.json()}
+    key = f"HubRoot{suffix}"
+    # subtree total: the published topic question + the published sub one;
+    # the draft under the topic would make it 3 if it leaked into counts
+    assert by_title[key]["question_count"] == 2
+    assert by_title[key]["children"][0]["type"] == "subcategory"
+    assert draft  # created and left unpublished on purpose
+
+
 def test_api_published_only(client):
     _teacher_login(client)
     root, sub, topic, qid = _publish_tree(client)

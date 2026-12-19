@@ -12,6 +12,7 @@ class ContentNodeModel {
     this.estimatedMinutes,
     this.displayOrder = 0,
     this.contentVersion = 1,
+    this.questionCount = 0,
     this.children = const [],
   });
 
@@ -25,6 +26,11 @@ class ContentNodeModel {
   final int? estimatedMinutes;
   final int displayOrder;
   final int contentVersion;
+
+  /// Published questions under this node's whole subtree (D-174 — the
+  /// quiz hub cards show it; roots are the only ones the server fills).
+  final int questionCount;
+
   final List<ContentNodeModel> children;
 
   factory ContentNodeModel.fromJson(Map<String, dynamic> json) {
@@ -40,6 +46,7 @@ class ContentNodeModel {
       estimatedMinutes: (json['estimated_minutes'] as num?)?.toInt(),
       displayOrder: (json['display_order'] as num?)?.toInt() ?? 0,
       contentVersion: (json['content_version'] as num?)?.toInt() ?? 1,
+      questionCount: (json['question_count'] as num?)?.toInt() ?? 0,
       children: rawChildren is List
           ? rawChildren
               .whereType<Map<String, dynamic>>()

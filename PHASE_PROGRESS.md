@@ -1661,3 +1661,13 @@ transactional email delivery reliable instead of synchronous.
   in Admin → Pages).
 - Verified: ruff ✓ · full pytest exit=0 ✓ (6 new branding tests) ·
   Flutter → user (analyze + test).
+
+### D-174 — aspirant quiz hub (mega-scope item 5)
+- Server: /api/v1/math/tree roots += question_count (subtree, published
+  only, same visibility filters); test with draft-exclusion proof.
+- App: Home slot → _QuizHubSection (gradient subject cards, monogram,
+  counts, stagger entrance, /node/:id drill-in) with the browse-card
+  fallback (empty/error/no-scope) so pinned strings stay stable.
+- New widget tests: hub renders counts + failure falls back (2).
+- Verified: ruff ✓ · test_content green · full pytest → this run ·
+  Flutter → user (analyze + test, expect 115).

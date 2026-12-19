@@ -17,6 +17,7 @@ import 'package:mathtricks_app/app/theme/theme_mode_button.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_cubit.dart';
 import 'package:mathtricks_app/features/auth/presentation/auth_state.dart';
 import 'package:mathtricks_app/features/auth/presentation/organization_switcher.dart';
+import 'package:mathtricks_app/features/categories/domain/content_models.dart';
 import 'package:mathtricks_app/shared/widgets/action_card.dart';
 import 'package:mathtricks_app/shared/widgets/brand_logo.dart';
 import 'package:go_router/go_router.dart';
@@ -27,10 +28,28 @@ import 'package:go_router/go_router.dart';
 /// one-shot entrance animations; navigation targets, labels and the
 /// test-visible strings (brand default, 'Offline-first math practice')
 /// are unchanged. D-167 adds the "How a day goes" story strip, a
-/// wide-screen two-column layout (>= 900 px) and an account button
+/// wide-screen two-column layout (>= 900 px) and an account button.
+///
+/// D-174 turns the first card slot into the aspirant quiz hub: one
+/// gradient card per published subject root with its question count.
+/// When the tree is empty, unreachable, or the host has no AppScope
+/// (widget tests), the original Browse card renders instead — so the
+/// pinned strings and every existing test keep passing.
 /// that points signed-in learners at their profile instead of /login.
-class HomePage extends StatelessWidget {
+class HomePage extends StatefulWidget {
   const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  /// Re-entry guard: didChangeDependencies can fire again (theme/media
+  /// changes) — the tree is fetched once, same pattern as D-169.
+  bool _started = false;
+
+  /// Published subject roots (D-174). Empty = browse-card fallback.
+  List<ContentNodeModel> _roots = const [];
 
   static String _greeting() {
     final hour = DateTime.now().hour;
@@ -59,6 +78,30 @@ class HomePage extends StatelessWidget {
         );
       },
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    // Deferred past the build phase — setState during didChangeDependencies
+    // throws ("called during build"), the D-169 lesson.
+    Future.microtask(_load);
+  }
+
+  Future<void> _load() async {
+    final scope = AppScope.maybeOf(context);
+    if (scope == null) {
+      return; // test hosts without a scope keep the browse card
+    }
+    try {
+      final tree = await scope.content.fetchTree();
+      if (!mounted) return;
+      setState(() => _roots = tree);
+    } catch (_) {
+      // Offline or endpoint down: hub stays hidden, browse card shows.
+    }
   }
 
   @override
@@ -160,7 +203,10 @@ class HomePage extends StatelessWidget {
     final left = [
       header,
       SizedBox(height: tokens.spacingMd),
-      browse,
+      if (_roots.isNotEmpty)
+        _QuizHubSection(roots: _roots)
+      else
+        browse,
       SizedBox(height: tokens.spacingSm),
       levels,
       SizedBox(height: tokens.spacingSm),
@@ -240,6 +286,184 @@ class HomePage extends StatelessWidget {
 /// Story strip: the product day in three beats (D-167 — the landing page
 /// narrative, restated where a learner actually lands). Static copy, so it
 /// renders identically in tests and offline.
+/// D-174 — the aspirant quiz hub: one gradient card per subject root.
+///
+/// Cards navigate straight into the existing node drill-down, and the
+/// entrance stagger is one-shot (D-161 rule) so `pumpAndSettle` settles.
+class _QuizHubSection extends StatelessWidget {
+  const _QuizHubSection({required this.roots});
+
+  final List<ContentNodeModel> roots;
+
+  static const _palettes = <List<Color>>[
+    [Color(0xFF4F46E5), Color(0xFF7C3AED)], // indigo → violet
+    [Color(0xFF0D9488), Color(0xFF059669)], // teal → emerald
+    [Color(0xFFBE123C), Color(0xFFDB2777)], // rose → pink
+    [Color(0xFFC2410C), Color(0xFFD97706)], // orange → amber
+    [Color(0xFF0369A1), Color(0xFF2563EB)], // ocean → blue
+    [Color(0xFF6D28D9), Color(0xFFC026D3)], // violet → fuchsia
+  ];
+
+  List<Color> _paletteFor(ContentNodeModel node) {
+    final seed = node.title.isEmpty ? node.id : node.title;
+    return _palettes[seed.hashCode.abs() % _palettes.length];
+  }
+
+  static String _caption(ContentNodeModel node) {
+    final count = node.questionCount;
+    if (count > 0) {
+      return '$count question${count == 1 ? '' : 's'}';
+    }
+    return node.description ?? '';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+
+    final sectionHeader = Row(
+      children: [
+        Expanded(
+          child: Text('Quiz hub', style: text.titleMedium),
+        ),
+        TextButton(
+          onPressed: () => context.go('/categories'),
+          child: const Text('See all'),
+        ),
+      ],
+    );
+
+    final grid = GridView.count(
+      crossAxisCount: 2,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      mainAxisSpacing: 10,
+      crossAxisSpacing: 10,
+      childAspectRatio: 1.45,
+      children: [
+        for (final entry in roots.asMap().entries)
+          _subjectCard(context, text, entry.value, entry.key),
+      ],
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        sectionHeader,
+        grid,
+      ],
+    )
+        .animate()
+        .fadeIn(duration: 300.ms)
+        .slideY(
+          begin: 0.05,
+          end: 0,
+          duration: 350.ms,
+          curve: Curves.easeOutCubic,
+        );
+  }
+
+  Widget _subjectCard(
+    BuildContext context,
+    TextTheme? text,
+    ContentNodeModel node,
+    int index,
+  ) {
+    final colors = _paletteFor(node);
+    final caption = _caption(node);
+    final monogram = (node.title.isEmpty ? '?' : node.title[0]).toUpperCase();
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => context.go('/node/${node.id}'),
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: colors,
+            ),
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: [
+              BoxShadow(
+                color: colors.first.withValues(alpha: 0.35),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 30,
+                      height: 30,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.22),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        monogram,
+                        style: text?.labelLarge?.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    const Icon(
+                      Icons.arrow_outward,
+                      size: 16,
+                      color: Colors.white70,
+                    ),
+                  ],
+                ),
+                const Spacer(),
+                Text(
+                  node.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: text?.titleSmall?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (caption.isNotEmpty)
+                  Text(
+                    caption,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: text?.labelSmall?.copyWith(
+                      color: Colors.white70,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    )
+        .animate()
+        .fadeIn(
+          delay: Duration(milliseconds: 40 + index * 50),
+          duration: 260.ms,
+        )
+        .slideY(
+          begin: 0.06,
+          end: 0,
+          duration: 320.ms,
+          curve: Curves.easeOutCubic,
+        );
+  }
+}
+
 class _HowDayGoes extends StatelessWidget {
   const _HowDayGoes();
 

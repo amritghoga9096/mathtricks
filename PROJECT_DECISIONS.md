@@ -6305,3 +6305,27 @@ BrandMark surfaces and falls back to the vector mark on missing/loading/
 failed images. Markdown site content (about/features/privacy/terms/blog)
 was rewritten to the new name at the source; already-seeded pages are
 editable in Admin → Pages.
+
+
+## D-174 — aspirant quiz hub on Home (mega-scope item 5)
+
+The pivot ships **without a migration**: published content roots ARE the
+subject cards. Admin adds a subject exactly like today (category root →
+CSV import / admin tree), and it appears on the hub — so multi-subject
+growth stays a content operation, not a schema change.
+
+**Server** — `GET /api/v1/math/tree` roots now carry `question_count`:
+one aggregate pass (published questions, soft-delete and tenant filters
+identical to the content API itself) summed over each root's subtree.
+Test pins published-only counting with a draft left out.
+
+**App** — Home's first card slot becomes `_QuizHubSection`: a 2-up grid
+of gradient subject cards (deterministic palette per title, monogram
+chip, arrow affordance, `N questions` caption) that navigate straight
+into the existing node drill-down (`/node/:id`). Section + staggered
+cards use the D-161 one-shot entrance rule, so `pumpAndSettle` settles.
+Loading is deliberately silent: the original Browse card renders until
+the tree arrives and whenever the tree is empty, unreachable, or the
+host has no AppScope — which keeps every pinned test string and the
+signed-out flows green. Fetch follows the D-169 pattern (guard in
+`didChangeDependencies`, `Future.microtask`).

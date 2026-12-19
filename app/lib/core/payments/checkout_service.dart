@@ -24,11 +24,11 @@ class CheckoutService {
   static bool get supported =>
       !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
-  Razorpay? _razorpay;
+  static Razorpay? _razorpay;
 
   /// Reads `GET /payments/entitlement`. Failures (offline, signed out)
   /// leave the cache untouched so the next visit can retry.
-  Future<bool> fetchPremium(ApiClient api) async {
+  static Future<bool> fetchPremium(ApiClient api) async {
     if (premium != null) return premium!;
     try {
       final resp = await api.dio.get<dynamic>('/api/v1/payments/entitlement');
@@ -48,7 +48,7 @@ class CheckoutService {
   /// Runs the full upgrade flow: create order → Razorpay sheet →
   /// signature verify. Returns null on success, otherwise a
   /// user-facing message (never throws).
-  Future<String?> upgrade({
+  static Future<String?> upgrade({
     required ApiClient api,
     String? email,
     String? phone,
@@ -109,7 +109,7 @@ class CheckoutService {
     return done.future;
   }
 
-  Future<String?> _verify(
+  static Future<String?> _verify(
     ApiClient api,
     PaymentSuccessResponse res,
   ) async {
@@ -131,7 +131,7 @@ class CheckoutService {
     }
   }
 
-  void _teardown() {
+  static void _teardown() {
     _razorpay?.clear();
     _razorpay = null;
   }

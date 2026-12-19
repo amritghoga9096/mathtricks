@@ -31,6 +31,9 @@ class _OfflineAdapter implements HttpClientAdapter {
       reason: 'offline',
     );
   }
+
+  @override
+  void close({bool force = false}) {}
 }
 
 /// No keystores in widget tests — the real TokenStorage hangs the request

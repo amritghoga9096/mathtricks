@@ -75,6 +75,7 @@ class QuestionModel {
     this.answer = const {},
     this.explanation,
     this.hint,
+    this.imageUrl,
     this.difficulty,
     this.timeLimitSeconds,
     this.marks = 1,
@@ -95,6 +96,9 @@ class QuestionModel {
   final Map<String, dynamic> answer;
   final String? explanation;
   final String? hint;
+
+  /// Optional visual (diagram/map) served by the API (D-168).
+  final String? imageUrl;
   final String? difficulty;
   final int? timeLimitSeconds;
   final int marks;
@@ -118,6 +122,7 @@ class QuestionModel {
           : const {},
       explanation: json['explanation'] as String?,
       hint: json['hint'] as String?,
+      imageUrl: json['image_url'] as String?,
       difficulty: json['difficulty'] as String?,
       timeLimitSeconds: (json['time_limit_seconds'] as num?)?.toInt(),
       marks: (json['marks'] as num?)?.toInt() ?? 1,

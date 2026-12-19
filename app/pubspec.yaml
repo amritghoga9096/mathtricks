@@ -39,13 +39,46 @@ dependencies:
   # D-054: flutter/material.dart is deprecated since Flutter 3.47 —
   # material_ui is its replacement (verified by local `flutter pub add`).
   material_ui: ^1.11.0
+  # --- UI polish (D-161: light/dark design system + celebrations) ---
+  # Theme-mode persistence: boring, synchronous-after-init, works on every
+  # platform including web (localStorage) — no hydrated_bloc storage
+  # directory juggling on the web target.
+  shared_preferences: ^2.3.0
+  # Celebration bursts: correct answers and rewards load (D-161).
+  confetti: ^0.7.0
+  # Micro-entrance animations — all one-shot, never looping, so
+  # `pumpAndSettle` in widget tests always terminates (D-161).
+  flutter_animate: ^4.5.0
+  # Loading skeletons for the browse screen (D-161) — infinite by nature,
+  # so only on surfaces no widget test pumps.
+  shimmer: ^3.0.0
+  # Local notifications: permission flow + daily practice reminder
+  # (D-166). Real push (FCM) is a separate integration needing a
+  # Firebase project — see the decision log.
+  flutter_local_notifications: ^23.0.0
+  # Ads (D-170): banner on home + rewarded for unlocks. Google's DEMO
+  # ad units ship as defaults (safe everywhere); swap via
+  # --dart-define=AD_BANNER_ID=... once real units exist. No web
+  # implementation — AdService no-ops on web and in tests.
+  google_mobile_ads: ^6.0.0
+  # Push notifications (D-172): token registration + foreground display.
+  # Android needs the google-services plugin (gradle blocks sent in the
+  # reply; google-services.json stays local, never committed). If pub
+  # get rejects these constraints, run:
+  #   flutter pub add firebase_core firebase_messaging
+  firebase_core: ^3.0.0
+  firebase_messaging: ^15.0.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   drift_dev: ^2.35.3
   build_runner: ^2.17.1
-  json_serializable: ^6.15.2
+  # Floor is ^6.14.1, not ^6.15.2 (D-162): the 6.15.x line requires
+  # Dart ^3.12.0 while the pinned Flutter (D-010) ships Dart 3.11 — pub
+  # refused the whole solve. ^6.14.1 resolves to 6.14.1 here and to
+  # 6.15.x automatically once the toolchain moves past Dart 3.12.
+  json_serializable: ^6.14.1
 
 flutter:
   uses-material-design: true

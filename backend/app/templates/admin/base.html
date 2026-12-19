@@ -7,14 +7,29 @@
   {# Pinned CDN assets (D-010) — self-host in Phase 19 #}
   <script src="/static/vendor/tailwind-browser-4.3.5.js"></script>
   <script src="/static/vendor/htmx-2.0.11.min.js"></script>
+  <script src="/static/admin.js" defer></script>
   <style>
     :root { --brand: #4f46e5; }
     body { font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif; }
   </style>
 </head>
 <body class="bg-slate-100 text-slate-800">
+{# Mobile top bar (D-167): the sidebar is a fixed overlay below `md`,
+   static beside the content above it. Toggle lives in static/admin.js. #}
+<header class="md:hidden sticky top-0 z-30 flex items-center justify-between bg-slate-900 px-4 py-3 text-slate-100 shadow">
+  <div class="font-semibold">MathTricks <span class="text-xs font-normal text-slate-400">Admin</span></div>
+  <button type="button" data-sidebar-toggle aria-expanded="false" aria-controls="admin-sidebar"
+          aria-label="Open navigation" title="Open navigation"
+          class="cursor-pointer rounded p-2 hover:bg-slate-800">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="2" stroke-linecap="round" aria-hidden="true">
+      <path d="M4 6h16M4 12h16M4 18h16"/>
+    </svg>
+  </button>
+</header>
 <div class="flex min-h-screen">
-  <aside class="w-60 shrink-0 bg-slate-900 text-slate-200 flex flex-col">
+  <aside id="admin-sidebar"
+         class="hidden md:flex fixed md:static inset-y-0 left-0 z-20 w-60 shrink-0 flex-col overflow-y-auto bg-slate-900 text-slate-200">
     <div class="px-4 py-5 border-b border-slate-800">
       <div class="text-white font-semibold">MathTricks</div>
       <div class="text-xs text-slate-400">Admin SaaS</div>
@@ -27,7 +42,7 @@
       <label class="block text-[11px] uppercase tracking-wide text-slate-400 mb-1"
              for="org-switcher">Working in</label>
       <input type="hidden" name="next" value="{{ request.url.path }}">
-      <select id="org-switcher" name="org_id" onchange="this.form.submit()"
+      <select id="org-switcher" name="org_id" data-submit-on-change
               class="w-full rounded bg-slate-800 border border-slate-700 px-2 py-1.5 text-sm text-slate-100">
         <option value="platform" {% if not active_org %}selected{% endif %}>Platform view</option>
         {% for org in org_options %}
@@ -49,11 +64,48 @@
     </div>
     {% endif %}
     {% endif %}
-    <nav class="flex-1 px-2 py-3 space-y-1">
-      {% for id, href, label in nav %}
-      <a href="{{ href }}"
-         class="block rounded px-3 py-2 text-sm {% if active == id %}bg-indigo-600 text-white{% else %}hover:bg-slate-800{% endif %}">{{ label }}</a>
+    {# Grouped sidebar (D-168): flat13+ item lists are hard to scan; each
+       module ships its own NAV copy, so groups match by id and anything
+       unknown falls through to "More" instead of disappearing. #}
+    {% set groups = [
+        ('Overview', ['dashboard']),
+        ('People', ['orgs', 'users']),
+        ('Quiz & content', ['content', 'questions', 'levels', 'badges']),
+        ('Website', ['pages', 'blog', 'messages', 'outbox']),
+        ('System', ['roles', 'audit', 'settings', 'secrets', 'flags', 'mfa']),
+    ] %}
+    {% set known = ['dashboard', 'orgs', 'users', 'content', 'questions', 'levels',
+                    'badges', 'pages', 'blog', 'messages', 'outbox', 'roles',
+                    'audit', 'settings', 'secrets', 'flags', 'mfa'] %}
+    <nav class="flex-1 px-2 py-3 space-y-4 overflow-y-auto">
+      {% for group_label, ids in groups %}
+        {% set ns = namespace(items=[]) %}
+        {% for item in nav if item[0] in ids %}{% set ns.items = ns.items + [item] %}{% endfor %}
+        {% if ns.items %}
+        <div>
+          <div class="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">{{ group_label }}</div>
+          <div class="space-y-1">
+            {% for id, href, label in ns.items %}
+            <a href="{{ href }}"
+               class="block rounded px-3 py-2 text-sm {% if active == id %}bg-indigo-600 text-white{% else %}hover:bg-slate-800{% endif %}">{{ label }}</a>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
       {% endfor %}
+      {% set ns2 = namespace(items=[]) %}
+      {% for item in nav if item[0] not in known %}{% set ns2.items = ns2.items + [item] %}{% endfor %}
+      {% if ns2.items %}
+      <div>
+        <div class="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">More</div>
+        <div class="space-y-1">
+          {% for id, href, label in ns2.items %}
+          <a href="{{ href }}"
+             class="block rounded px-3 py-2 text-sm {% if active == id %}bg-indigo-600 text-white{% else %}hover:bg-slate-800{% endif %}">{{ label }}</a>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
     </nav>
     <form method="post" action="/admin/logout" class="p-3 border-t border-slate-800">
       <button class="w-full rounded bg-slate-800 px-3 py-2 text-sm hover:bg-slate-700">Sign out</button>

@@ -2,10 +2,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:mathtricks_app/app/di/app_scope.dart';
+import 'package:mathtricks_app/app/shell/app_shell.dart';
 import 'package:mathtricks_app/core/events/tenant_change_bus.dart';
 import 'package:mathtricks_app/features/rewards/domain/rewards_models.dart';
 import 'package:mathtricks_app/features/rewards/presentation/rewards_cubit.dart';
 import 'package:mathtricks_app/features/rewards/presentation/rewards_state.dart';
+import 'package:mathtricks_app/shared/widgets/celebration_layer.dart';
 
 /// My Rewards — balances, streak, leaderboard, badges, achievements
 /// (Phase 14, D-049).
@@ -67,31 +69,37 @@ class _RewardsPageState extends State<RewardsPage> {
     return BlocBuilder<RewardsCubit, RewardsState>(
       bloc: cubit,
       builder: (context, state) {
-        return Scaffold(
-          appBar: AppBar(
-            title: const Text('My rewards'),
-            actions: [
-              IconButton(
-                tooltip: 'Refresh',
-                onPressed: state.phase == RewardsPhase.loading
-                    ? null
-                    : cubit.load,
-                icon: const Icon(Icons.refresh),
-              ),
-            ],
+        // Confetti whenever a load lands (D-161): the layer fires on the
+        // rising edge of `loaded`, so a manual refresh celebrates too.
+        return CelebrationLayer(
+          autofire: state.phase == RewardsPhase.loaded,
+          child: Scaffold(
+            appBar: AppBar(
+              leading: const DrawerMenuButton(),
+              title: const Text('My rewards'),
+              actions: [
+                IconButton(
+                  tooltip: 'Refresh',
+                  onPressed: state.phase == RewardsPhase.loading
+                      ? null
+                      : cubit.load,
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
+            ),
+            body: switch (state.phase) {
+              RewardsPhase.loading =>
+                const Center(child: CircularProgressIndicator()),
+              RewardsPhase.failure => _FailureView(
+                  message: state.error ?? 'Something went wrong.',
+                  onRetry: cubit.load,
+                ),
+              RewardsPhase.loaded => _LoadedView(
+                  state: state,
+                  onRetry: cubit.load,
+                ),
+            },
           ),
-          body: switch (state.phase) {
-            RewardsPhase.loading =>
-              const Center(child: CircularProgressIndicator()),
-            RewardsPhase.failure => _FailureView(
-                message: state.error ?? 'Something went wrong.',
-                onRetry: cubit.load,
-              ),
-            RewardsPhase.loaded => _LoadedView(
-                state: state,
-                onRetry: cubit.load,
-              ),
-          },
         );
       },
     );

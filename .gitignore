@@ -36,3 +36,6 @@ build/
 # --- Test artifacts ---
 coverage.xml
 *.sqlite3
+
+# --- TLS material — never commit private keys ---
+certbot/

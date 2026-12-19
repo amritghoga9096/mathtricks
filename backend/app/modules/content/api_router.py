@@ -84,6 +84,7 @@ def _question_payload(q: Question) -> dict:
         "options": q.options,
         "explanation": q.explanation,
         "hint": q.hint,
+        "image_url": q.image_url,
         "difficulty": q.difficulty,
         "time_limit_seconds": q.time_limit_seconds,
         "marks": q.marks,

@@ -55,6 +55,14 @@ class Settings(BaseSettings):
     s3_bucket: str = "mathtricks"
     s3_region: str = "us-east-1"
 
+    # --- Razorpay (D-171): empty everywhere by default, so local and CI
+    # run with payments disabled (endpoints answer 503, no gateway calls).
+    # The app reads key_id from the order response; the secret never
+    # leaves the server.
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    razorpay_webhook_secret: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

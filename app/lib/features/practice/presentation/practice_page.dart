@@ -6,6 +6,7 @@ import 'package:mathtricks_app/features/categories/domain/content_models.dart';
 import 'package:mathtricks_app/features/practice/domain/practice_models.dart';
 import 'package:mathtricks_app/features/practice/presentation/practice_cubit.dart';
 import 'package:mathtricks_app/features/practice/presentation/practice_state.dart';
+import 'package:mathtricks_app/shared/widgets/celebration_layer.dart';
 import 'package:go_router/go_router.dart';
 
 /// One free-practice run: answering → feedback → result (D-045).
@@ -246,6 +247,20 @@ class _QuestionFormState extends State<_QuestionForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (question.imageUrl != null && question.imageUrl!.isNotEmpty) ...[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Image.network(
+              question.imageUrl!,
+              height: 180,
+              width: double.infinity,
+              fit: BoxFit.cover,
+              // Offline-first: a dead image link degrades to no image.
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         if (question.hint != null && question.hint!.isNotEmpty) ...[
           Text(
             'Hint: ${question.hint!}',
@@ -325,38 +340,43 @@ class _FeedbackView extends StatelessWidget {
     final verdict = state.currentVerdict;
     final question = state.currentQuestion;
     final correct = verdict?.isCorrect ?? false;
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Spacer(),
-            Icon(
-              correct ? Icons.check_circle : Icons.cancel,
-              size: 72,
-              color: correct ? Colors.green : Colors.red,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              correct ? 'Correct!' : 'Not quite',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            if (question?.explanation != null) ...[
+    // One burst per correct answer (D-161); the layer fires on the rise
+    // of `autofire`, and the animation is finite so tests can settle.
+    return CelebrationLayer(
+      autofire: correct,
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Spacer(),
+              Icon(
+                correct ? Icons.check_circle : Icons.cancel,
+                size: 72,
+                color: correct ? Colors.green : Colors.red,
+              ),
               const SizedBox(height: 16),
               Text(
-                question!.explanation!,
+                correct ? 'Correct!' : 'Not quite',
                 textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyMedium,
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              if (question?.explanation != null) ...[
+                const SizedBox(height: 16),
+                Text(
+                  question!.explanation!,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ],
+              const Spacer(),
+              FilledButton(
+                onPressed: onNext,
+                child: Text(state.isLast ? 'Finish' : 'Next question'),
               ),
             ],
-            const Spacer(),
-            FilledButton(
-              onPressed: onNext,
-              child: Text(state.isLast ? 'Finish' : 'Next question'),
-            ),
-          ],
+          ),
         ),
       ),
     );

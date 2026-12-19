@@ -10,7 +10,7 @@
     {% if u.status == 'active' %}
     <form method="post" action="/admin/users/{{ u.id }}/suspend">
       <button class="rounded bg-red-600 px-4 py-2 text-sm text-white hover:bg-red-500"
-              onclick="return confirm('Suspend this user? All sessions will be revoked.')">
+              data-confirm="Suspend this user? All sessions will be revoked.">
         Suspend
       </button>
     </form>
@@ -24,7 +24,7 @@
   </div>
 </div>
 
-<div class="grid lg:grid-cols-3 gap-6">
+<div class="grid md:grid-cols-2 xl:grid-cols-4 gap-6">
   <section class="rounded-lg bg-white shadow p-4 text-sm">
     <div class="font-medium mb-3">Profile</div>
     <dl class="space-y-2">
@@ -54,6 +54,22 @@
         <span class="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{{ p }}</span>
       {% else %}<span class="text-slate-500">none</span>{% endfor %}
     </div>
+  </section>
+
+  <section class="rounded-lg bg-white shadow p-4 text-sm">
+    <div class="font-medium mb-3">Progress</div>
+    <dl class="space-y-2">
+      <div class="flex justify-between"><dt class="text-slate-500">Total XP</dt>
+        <dd class="font-medium">{{ xp_total }}</dd></div>
+      <div class="flex justify-between"><dt class="text-slate-500">Daily streak</dt>
+        <dd class="font-medium">{{ streak.current_daily if streak else 0 }} days</dd></div>
+      <div class="flex justify-between"><dt class="text-slate-500">Longest streak</dt>
+        <dd class="font-medium">{{ streak.longest_daily if streak else 0 }} days</dd></div>
+      <div class="flex justify-between"><dt class="text-slate-500">Last activity</dt>
+        <dd class="font-medium">{{ streak.last_activity_date or '—' }}</dd></div>
+      <div class="flex justify-between"><dt class="text-slate-500">Plus plan</dt>
+        <dd class="font-medium">{% if premium_until %}{{ premium_until.strftime('%Y-%m-%d') }}{% else %}—{% endif %}</dd></div>
+    </dl>
   </section>
 
   <section class="rounded-lg bg-white shadow p-4 text-sm">

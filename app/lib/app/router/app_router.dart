@@ -10,6 +10,11 @@ import 'package:mathtricks_app/features/auth/presentation/register_page.dart';
 import 'package:mathtricks_app/features/auth/presentation/reset_password_page.dart';
 import 'package:mathtricks_app/features/auth/presentation/splash_page.dart';
 import 'package:mathtricks_app/features/auth/presentation/verify_email_page.dart';
+import 'package:mathtricks_app/app/shell/app_shell.dart';
+import 'package:mathtricks_app/features/activity/presentation/activity_page.dart';
+import 'package:mathtricks_app/features/onboarding/presentation/onboarding_page.dart';
+import 'package:mathtricks_app/features/profile/presentation/profile_page.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mathtricks_app/features/categories/presentation/categories_page.dart';
 import 'package:mathtricks_app/features/categories/presentation/node_detail_page.dart';
 import 'package:mathtricks_app/features/home/presentation/home_page.dart';
@@ -60,12 +65,35 @@ String? authRedirect(AuthStatus status, String location) {
 
 /// Application router (go_router — D-010/D-040), auth-aware since
 /// Phase 11 (D-042).
-GoRouter buildRouter(AuthCubit auth) {
+GoRouter buildRouter(AuthCubit auth, {SharedPreferences? prefs}) {
   return GoRouter(
     initialLocation: '/splash',
     refreshListenable: AuthRouterRefresh(auth),
-    redirect: (context, state) =>
-        authRedirect(auth.state.status, state.uri.path),
+    redirect: (context, state) {
+      final status = auth.state.status;
+      final path = state.uri.path;
+      // First run (D-165): signed-out users park on onboarding, but the
+      // auth forms and email-recovery links stay reachable so nothing
+      // can deadlock. prefs == null (widget tests) = treated as
+      // onboarded, which keeps their redirects byte-identical.
+      if (prefs != null && status == AuthStatus.unauthenticated) {
+        final onboarded = prefs.getBool('onboarded') ?? false;
+        if (!onboarded) {
+          if (path == '/onboarding') return null;
+          const reachable = {
+            '/login',
+            '/register',
+            '/forgot-password',
+            '/reset-password',
+            '/verify-email',
+          };
+          if (!reachable.contains(path)) return '/onboarding';
+        } else if (path == '/onboarding') {
+          return '/login';
+        }
+      }
+      return authRedirect(status, path);
+    },
     routes: [
       GoRoute(
         path: '/splash',
@@ -75,7 +103,7 @@ GoRouter buildRouter(AuthCubit auth) {
       GoRoute(
         path: '/',
         name: 'home',
-        builder: (context, state) => const HomePage(),
+        builder: (context, state) => const AppShell(child: HomePage()),
       ),
       GoRoute(
         path: '/login',
@@ -110,11 +138,17 @@ GoRouter buildRouter(AuthCubit auth) {
           auth: auth,
         ),
       ),
+      // --- first run (D-165): only mounted when prefs are supplied ---
+      if (prefs != null)
+        GoRoute(
+          path: '/onboarding',
+          builder: (context, state) => OnboardingPage(prefs: prefs),
+        ),
       // --- core loop (Phase 12, D-045) ---
       GoRoute(
         path: '/categories',
         name: 'categories',
-        builder: (context, state) => const CategoriesPage(),
+        builder: (context, state) => const AppShell(child: CategoriesPage()),
       ),
       GoRoute(
         path: '/node/:nodeId',
@@ -125,7 +159,19 @@ GoRouter buildRouter(AuthCubit auth) {
       ),
       GoRoute(
         path: '/rewards',
-        builder: (context, state) => const RewardsPage(),
+        builder: (context, state) => const AppShell(child: RewardsPage()),
+      ),
+      // --- mobile shell sections (D-164) ---
+      GoRoute(
+        path: '/activity',
+        name: 'activity',
+        builder: (context, state) => const AppShell(child: ActivityPage()),
+      ),
+      GoRoute(
+        path: '/profile',
+        name: 'profile',
+        builder: (context, state) =>
+            AppShell(child: ProfilePage(auth: auth)),
       ),
       GoRoute(
         path: '/practice/:nodeId',

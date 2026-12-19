@@ -805,3 +805,91 @@ def test_api_deleted_node_returns_404(client):
     headers = _api_headers(client, "dstudent@example.com", STUDENT_PW)
     resp = client.get(f"/api/v1/math/nodes/{node_id}", headers=headers)
     assert resp.status_code == 404
+
+
+# --------------------------------------------------------------------------
+# D-168 — visual questions (image_url) + one-click import template
+# --------------------------------------------------------------------------
+
+
+def test_question_image_url_roundtrip(client):
+    """Save an https image URL → it survives in the DB and the edit form."""
+    _teacher_login(client)
+    node_id = _mk_node(client, title="Figures", slug="figures-img")
+    qid = _mk_question(
+        client, node_id, image_url="https://cdn.example.com/fig1.png"
+    )
+    q = _get_question(qid)
+    assert q is not None
+    assert q.image_url == "https://cdn.example.com/fig1.png"
+
+    page = client.get(f"/admin/questions/{qid}")
+    assert page.status_code == 200
+    assert "https://cdn.example.com/fig1.png" in page.text
+
+
+def test_question_image_url_rejects_non_http(client):
+    """javascript: URLs must never reach an <img src>."""
+    _teacher_login(client)
+    node_id = _mk_node(client, title="Geometry Img", slug="geometry-img")
+    resp = client.post(
+        "/admin/questions/new",
+        data={
+            "node_id": node_id,
+            "qtype": "mcq",
+            "statement": "Which shape has three sides?",
+            "answer": "triangle",
+            "options": "triangle|square",
+            "image_url": "javascript:alert(1)",
+        },
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    assert "error=" in resp.headers["location"]
+
+
+def test_import_row_passes_image_url():
+    payload, errors = validate_import_row(
+        {
+            "node_path": "algebra/linear",
+            "type": "mcq",
+            "statement": "Solve 2x = 6",
+            "options": "x = 2 | x = 3",
+            "answer": "x = 3",
+            "image_url": "https://cdn.example.com/q.png",
+        },
+        2,
+    )
+    assert errors == []
+    assert payload is not None
+    assert payload["image_url"] == "https://cdn.example.com/q.png"
+
+
+def test_import_row_rejects_bad_image_scheme():
+    payload, errors = validate_import_row(
+        {
+            "node_path": "a/b",
+            "type": "numeric",
+            "statement": "1 + 1 = ?",
+            "answer": "2",
+            "image_url": "javascript:x",
+        },
+        3,
+    )
+    assert payload is None
+    assert any("image_url" in e for e in errors)
+
+
+def test_import_template_csv(client):
+    """The template download must carry the exact import column contract."""
+    _teacher_login(client)
+    resp = client.get("/admin/questions/import/template")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/csv")
+    header = resp.text.splitlines()[0]
+    assert header == (
+        "node_path,type,statement,options,answer,explanation,hint,"
+        "difficulty,time_limit_seconds,marks,image_url"
+    )
+    assert "attachment" in resp.headers.get("content-disposition", "")
+    assert len(resp.text.splitlines()) > 1

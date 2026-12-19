@@ -67,7 +67,7 @@ class PushService {
     if (!_supported || _token == null) return;
     if (_registeredToken == _token) return;
     try {
-      await api.dio.post(
+      await api.dio.post<dynamic>(
         '/api/v1/push/register',
         data: {'token': _token, 'platform': Platform.isIOS ? 'ios' : 'android'},
       );
@@ -109,10 +109,10 @@ class PushService {
   Future<void> _showLocal(String title, String body) async {
     try {
       await _local.show(
-        DateTime.now().millisecondsSinceEpoch ~/ 1000,
-        title,
-        body,
-        const NotificationDetails(
+        id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        title: title,
+        body: body,
+        notificationDetails: const NotificationDetails(
           android: AndroidNotificationDetails(
             _channelId,
             _channelName,

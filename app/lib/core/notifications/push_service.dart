@@ -72,7 +72,7 @@ class PushService {
       await messaging.requestPermission(alert: true, badge: true, sound: true);
       await _ensureChannel();
       await _local.initialize(
-        const InitializationSettings(
+        settings: const InitializationSettings(
           android: AndroidInitializationSettings('@mipmap/ic_launcher'),
           iOS: DarwinInitializationSettings(),
         ),

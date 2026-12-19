@@ -1582,7 +1582,11 @@ transactional email delivery reliable instead of synchronous.
 - One-click `questions-template.csv` download (column contract + examples).
 - Grouped admin sidebar (7 NAV copies reconciled by id + "More" fallback),
   dashboard quick actions, user-detail Progress card (XP + streaks).
-- Verified: ruff ✓ · full pytest exit=0 ✓ (5 new tests).
+- Verified: ruff ✓ · full pytest exit=0 ✓ (5 new tests: image roundtrip, scheme
+  rejection at form/import, template contract). 🔎 **Locally verified on the user's
+  machine** (pull to `ba50632`): `flutter analyze` → No issues found! · `flutter test`
+  → **109/109 passed**. Migration 0018 on their split-privilege DB needs the owner-role
+  override (D-155 `migrate` pattern) — see the reply's command.
 
 **Roadmap queued (needs user inputs — see reply):**
 - D-169 gamification+progress deep pass, countdown timer audio, premium

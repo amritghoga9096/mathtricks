@@ -78,7 +78,7 @@
       <tbody>
       {% for a in audit_rows %}
         <tr class="border-b border-slate-100">
-          <td class="py-1.5 font-mono text-xs">{{ a.action }}</td>
+          <td class="py-1.5 text-xs">{{ a.action | audit_text }}</td>
           <td class="py-1.5 text-right text-xs text-slate-500">{{ a.created_at.strftime('%m-%d %H:%M') }}</td>
         </tr>
       {% else %}

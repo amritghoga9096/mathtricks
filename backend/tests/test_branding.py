@@ -124,6 +124,13 @@ def test_admin_renames_brand_everywhere(client, admin_cookie):
     assert 'value="Zenith Prep"' in settings.text
     assert "Brand &amp; logo" in settings.text
 
+    # the rename's audit row renders as readable text, not the raw key
+    audit = client.get(
+        "/admin/audit", cookies={ADMIN_COOKIE_NAME: admin_cookie}
+    )
+    assert audit.status_code == 200
+    assert "Branding updated" in audit.text
+
 
 def test_logo_upload_is_served_and_cleaned_up(client, admin_cookie):
     uploaded_path: Path | None = None

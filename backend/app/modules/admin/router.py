@@ -51,7 +51,7 @@ from app.modules.admin.sessions import (
     issue_admin_session,
     revoke_admin_session,
 )
-from app.modules.audit.service import write_audit
+from app.modules.audit.service import humanize_action, write_audit
 from app.modules.auth import repositories as repo
 from app.modules.auth import service as auth_service
 from app.modules.auth.deps import PRIVILEGED_ROLES, get_request_context
@@ -68,6 +68,8 @@ router = APIRouter(tags=["admin"])
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates" / "admin"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 install_branding(templates)
+# Readable audit labels (D-173 follow-up): action keys render as text.
+templates.env.filters["audit_text"] = humanize_action
 
 # D-126: `subject_field` is what stops this being a lockout weapon. The admin
 # login is a form POST, so the subject is taken from the submitted email rather

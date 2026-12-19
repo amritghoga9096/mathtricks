@@ -9,7 +9,7 @@
   <select name="action" class="rounded border border-slate-300 px-3 py-2 text-sm">
     <option value="">All actions</option>
     {% for a in actions %}
-      <option value="{{ a }}" {% if action == a %}selected{% endif %}>{{ a }}</option>
+      <option value="{{ a }}" {% if action == a %}selected{% endif %}>{{ a | audit_text }}</option>
     {% endfor %}
   </select>
   <button class="rounded bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">Filter</button>
@@ -28,9 +28,9 @@
     {% for r in rows %}
       <tr class="border-t border-slate-100">
         <td class="px-4 py-2 text-xs text-slate-500">{{ r.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
-        <td class="px-4 py-2 font-mono text-xs">{{ r.action }}</td>
+        <td class="px-4 py-2 text-xs">{{ r.action | audit_text }}</td>
         <td class="px-4 py-2 text-xs">{{ r.actor_user_id or '—' }}</td>
-        <td class="px-4 py-2 text-xs">{{ (r.entity_type ~ ':' ~ r.entity_id) if r.entity_type else '—' }}</td>
+        <td class="px-4 py-2 text-xs">{{ ((r.entity_type | audit_text) ~ ':' ~ r.entity_id) if r.entity_type else '—' }}</td>
         <td class="px-4 py-2 text-xs text-slate-500">{{ r.actor_ip or '—' }}</td>
       </tr>
     {% else %}
